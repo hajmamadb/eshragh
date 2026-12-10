@@ -1,0 +1,2807 @@
+{
+  "version": "2026.1",
+  "sourceName": "بانک رسمی نقش‌های سامانه اشراق",
+  "sourceUrl": "https://20l.ir/Naghsh",
+  "isOfficialSource": true,
+  "extractedAt": "2026-12-09",
+  "totalRows": 294,
+  "levels": [
+    "نقش",
+    "حوزه تخصصی",
+    "تخصص",
+    "گرایش"
+  ],
+  "roles": [
+    {
+      "id": "role-01",
+      "code": "R01",
+      "title": "آفرینشگر",
+      "description": "تولید و خلق آثار اصیل ادبی، نمایشی، تصویری، تجسمی، شنیداری و تولیدات مبتنی بر هوش مصنوعی برای انتقال مفاهیم دینی و فرهنگی.",
+      "domains": [
+        {
+          "id": "role-01-d01",
+          "code": "R01.D1",
+          "title": "متون ادبی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-01-d01-s01",
+              "code": "R01.D1.S1",
+              "title": "شاعر",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d01-s01-t01",
+                  "code": "R01.D1.S1.T1",
+                  "title": "کلاسیک",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d01-s01-t02",
+                  "code": "R01.D1.S1.T2",
+                  "title": "نیمایی",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d01-s01-t03",
+                  "code": "R01.D1.S1.T3",
+                  "title": "آزاد",
+                  "gradeCount": 4
+                }
+              ]
+            },
+            {
+              "id": "role-01-d01-s02",
+              "code": "R01.D1.S2",
+              "title": "ادبیات داستانی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d01-s02-t01",
+                  "code": "R01.D1.S2.T1",
+                  "title": "رمان",
+                  "gradeCount": 6
+                },
+                {
+                  "id": "role-01-d01-s02-t02",
+                  "code": "R01.D1.S2.T2",
+                  "title": "داستان کوتاه",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d01-s02-t03",
+                  "code": "R01.D1.S2.T3",
+                  "title": "مینیمال",
+                  "gradeCount": 3
+                }
+              ]
+            },
+            {
+              "id": "role-01-d01-s03",
+              "code": "R01.D1.S3",
+              "title": "نویسنده ادبی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d01-s03-t01",
+                  "code": "R01.D1.S3.T1",
+                  "title": "خاطره نویس",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d01-s03-t02",
+                  "code": "R01.D1.S3.T2",
+                  "title": "سفرنامه نویس",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-01-d01-s03-t03",
+                  "code": "R01.D1.S3.T3",
+                  "title": "متن کوتاه / کپشن",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d01-s03-t04",
+                  "code": "R01.D1.S3.T4",
+                  "title": "یادداشت / جستار",
+                  "gradeCount": 3
+                }
+              ]
+            },
+            {
+              "id": "role-01-d01-s04",
+              "code": "R01.D1.S4",
+              "title": "خبر و روزنامه نگاری",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d01-s04-t01",
+                  "code": "R01.D1.S4.T1",
+                  "title": "خبرنویسی",
+                  "gradeCount": 2
+                },
+                {
+                  "id": "role-01-d01-s04-t02",
+                  "code": "R01.D1.S4.T2",
+                  "title": "مصاحبه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d01-s04-t03",
+                  "code": "R01.D1.S4.T3",
+                  "title": "یادداشت تحلیلی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d01-s04-t04",
+                  "code": "R01.D1.S4.T4",
+                  "title": "گزارش نویسی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-01-d01-s05",
+              "code": "R01.D1.S5",
+              "title": "ویراستار",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d01-s05-t01",
+                  "code": "R01.D1.S5.T1",
+                  "title": "ادبی",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d01-s05-t02",
+                  "code": "R01.D1.S5.T2",
+                  "title": "فنی",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d01-s05-t03",
+                  "code": "R01.D1.S5.T3",
+                  "title": "محتوایی",
+                  "gradeCount": 3
+                }
+              ]
+            },
+            {
+              "id": "role-01-d01-s06",
+              "code": "R01.D1.S6",
+              "title": "کپی رایتینگ",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d01-s06-t01",
+                  "code": "R01.D1.S6.T1",
+                  "title": "شعار",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d01-s06-t02",
+                  "code": "R01.D1.S6.T2",
+                  "title": "نمانام و لحن",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d01-s06-t03",
+                  "code": "R01.D1.S6.T3",
+                  "title": "آگهی",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-01-d02",
+          "code": "R01.D2",
+          "title": "هنرهای نمایشی و تصویری",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-01-d02-s01",
+              "code": "R01.D2.S1",
+              "title": "تدوین",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d02-s01-t01",
+                  "code": "R01.D2.S1.T1",
+                  "title": "سینمایی و مستند",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s01-t02",
+                  "code": "R01.D2.S1.T2",
+                  "title": "تیزر و تبلیغات",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s01-t03",
+                  "code": "R01.D2.S1.T3",
+                  "title": "تلویزیونی و خبری",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s01-t04",
+                  "code": "R01.D2.S1.T4",
+                  "title": "جلوه‌های ویژه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s01-t05",
+                  "code": "R01.D2.S1.T5",
+                  "title": "محتوای دیجیتال و شبکه های اجتماعی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-01-d02-s02",
+              "code": "R01.D2.S2",
+              "title": "موشن و انیمیشن",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d02-s02-t01",
+                  "code": "R01.D2.S2.T1",
+                  "title": "مدل سازی و فضاسازی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s02-t02",
+                  "code": "R01.D2.S2.T2",
+                  "title": "انیمیت و اجرا",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s02-t03",
+                  "code": "R01.D2.S2.T3",
+                  "title": "کامپوزیت و ترکیب",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s02-t04",
+                  "code": "R01.D2.S2.T4",
+                  "title": "موشن گرافیست",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-01-d02-s03",
+              "code": "R01.D2.S3",
+              "title": "ادبیات نمایشی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d02-s03-t01",
+                  "code": "R01.D2.S3.T1",
+                  "title": "فیلمنامه (داستانی / مستند)",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s03-t02",
+                  "code": "R01.D2.S3.T2",
+                  "title": "فیلمنامه کوتاه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s03-t03",
+                  "code": "R01.D2.S3.T3",
+                  "title": "نمایشنامه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s03-t04",
+                  "code": "R01.D2.S3.T4",
+                  "title": "بازی نامه",
+                  "gradeCount": 6
+                },
+                {
+                  "id": "role-01-d02-s03-t05",
+                  "code": "R01.D2.S3.T5",
+                  "title": "سناریونویس",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-01-d02-s04",
+              "code": "R01.D2.S4",
+              "title": "عوامل تصویر",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d02-s04-t01",
+                  "code": "R01.D2.S4.T1",
+                  "title": "بازیگر و اجرا / ویلاگری",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s04-t02",
+                  "code": "R01.D2.S4.T2",
+                  "title": "مجری / کارشناس",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s04-t03",
+                  "code": "R01.D2.S4.T3",
+                  "title": "میهمان (کارشناس مذهبی)",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s04-t04",
+                  "code": "R01.D2.S4.T4",
+                  "title": "گزارشگر",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d02-s04-t05",
+                  "code": "R01.D2.S4.T5",
+                  "title": "چهره پرداز",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-01-d02-s04-t06",
+                  "code": "R01.D2.S4.T6",
+                  "title": "فیلم بردار",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-01-d02-s04-t07",
+                  "code": "R01.D2.S4.T7",
+                  "title": "طراح صحنه و لباس",
+                  "gradeCount": 5
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-01-d03",
+          "code": "R01.D3",
+          "title": "هنرهای تجسمی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-01-d03-s01",
+              "code": "R01.D3.S1",
+              "title": "خوشنویس",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d03-s01-t01",
+                  "code": "R01.D3.S1.T1",
+                  "title": "ثلث",
+                  "gradeCount": 2
+                },
+                {
+                  "id": "role-01-d03-s01-t02",
+                  "code": "R01.D3.S1.T2",
+                  "title": "نسخ",
+                  "gradeCount": 2
+                },
+                {
+                  "id": "role-01-d03-s01-t03",
+                  "code": "R01.D3.S1.T3",
+                  "title": "نستعلیق",
+                  "gradeCount": 2
+                },
+                {
+                  "id": "role-01-d03-s01-t04",
+                  "code": "R01.D3.S1.T4",
+                  "title": "شکسته نستعلیق",
+                  "gradeCount": 2
+                },
+                {
+                  "id": "role-01-d03-s01-t05",
+                  "code": "R01.D3.S1.T5",
+                  "title": "کتیبه نویس",
+                  "gradeCount": 2
+                }
+              ]
+            },
+            {
+              "id": "role-01-d03-s02",
+              "code": "R01.D3.S2",
+              "title": "نقاشی و طراحی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d03-s02-t01",
+                  "code": "R01.D3.S2.T1",
+                  "title": "سنتی",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s02-t02",
+                  "code": "R01.D3.S2.T2",
+                  "title": "دیجیتال",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d03-s02-t03",
+                  "code": "R01.D3.S2.T3",
+                  "title": "کارتون و کاریکاتور",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s02-t04",
+                  "code": "R01.D3.S2.T4",
+                  "title": "طراحی کاراکتر",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s02-t05",
+                  "code": "R01.D3.S2.T5",
+                  "title": "طراحی محیط",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s02-t06",
+                  "code": "R01.D3.S2.T6",
+                  "title": "نگارگری",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-01-d03-s03",
+              "code": "R01.D3.S3",
+              "title": "عکاسی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d03-s03-t01",
+                  "code": "R01.D3.S3.T1",
+                  "title": "صنعتی / تبلیغاتی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s03-t02",
+                  "code": "R01.D3.S3.T2",
+                  "title": "هنری",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s03-t03",
+                  "code": "R01.D3.S3.T3",
+                  "title": "خبری / مستند",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-01-d03-s04",
+              "code": "R01.D3.S4",
+              "title": "گرافیست",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d03-s04-t01",
+                  "code": "R01.D3.S4.T1",
+                  "title": "طراح پوستر / بیلبورد",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s04-t02",
+                  "code": "R01.D3.S4.T2",
+                  "title": "طراحی اینفوگرافی / بروشور",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s04-t03",
+                  "code": "R01.D3.S4.T3",
+                  "title": "طراحی عکس نوشته / فتوکامنت",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s04-t04",
+                  "code": "R01.D3.S4.T4",
+                  "title": "طراحی لوگو ویا آیکن",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s04-t05",
+                  "code": "R01.D3.S4.T5",
+                  "title": "طراح جلد / بسته بندی",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d03-s04-t06",
+                  "code": "R01.D3.S4.T6",
+                  "title": "صفحه آرا  / صفحات اسلاید",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d03-s04-t07",
+                  "code": "R01.D3.S4.T7",
+                  "title": "پست و استوری",
+                  "gradeCount": 2
+                },
+                {
+                  "id": "role-01-d03-s04-t08",
+                  "code": "R01.D3.S4.T8",
+                  "title": "تایپوگرافیست",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d03-s04-t09",
+                  "code": "R01.D3.S4.T9",
+                  "title": "گرافیک وب / رابط کاربری",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d03-s04-t10",
+                  "code": "R01.D3.S4.T10",
+                  "title": "گرافیک بازی / گرافیک تعاملی",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d03-s04-t11",
+                  "code": "R01.D3.S4.T11",
+                  "title": "هویت بصری",
+                  "gradeCount": 3
+                },
+                {
+                  "id": "role-01-d03-s04-t12",
+                  "code": "R01.D3.S4.T12",
+                  "title": "متخصص امور چاپ",
+                  "gradeCount": 2
+                }
+              ]
+            },
+            {
+              "id": "role-01-d03-s05",
+              "code": "R01.D3.S5",
+              "title": "طراحی صنعتی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d03-s05-t01",
+                  "code": "R01.D3.S5.T1",
+                  "title": "طراح طلا و جواهر",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s05-t02",
+                  "code": "R01.D3.S5.T2",
+                  "title": "طراح اسباب بازی",
+                  "gradeCount": 6
+                },
+                {
+                  "id": "role-01-d03-s05-t03",
+                  "code": "R01.D3.S5.T3",
+                  "title": "طراح عروسک",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s05-t04",
+                  "code": "R01.D3.S5.T4",
+                  "title": "مدلساز",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s05-t05",
+                  "code": "R01.D3.S5.T5",
+                  "title": "ماکت ساز",
+                  "gradeCount": 4
+                }
+              ]
+            },
+            {
+              "id": "role-01-d03-s06",
+              "code": "R01.D3.S6",
+              "title": "هنرهای دستی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d03-s06-t01",
+                  "code": "R01.D3.S6.T1",
+                  "title": "سفالگری",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s06-t02",
+                  "code": "R01.D3.S6.T2",
+                  "title": "معرق کاری",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s06-t03",
+                  "code": "R01.D3.S6.T3",
+                  "title": "منبت کاری",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d03-s06-t04",
+                  "code": "R01.D3.S6.T4",
+                  "title": "بافته های داری",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s06-t05",
+                  "code": "R01.D3.S6.T5",
+                  "title": "رودوزی های سنتی",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s06-t06",
+                  "code": "R01.D3.S6.T6",
+                  "title": "نساجی سنتی",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s06-t07",
+                  "code": "R01.D3.S6.T7",
+                  "title": "میناسازی",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s06-t08",
+                  "code": "R01.D3.S6.T8",
+                  "title": "پوشاک سنتی",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s06-t09",
+                  "code": "R01.D3.S6.T9",
+                  "title": "صنایع چوبی و فلزی",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s06-t10",
+                  "code": "R01.D3.S6.T10",
+                  "title": "چرم",
+                  "gradeCount": 4
+                }
+              ]
+            },
+            {
+              "id": "role-01-d03-s07",
+              "code": "R01.D3.S7",
+              "title": "معماری",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d03-s07-t01",
+                  "code": "R01.D3.S7.T1",
+                  "title": "آیینه کاری",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-01-d03-s07-t02",
+                  "code": "R01.D3.S7.T2",
+                  "title": "گچ بری",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d03-s07-t03",
+                  "code": "R01.D3.S7.T3",
+                  "title": "طراحی دکوراسیون",
+                  "gradeCount": 5
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-01-d04",
+          "code": "R01.D4",
+          "title": "هنرهای شنیداری",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-01-d04-s01",
+              "code": "R01.D4.S1",
+              "title": "عوامل صدا",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d04-s01-t01",
+                  "code": "R01.D4.S1.T1",
+                  "title": "صداگذار",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d04-s01-t02",
+                  "code": "R01.D4.S1.T2",
+                  "title": "صدابردار",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d04-s01-t03",
+                  "code": "R01.D4.S1.T3",
+                  "title": "تدوین و میکس صدا",
+                  "gradeCount": 4
+                }
+              ]
+            },
+            {
+              "id": "role-01-d04-s02",
+              "code": "R01.D4.S2",
+              "title": "نوا و موسیقی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d04-s02-t01",
+                  "code": "R01.D4.S2.T1",
+                  "title": "آهنگساز",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d04-s02-t02",
+                  "code": "R01.D4.S2.T2",
+                  "title": "نوازنده",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d04-s02-t03",
+                  "code": "R01.D4.S2.T3",
+                  "title": "نت نویس",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d04-s02-t04",
+                  "code": "R01.D4.S2.T4",
+                  "title": "مداح و سراینده",
+                  "gradeCount": 4
+                }
+              ]
+            },
+            {
+              "id": "role-01-d04-s03",
+              "code": "R01.D4.S3",
+              "title": "گوینده",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d04-s03-t01",
+                  "code": "R01.D4.S3.T1",
+                  "title": "مجری / کارشناس",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d04-s03-t02",
+                  "code": "R01.D4.S3.T2",
+                  "title": "نریتور",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-01-d04-s03-t03",
+                  "code": "R01.D4.S3.T3",
+                  "title": "دوبلور",
+                  "gradeCount": 4
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-01-d05",
+          "code": "R01.D5",
+          "title": "تولیدات هوش مصنوعی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-01-d05-s01",
+              "code": "R01.D5.S1",
+              "title": "مهندسی دستور و پرامپت",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d05-s01-t01",
+                  "code": "R01.D5.S1.T1",
+                  "title": "تولید تصویر / ادیت تصویر",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d05-s01-t02",
+                  "code": "R01.D5.S1.T2",
+                  "title": "تولید تصاویر متحرک و ویدیو",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d05-s01-t03",
+                  "code": "R01.D5.S1.T3",
+                  "title": "تولید صدای گوینده",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d05-s01-t04",
+                  "code": "R01.D5.S1.T4",
+                  "title": "تولید موسیقی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d05-s01-t05",
+                  "code": "R01.D5.S1.T5",
+                  "title": "تولید متن، مقاله و کتاب",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-01-d05-s02",
+              "code": "R01.D5.S2",
+              "title": "مدلسازی و شخصی سازی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-01-d05-s02-t01",
+                  "code": "R01.D5.S2.T1",
+                  "title": "تولید کاراکتر و شخصیت",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-01-d05-s02-t02",
+                  "code": "R01.D5.S2.T2",
+                  "title": "تولیدات تعاملی و خلاقانه",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-01-d06",
+          "code": "R01.D6",
+          "title": "سایر",
+          "gradeCount": 6,
+          "specialties": []
+        }
+      ]
+    },
+    {
+      "id": "role-02",
+      "code": "R02",
+      "title": "توزیعگر",
+      "description": "عرضه، نشر، مدیریت سکوهای مجازی، وب‌سایت‌ها و شبکه‌های پخش برای رساندن مؤثر محتوا و آثار به دست مخاطبان هدف.",
+      "domains": [
+        {
+          "id": "role-02-d01",
+          "code": "R02.D1",
+          "title": "عرضه و پخش",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-02-d01-s01",
+              "code": "R02.D1.S1",
+              "title": "عرضه محصولات هنری",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d01-s01-t01",
+                  "code": "R02.D1.S1.T1",
+                  "title": "فروشگاهی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-02-d01-s01-t02",
+                  "code": "R02.D1.S1.T2",
+                  "title": "نمایشگاهی / فضاسازی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-02-d01-s01-t03",
+                  "code": "R02.D1.S1.T3",
+                  "title": "بازارهای محلی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-02-d01-s02",
+              "code": "R02.D1.S2",
+              "title": "عرضه محصولات رسانه‌ای",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d01-s02-t01",
+                  "code": "R02.D1.S2.T1",
+                  "title": "پخش سینمایی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-02-d01-s02-t02",
+                  "code": "R02.D1.S2.T2",
+                  "title": "پخش تلویزیونی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-02-d01-s02-t03",
+                  "code": "R02.D1.S2.T3",
+                  "title": "پخش سازمانی و نهادی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-02-d01-s03",
+              "code": "R02.D1.S3",
+              "title": "عرضه محتوای دیجیتال",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d01-s03-t01",
+                  "code": "R02.D1.S3.T1",
+                  "title": "کمپین و تبلیغات مجازی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-02-d01-s03-t02",
+                  "code": "R02.D1.S3.T2",
+                  "title": "بازار اینفلوئنسری",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-02-d01-s03-t03",
+                  "code": "R02.D1.S3.T3",
+                  "title": "شبکه پخش مویرگی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-02-d01-s04",
+              "code": "R02.D1.S4",
+              "title": "عرضه خبری و مطبوعاتی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d01-s04-t01",
+                  "code": "R02.D1.S4.T1",
+                  "title": "خبرگزاری‌های رسمی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-02-d01-s04-t02",
+                  "code": "R02.D1.S4.T2",
+                  "title": "پایگاه خبری",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-02-d01-s04-t03",
+                  "code": "R02.D1.S4.T3",
+                  "title": "روزنامه‌ها ومطبوعات",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-02-d02",
+          "code": "R02.D2",
+          "title": "وبمستر",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-02-d02-s01",
+              "code": "R02.D2.S1",
+              "title": "سایت",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d02-s01-t01",
+                  "code": "R02.D2.S1.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-02-d02-s02",
+              "code": "R02.D2.S2",
+              "title": "وبلاگ",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d02-s02-t01",
+                  "code": "R02.D2.S2.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-02-d02-s03",
+              "code": "R02.D2.S3",
+              "title": "نرم افزار",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d02-s03-t01",
+                  "code": "R02.D2.S3.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-02-d03",
+          "code": "R02.D3",
+          "title": "سکوهای مجازی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-02-d03-s01",
+              "code": "R02.D3.S1",
+              "title": "کانال پیام رسان",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d03-s01-t01",
+                  "code": "R02.D3.S1.T1",
+                  "title": "ایتا",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s01-t02",
+                  "code": "R02.D3.S1.T2",
+                  "title": "سروش",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s01-t03",
+                  "code": "R02.D3.S1.T3",
+                  "title": "بله",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s01-t04",
+                  "code": "R02.D3.S1.T4",
+                  "title": "گپ",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s01-t05",
+                  "code": "R02.D3.S1.T5",
+                  "title": "آی گپ",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s01-t06",
+                  "code": "R02.D3.S1.T6",
+                  "title": "روبیکا",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s01-t07",
+                  "code": "R02.D3.S1.T7",
+                  "title": "تلگرام",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s01-t08",
+                  "code": "R02.D3.S1.T8",
+                  "title": "واتساپ",
+                  "gradeCount": 1
+                }
+              ]
+            },
+            {
+              "id": "role-02-d03-s02",
+              "code": "R02.D3.S2",
+              "title": "صفحه شبکه اجتماعی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d03-s02-t01",
+                  "code": "R02.D3.S2.T1",
+                  "title": "اینستاگرام",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t02",
+                  "code": "R02.D3.S2.T2",
+                  "title": "آپارات",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t03",
+                  "code": "R02.D3.S2.T3",
+                  "title": "لنزور",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t04",
+                  "code": "R02.D3.S2.T4",
+                  "title": "توییتر",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t05",
+                  "code": "R02.D3.S2.T5",
+                  "title": "یوتیوب",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t06",
+                  "code": "R02.D3.S2.T6",
+                  "title": "روبینو",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t07",
+                  "code": "R02.D3.S2.T7",
+                  "title": "فیس بوک",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t08",
+                  "code": "R02.D3.S2.T8",
+                  "title": "کلاب هاوس",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t09",
+                  "code": "R02.D3.S2.T9",
+                  "title": "بیگو لایو",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t10",
+                  "code": "R02.D3.S2.T10",
+                  "title": "پینترست",
+                  "gradeCount": 1
+                },
+                {
+                  "id": "role-02-d03-s02-t11",
+                  "code": "R02.D3.S2.T11",
+                  "title": "ویراستی",
+                  "gradeCount": 1
+                }
+              ]
+            },
+            {
+              "id": "role-02-d03-s03",
+              "code": "R02.D3.S3",
+              "title": "گروه پیام رسان",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-02-d03-s03-t01",
+                  "code": "R02.D3.S3.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-02-d04",
+          "code": "R02.D4",
+          "title": "سایر",
+          "gradeCount": 6,
+          "specialties": []
+        }
+      ]
+    },
+    {
+      "id": "role-03",
+      "code": "R03",
+      "title": "متفکر رسانه",
+      "description": "پژوهش، تألیف، رصد، تحلیل جریان‌های رسانه‌ای و آموزش و منتورینگ کنشگران برای ارتقای عمق و کیفیت کنشگری رسانه‌ای.",
+      "domains": [
+        {
+          "id": "role-03-d01",
+          "code": "R03.D1",
+          "title": "پژوهشگر و مولف رسانه",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-03-d01-s01",
+              "code": "R03.D1.S1",
+              "title": "پژوهشگر",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d01-s01-t01",
+                  "code": "R03.D1.S1.T1",
+                  "title": "پژوهش بنیادی و راهبردی رسانه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d01-s01-t02",
+                  "code": "R03.D1.S1.T2",
+                  "title": "پژوهش کاربردی رسانه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d01-s01-t03",
+                  "code": "R03.D1.S1.T3",
+                  "title": "آینده پژوهی رسانه",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-03-d01-s02",
+              "code": "R03.D1.S2",
+              "title": "مولف",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d01-s02-t01",
+                  "code": "R03.D1.S2.T1",
+                  "title": "تالیف کتب و مقالات با موضوع رسانه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d01-s02-t02",
+                  "code": "R03.D1.S2.T2",
+                  "title": "ترجمه و بومی سازی متون تخصصی رسانه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d01-s02-t03",
+                  "code": "R03.D1.S2.T3",
+                  "title": "تدوین اسناد و پیوست‌های رسانه‌ای",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-03-d02",
+          "code": "R03.D2",
+          "title": "رصدگر و تحلیلگر رسانه",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-03-d02-s01",
+              "code": "R03.D2.S1",
+              "title": "پایش و رصد",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d02-s01-t01",
+                  "code": "R03.D2.S1.T1",
+                  "title": "رصد سوژه خاص (منابع باز)",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d02-s01-t02",
+                  "code": "R03.D2.S1.T2",
+                  "title": "رصد کلان داده ها",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-03-d02-s02",
+              "code": "R03.D2.S2",
+              "title": "تحلیلگر",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d02-s02-t01",
+                  "code": "R03.D2.S2.T1",
+                  "title": "تحلیلگران و منتقدین رسانه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d02-s02-t02",
+                  "code": "R03.D2.S2.T2",
+                  "title": "تحلیلگران ارتباطات و جریانات رسانه ای",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d02-s02-t03",
+                  "code": "R03.D2.S2.T3",
+                  "title": "تحلیلگران موضوعی - تخصصی در رسانه",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-03-d02-s03",
+              "code": "R03.D2.S3",
+              "title": "طراح و ایده پرداز",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d02-s03-t01",
+                  "code": "R03.D2.S3.T1",
+                  "title": "ایده‌پرداز اقدامات و عملیات",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d02-s03-t02",
+                  "code": "R03.D2.S3.T2",
+                  "title": "پرورش پیام برای تولیدات رسانه‌ای",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-03-d03",
+          "code": "R03.D3",
+          "title": "مربی و منتور رسانه‌ای",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-03-d03-s01",
+              "code": "R03.D3.S1",
+              "title": "ترویج رسانه",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d03-s01-t01",
+                  "code": "R03.D3.S1.T1",
+                  "title": "آموزش های پایه و ترویج بینش رسانه ای",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d03-s01-t02",
+                  "code": "R03.D3.S1.T2",
+                  "title": "استعدادیاب نیروهای مستعد هنری رسانه‌ای",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-03-d03-s02",
+              "code": "R03.D3.S2",
+              "title": "اساتید مهارتی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d03-s02-t01",
+                  "code": "R03.D3.S2.T1",
+                  "title": "تخصص های هنری رسانه‌ای",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d03-s02-t02",
+                  "code": "R03.D3.S2.T2",
+                  "title": "نرم افزار و ابزار",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-03-d03-s03",
+              "code": "R03.D3.S3",
+              "title": "منتوری و همیاری",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d03-s03-t01",
+                  "code": "R03.D3.S3.T1",
+                  "title": "همیار کارگاه‌ها و رویدادها",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d03-s03-t02",
+                  "code": "R03.D3.S3.T2",
+                  "title": "هدایت و ارزیابی فردی و گروهی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-03-d03-s04",
+              "code": "R03.D3.S4",
+              "title": "تربیت مربی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-03-d03-s04-t01",
+                  "code": "R03.D3.S4.T1",
+                  "title": "انتقال آموزه‌ها و تجربیات تدریس",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-03-d03-s04-t02",
+                  "code": "R03.D3.S4.T2",
+                  "title": "طراح مسیر آموزشی و رشد",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-03-d04",
+          "code": "R03.D4",
+          "title": "سایر",
+          "gradeCount": 6,
+          "specialties": []
+        }
+      ]
+    },
+    {
+      "id": "role-04",
+      "code": "R04",
+      "title": "پیشران",
+      "description": "مدیریت، راهبری، هدایت تیم‌های رسانه‌ای و گروه‌های تبلیغی، فرهنگی و نوآورانه برای تحقق پروژه‌ها و جریان‌سازی مؤثر.",
+      "domains": [
+        {
+          "id": "role-04-d01",
+          "code": "R04.D1",
+          "title": "مدیر گروه تبلیغی ترویجی فرهنگی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-04-d01-s01",
+              "code": "R04.D1.S1",
+              "title": "مدیر گروه های مستقل",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d01-s01-t01",
+                  "code": "R04.D1.S1.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d01-s02",
+              "code": "R04.D1.S2",
+              "title": "مدیر کارگروه های وابسته",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d01-s02-t01",
+                  "code": "R04.D1.S2.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d01-s03",
+              "code": "R04.D1.S3",
+              "title": "مدیر مجموعه گروه‌ها",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d01-s03-t01",
+                  "code": "R04.D1.S3.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d01-s04",
+              "code": "R04.D1.S4",
+              "title": "دبیر شوراهای تبلیغی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d01-s04-t01",
+                  "code": "R04.D1.S4.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-04-d02",
+          "code": "R04.D2",
+          "title": "مدیر گروه‌های نوآوری فرهنگی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-04-d02-s01",
+              "code": "R04.D2.S1",
+              "title": "مدیرعامل",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d02-s01-t01",
+                  "code": "R04.D2.S1.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d02-s02",
+              "code": "R04.D2.S2",
+              "title": "مدیر فنی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d02-s02-t01",
+                  "code": "R04.D2.S2.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d02-s03",
+              "code": "R04.D2.S3",
+              "title": "مدیر اجرایی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d02-s03-t01",
+                  "code": "R04.D2.S3.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d02-s04",
+              "code": "R04.D2.S4",
+              "title": "مدیر مالی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d02-s04-t01",
+                  "code": "R04.D2.S4.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d02-s05",
+              "code": "R04.D2.S5",
+              "title": "مدیر بازاریابی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d02-s05-t01",
+                  "code": "R04.D2.S5.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-04-d03",
+          "code": "R04.D3",
+          "title": "مدیر خدمات و محصولات فرهنگی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-04-d03-s01",
+              "code": "R04.D3.S1",
+              "title": "مدیر محصول",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d03-s01-t01",
+                  "code": "R04.D3.S1.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d03-s02",
+              "code": "R04.D3.S2",
+              "title": "مدیر فرایند",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d03-s02-t01",
+                  "code": "R04.D3.S2.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-04-d04",
+          "code": "R04.D4",
+          "title": "مدیر تیم رسانه‌ای",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-04-d04-s01",
+              "code": "R04.D4.S1",
+              "title": "سردبیر",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d04-s01-t01",
+                  "code": "R04.D4.S1.T1",
+                  "title": "سردبیر تیم تحریریه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-04-d04-s01-t02",
+                  "code": "R04.D4.S1.T2",
+                  "title": "سردبیر خبر / محتوا",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-04-d04-s02",
+              "code": "R04.D4.S2",
+              "title": "کارگردان",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d04-s02-t01",
+                  "code": "R04.D4.S2.T1",
+                  "title": "فیلم داستانی بلند",
+                  "gradeCount": 9
+                },
+                {
+                  "id": "role-04-d04-s02-t02",
+                  "code": "R04.D4.S2.T2",
+                  "title": "سریال",
+                  "gradeCount": 8
+                },
+                {
+                  "id": "role-04-d04-s02-t03",
+                  "code": "R04.D4.S2.T3",
+                  "title": "فیلم داستانی کوتاه",
+                  "gradeCount": 6
+                },
+                {
+                  "id": "role-04-d04-s02-t04",
+                  "code": "R04.D4.S2.T4",
+                  "title": "تیزر",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-04-d04-s02-t05",
+                  "code": "R04.D4.S2.T5",
+                  "title": "نماهنگ",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-04-d04-s02-t06",
+                  "code": "R04.D4.S2.T6",
+                  "title": "مستند",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-04-d04-s02-t07",
+                  "code": "R04.D4.S2.T7",
+                  "title": "پویانمایی",
+                  "gradeCount": 8
+                },
+                {
+                  "id": "role-04-d04-s02-t08",
+                  "code": "R04.D4.S2.T8",
+                  "title": "موشن گرافی",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-04-d04-s02-t09",
+                  "code": "R04.D4.S2.T9",
+                  "title": "برنامه تلویزیونی",
+                  "gradeCount": 7
+                },
+                {
+                  "id": "role-04-d04-s02-t10",
+                  "code": "R04.D4.S2.T10",
+                  "title": "بازی های رایانه ای",
+                  "gradeCount": 9
+                },
+                {
+                  "id": "role-04-d04-s02-t11",
+                  "code": "R04.D4.S2.T11",
+                  "title": "تئاتر",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-04-d04-s02-t12",
+                  "code": "R04.D4.S2.T12",
+                  "title": "تله تئاتر",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-04-d04-s02-t13",
+                  "code": "R04.D4.S2.T13",
+                  "title": "تعزیه",
+                  "gradeCount": 4
+                }
+              ]
+            },
+            {
+              "id": "role-04-d04-s03",
+              "code": "R04.D4.S3",
+              "title": "تهیه کننده",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d04-s03-t01",
+                  "code": "R04.D4.S3.T1",
+                  "title": "برنامه رادیویی",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-04-d04-s03-t02",
+                  "code": "R04.D4.S3.T2",
+                  "title": "نمایش رادیویی",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-04-d04-s03-t03",
+                  "code": "R04.D4.S3.T3",
+                  "title": "پادکست",
+                  "gradeCount": 4
+                },
+                {
+                  "id": "role-04-d04-s03-t04",
+                  "code": "R04.D4.S3.T4",
+                  "title": "تصویری",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-04-d04-s03-t05",
+                  "code": "R04.D4.S3.T5",
+                  "title": "نمایشی",
+                  "gradeCount": 5
+                },
+                {
+                  "id": "role-04-d04-s03-t06",
+                  "code": "R04.D4.S3.T6",
+                  "title": "بازی و نرم افزار",
+                  "gradeCount": 5
+                }
+              ]
+            },
+            {
+              "id": "role-04-d04-s04",
+              "code": "R04.D4.S4",
+              "title": "مدیر / مسئول",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-04-d04-s04-t01",
+                  "code": "R04.D4.S4.T1",
+                  "title": "مدیر تولید",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-04-d04-s04-t02",
+                  "code": "R04.D4.S4.T2",
+                  "title": "مدیر برندینگ / مدیر هنری",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-04-d04-s04-t03",
+                  "code": "R04.D4.S4.T3",
+                  "title": "مدیر برنامه / تدارک / پشتیبان / روابط عمومی",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-04-d05",
+          "code": "R04.D5",
+          "title": "سایر",
+          "gradeCount": 6,
+          "specialties": []
+        }
+      ]
+    },
+    {
+      "id": "role-05",
+      "code": "R05",
+      "title": "تعاملگر",
+      "description": "ایجاد گفت‌وگو، روایتگری مستقیم، تسهیلگری تعاملات فردی، گروهی و شبکه‌ای و پیوند دادن مخاطبان در بسترهای حضوری و مجازی.",
+      "domains": [
+        {
+          "id": "role-05-d01",
+          "code": "R05.D1",
+          "title": "فردی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-05-d01-s01",
+              "code": "R05.D1.S1",
+              "title": "در بسترهای مجازی",
+              "gradeCount": null,
+              "tendencies": []
+            },
+            {
+              "id": "role-05-d01-s02",
+              "code": "R05.D1.S2",
+              "title": "گرداننده گفتگوهای لایو",
+              "gradeCount": null,
+              "tendencies": []
+            }
+          ]
+        },
+        {
+          "id": "role-05-d02",
+          "code": "R05.D2",
+          "title": "گروهی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-05-d02-s01",
+              "code": "R05.D2.S1",
+              "title": "گروه‌های مجازی",
+              "gradeCount": null,
+              "tendencies": []
+            },
+            {
+              "id": "role-05-d02-s02",
+              "code": "R05.D2.S2",
+              "title": "محفل‌های هنری رسانه‌ای",
+              "gradeCount": null,
+              "tendencies": []
+            }
+          ]
+        },
+        {
+          "id": "role-05-d03",
+          "code": "R05.D3",
+          "title": "شبکه‌ای",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-05-d03-s01",
+              "code": "R05.D3.S1",
+              "title": "تسهیلگر پویایی کاربران",
+              "gradeCount": null,
+              "tendencies": []
+            },
+            {
+              "id": "role-05-d03-s02",
+              "code": "R05.D3.S2",
+              "title": "ارتباط با موثرین",
+              "gradeCount": null,
+              "tendencies": []
+            },
+            {
+              "id": "role-05-d03-s03",
+              "code": "R05.D3.S3",
+              "title": "استعدادیاب",
+              "gradeCount": null,
+              "tendencies": []
+            },
+            {
+              "id": "role-05-d03-s04",
+              "code": "R05.D3.S4",
+              "title": "رابط رسانه‌ای و خبری",
+              "gradeCount": null,
+              "tendencies": []
+            }
+          ]
+        },
+        {
+          "id": "role-05-d04",
+          "code": "R05.D4",
+          "title": "راوی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-05-d04-s01",
+              "code": "R05.D4.S1",
+              "title": "روایت میدان",
+              "gradeCount": null,
+              "tendencies": []
+            },
+            {
+              "id": "role-05-d04-s02",
+              "code": "R05.D4.S2",
+              "title": "روایت برند",
+              "gradeCount": null,
+              "tendencies": []
+            },
+            {
+              "id": "role-05-d04-s03",
+              "code": "R05.D4.S3",
+              "title": "روایت زندگی / ولاگر",
+              "gradeCount": null,
+              "tendencies": []
+            }
+          ]
+        },
+        {
+          "id": "role-05-d05",
+          "code": "R05.D5",
+          "title": "سایر",
+          "gradeCount": 6,
+          "specialties": []
+        }
+      ]
+    },
+    {
+      "id": "role-06",
+      "code": "R06",
+      "title": "سفیر",
+      "description": "برقراری ارتباط و هم‌افزایی میان کنشگران، نهادهای رسمی و حلقه‌های موضوعی، جغرافیایی و مهارتی در شبکه کنشگری دینی.",
+      "domains": [
+        {
+          "id": "role-06-d01",
+          "code": "R06.D1",
+          "title": "رابط نهادهای رسمی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-06-d01-s01",
+              "code": "R06.D1.S1",
+              "title": "نهادهای فرهنگی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d01-s01-t01",
+                  "code": "R06.D1.S1.T1",
+                  "title": "صدا و سیما",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s01-t02",
+                  "code": "R06.D1.S1.T2",
+                  "title": "وزارت فرهنگ و ارشاد اسلامی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s01-t03",
+                  "code": "R06.D1.S1.T3",
+                  "title": "سازمان تبلیغات اسلامی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s01-t04",
+                  "code": "R06.D1.S1.T4",
+                  "title": "حوزه علمیه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s01-t05",
+                  "code": "R06.D1.S1.T5",
+                  "title": "دفتر تبلیغات اسلامی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s01-t06",
+                  "code": "R06.D1.S1.T6",
+                  "title": "اوقاف و امور خیریه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s01-t07",
+                  "code": "R06.D1.S1.T7",
+                  "title": "سازمان بسیج",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s01-t08",
+                  "code": "R06.D1.S1.T8",
+                  "title": "سایر مراکز فرهنگی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d01-s02",
+              "code": "R06.D1.S2",
+              "title": "نهادهای آموزشی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d01-s02-t01",
+                  "code": "R06.D1.S2.T1",
+                  "title": "حوزه علمیه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s02-t02",
+                  "code": "R06.D1.S2.T2",
+                  "title": "دانشگاه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s02-t03",
+                  "code": "R06.D1.S2.T3",
+                  "title": "آموزش و پرورش",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s02-t04",
+                  "code": "R06.D1.S2.T4",
+                  "title": "مراکز فنی حرفه ای",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s02-t05",
+                  "code": "R06.D1.S2.T5",
+                  "title": "سایر مراکز آموزشی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d01-s03",
+              "code": "R06.D1.S3",
+              "title": "نهادهای حاکمیتی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d01-s03-t01",
+                  "code": "R06.D1.S3.T1",
+                  "title": "مراکز دولتی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s03-t02",
+                  "code": "R06.D1.S3.T2",
+                  "title": "ارگان نظامی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s03-t03",
+                  "code": "R06.D1.S3.T3",
+                  "title": "اپراتورها",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d01-s03-t04",
+                  "code": "R06.D1.S3.T4",
+                  "title": "سایر مراکز حاکمیتی",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-06-d02",
+          "code": "R06.D2",
+          "title": "رابط حلقه‌های موضوعی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-06-d02-s01",
+              "code": "R06.D2.S1",
+              "title": "موضوعات ایمانی، هویتی و بینشی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d02-s01-t01",
+                  "code": "R06.D2.S1.T1",
+                  "title": "فیلد متنی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d02-s02",
+              "code": "R06.D2.S2",
+              "title": "موضوعات زیست اجتماعی و فرهنگی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d02-s02-t01",
+                  "code": "R06.D2.S2.T1",
+                  "title": "فیلد متنی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d02-s03",
+              "code": "R06.D2.S3",
+              "title": "موضوعات تخصصی رسانه نوین و فناورانه",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d02-s03-t01",
+                  "code": "R06.D2.S3.T1",
+                  "title": "فیلد متنی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d02-s04",
+              "code": "R06.D2.S4",
+              "title": "موضوعات اقتضائی و واکنشی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d02-s04-t01",
+                  "code": "R06.D2.S4.T1",
+                  "title": "فیلد متنی",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-06-d03",
+          "code": "R06.D3",
+          "title": "رابط حلقه‌های جغرافیایی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-06-d03-s01",
+              "code": "R06.D3.S1",
+              "title": "فعالان استانی / شهرستانی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d03-s01-t01",
+                  "code": "R06.D3.S1.T1",
+                  "title": "فیلد متنی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d03-s02",
+              "code": "R06.D3.S2",
+              "title": "فعالان بومی / محلی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d03-s02-t01",
+                  "code": "R06.D3.S2.T1",
+                  "title": "محوریت مساجد",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d03-s02-t02",
+                  "code": "R06.D3.S2.T2",
+                  "title": "محوریت محلات",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d03-s02-t03",
+                  "code": "R06.D3.S2.T3",
+                  "title": "محوریت شهر یا روستا",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d03-s02-t04",
+                  "code": "R06.D3.S2.T4",
+                  "title": "محوریت قومیت ها",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d03-s03",
+              "code": "R06.D3.S3",
+              "title": "فعالان فراملی و بین المللی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d03-s03-t01",
+                  "code": "R06.D3.S3.T1",
+                  "title": "جبهه مقاومت",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d03-s03-t02",
+                  "code": "R06.D3.S3.T2",
+                  "title": "دیاسپورا",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d03-s03-t03",
+                  "code": "R06.D3.S3.T3",
+                  "title": "جهان عرب",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d03-s03-t04",
+                  "code": "R06.D3.S3.T4",
+                  "title": "اروپا و آمریکا",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d03-s03-t05",
+                  "code": "R06.D3.S3.T5",
+                  "title": "کشورهای شرقی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-06-d03-s03-t06",
+                  "code": "R06.D3.S3.T6",
+                  "title": "سایر عرصه های بین الملل / فیلد متنی",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-06-d04",
+          "code": "R06.D4",
+          "title": "رابط حلقه‌های مهارتی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-06-d04-s01",
+              "code": "R06.D4.S1",
+              "title": "خوشه نقش",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d04-s01-t01",
+                  "code": "R06.D4.S1.T1",
+                  "title": "قابل انتخاب چند تایی از تخصص ها و گرایش ها",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d04-s02",
+              "code": "R06.D4.S2",
+              "title": "خوشه حوزه تخصصی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d04-s02-t01",
+                  "code": "R06.D4.S2.T1",
+                  "title": "قابل انتخاب چند تایی از تخصص ها و گرایش ها",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d04-s03",
+              "code": "R06.D4.S3",
+              "title": "خوشه تخصص و گرایش",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d04-s03-t01",
+                  "code": "R06.D4.S3.T1",
+                  "title": "قابل انتخاب چند تایی از تخصص ها و گرایش ها",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-06-d04-s04",
+              "code": "R06.D4.S4",
+              "title": "خوشه های ترکیبی و انضمامی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-06-d04-s04-t01",
+                  "code": "R06.D4.S4.T1",
+                  "title": "قابل انتخاب چند تایی از تخصص ها و گرایش ها",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-06-d05",
+          "code": "R06.D5",
+          "title": "سایر",
+          "gradeCount": 6,
+          "specialties": []
+        }
+      ]
+    },
+    {
+      "id": "role-07",
+      "code": "R07",
+      "title": "مرجع پاسخ",
+      "description": "پاسخگویی علمی و تخصصی، ترویج اندیشه دینی، مدیریت رسانه‌های مرجع و راستی‌آزمایی و مقابله با شایعات در فضای رسانه.",
+      "domains": [
+        {
+          "id": "role-07-d01",
+          "code": "R07.D1",
+          "title": "کنشگر علمی-تخصصی در رسانه",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-07-d01-s01",
+              "code": "R07.D1.S1",
+              "title": "علوم و معارف اسلامی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d01-s01-t01",
+                  "code": "R07.D1.S1.T1",
+                  "title": "کلام، عقاید و مسائل بنیادین",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-07-d01-s01-t02",
+                  "code": "R07.D1.S1.T2",
+                  "title": "فقه، حقوق، احکام و مسائل مستحدثه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-07-d01-s01-t03",
+                  "code": "R07.D1.S1.T3",
+                  "title": "تاریخ اسلام، سیره و تحلیل وقایع تاریخی",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-07-d01-s02",
+              "code": "R07.D1.S2",
+              "title": "علوم انسانی و اجتماعی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d01-s02-t01",
+                  "code": "R07.D1.S2.T1",
+                  "title": "جامعه شناسی، علوم سیاسی و روابط بین الملل",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-07-d01-s02-t02",
+                  "code": "R07.D1.S2.T2",
+                  "title": "روانشناسی، علوم تربیتی و مشاوره",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-07-d01-s02-t03",
+                  "code": "R07.D1.S2.T3",
+                  "title": "مدیریت و اقتصاد اسلامی",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-07-d02",
+          "code": "R07.D2",
+          "title": "مروج علم و اندیشه تخصصی در رسانه",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-07-d02-s01",
+              "code": "R07.D2.S1",
+              "title": "مدیریت هویت دیجیتال اندیشمندان",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d02-s01-t01",
+                  "code": "R07.D2.S1.T1",
+                  "title": "مدیریت حساب کاربری و آواتار اندیشمندان",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-07-d02-s01-t02",
+                  "code": "R07.D2.S1.T2",
+                  "title": "مدیر و مشاور برندسازی شخصی اندیشمندان",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-07-d02-s02",
+              "code": "R07.D2.S2",
+              "title": "ترجمه و فرآوری رسانه ای اندیشه و دانش",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d02-s02-t01",
+                  "code": "R07.D2.S2.T1",
+                  "title": "تقطیع، خلاصه سازی و تنظیم محتوا",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-07-d02-s02-t02",
+                  "code": "R07.D2.S2.T2",
+                  "title": "ژورنالیسم علمی و تبدیل متون علمی به متون رسانه ای",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-07-d03",
+          "code": "R07.D3",
+          "title": "صاحب نمانام مرجع علمی - تخصصی در رسانه",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-07-d03-s01",
+              "code": "R07.D3.S1",
+              "title": "سامانه های جامع پرسش و پاسخ",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d03-s01-t01",
+                  "code": "R07.D3.S1.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-07-d03-s02",
+              "code": "R07.D3.S2",
+              "title": "رسانه های مرجع موضوعات تخصصی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d03-s02-t01",
+                  "code": "R07.D3.S2.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-07-d04",
+          "code": "R07.D4",
+          "title": "ارزیاب و راستی آزمای علمی - تخصصی در رسانه",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-07-d04-s01",
+              "code": "R07.D4.S1",
+              "title": "فکت چک وقایع روز",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d04-s01-t01",
+                  "code": "R07.D4.S1.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-07-d04-s02",
+              "code": "R07.D4.S2",
+              "title": "مقابله با شایعات سازمان یافته",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d04-s02-t01",
+                  "code": "R07.D4.S2.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-07-d04-s03",
+              "code": "R07.D4.S3",
+              "title": "اعتبارسنجی محتوا",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-07-d04-s03-t01",
+                  "code": "R07.D4.S3.T1",
+                  "title": "ندارد",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-07-d05",
+          "code": "R07.D5",
+          "title": "سایر",
+          "gradeCount": 6,
+          "specialties": []
+        }
+      ]
+    },
+    {
+      "id": "role-08",
+      "code": "R08",
+      "title": "فناور",
+      "description": "طراحی، توسعه نرم‌افزار، زیرساخت، بازی‌وارسازی، مهندسی داده، هوش مصنوعی و تأمین امنیت سایبری برای زیست‌بوم رسانه‌ای.",
+      "domains": [
+        {
+          "id": "role-08-d01",
+          "code": "R08.D1",
+          "title": "نرم افزار",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-08-d01-s01",
+              "code": "R08.D1.S1",
+              "title": "توسعه نرم افزار",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d01-s01-t01",
+                  "code": "R08.D1.S1.T1",
+                  "title": "برنامه نویسی Back-end",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s01-t02",
+                  "code": "R08.D1.S1.T2",
+                  "title": "توسعه نرم افزارهای Mobile",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s01-t03",
+                  "code": "R08.D1.S1.T3",
+                  "title": "برنامه نویسی Front-end",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s01-t04",
+                  "code": "R08.D1.S1.T4",
+                  "title": "توسعه دهنده Full-Stack",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-08-d01-s02",
+              "code": "R08.D1.S2",
+              "title": "توسعه بازی و بازی وارسازی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d01-s02-t01",
+                  "code": "R08.D1.S2.T1",
+                  "title": "برنامه نویس موتورهای بازی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s02-t02",
+                  "code": "R08.D1.S2.T2",
+                  "title": "طراح و پشتیبان مکانیسم بازی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s02-t03",
+                  "code": "R08.D1.S2.T3",
+                  "title": "توسعه دهنده فنی-هنری Technical Artist",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s02-t04",
+                  "code": "R08.D1.S2.T4",
+                  "title": "معمار بازی وارسازی Gamification",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-08-d01-s03",
+              "code": "R08.D1.S3",
+              "title": "طراحی و مدیریت محصول",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d01-s03-t01",
+                  "code": "R08.D1.S3.T1",
+                  "title": "مدیر محصول Product Manager",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s03-t02",
+                  "code": "R08.D1.S3.T2",
+                  "title": "طراح تجربه کاربری UX",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s03-t03",
+                  "code": "R08.D1.S3.T3",
+                  "title": "طراح رابط کاربری UI",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s03-t04",
+                  "code": "R08.D1.S3.T4",
+                  "title": "تست و کیفیت نرم افزار QA",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-08-d01-s04",
+              "code": "R08.D1.S4",
+              "title": "زیرساخت",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d01-s04-t01",
+                  "code": "R08.D1.S4.T1",
+                  "title": "مهندس شبکه",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s04-t02",
+                  "code": "R08.D1.S4.T2",
+                  "title": "دواپس",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s04-t03",
+                  "code": "R08.D1.S4.T3",
+                  "title": "مدیر سیستم و سرور",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s04-t04",
+                  "code": "R08.D1.S4.T4",
+                  "title": "زیرساخت ابری",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s04-t05",
+                  "code": "R08.D1.S4.T5",
+                  "title": "پشتیبان SRE",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-08-d01-s05",
+              "code": "R08.D1.S5",
+              "title": "پشتیبان فنی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d01-s05-t01",
+                  "code": "R08.D1.S5.T1",
+                  "title": "پشتیبانی فنی کاربران Help Desk",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s05-t02",
+                  "code": "R08.D1.S5.T2",
+                  "title": "کارشناس مانیتورینگ NOC Operator",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d01-s05-t03",
+                  "code": "R08.D1.S5.T3",
+                  "title": "کارشناس مستند سازی فنی",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-08-d02",
+          "code": "R08.D2",
+          "title": "داده و هوش مصنوعی",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-08-d02-s01",
+              "code": "R08.D2.S1",
+              "title": "مهندسی و تحلیل داده",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d02-s01-t01",
+                  "code": "R08.D2.S1.T1",
+                  "title": "طراح خطوط انتقال داده ETL",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d02-s01-t02",
+                  "code": "R08.D2.S1.T2",
+                  "title": "راهبر پایگاه داده DBA",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d02-s01-t03",
+                  "code": "R08.D2.S1.T3",
+                  "title": "تحلیلگر داده BI",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-08-d02-s02",
+              "code": "R08.D2.S2",
+              "title": "هوش مصنوعی AI",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d02-s02-t01",
+                  "code": "R08.D2.S2.T1",
+                  "title": "یادگیری ماشین ML",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d02-s02-t02",
+                  "code": "R08.D2.S2.T2",
+                  "title": "پردازش زبان NLP Specialist",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d02-s02-t03",
+                  "code": "R08.D2.S2.T3",
+                  "title": "توسعه عامل هوشمند و ربات AI Agent / Bot",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-08-d03",
+          "code": "R08.D3",
+          "title": "امنیت",
+          "gradeCount": null,
+          "specialties": [
+            {
+              "id": "role-08-d03-s01",
+              "code": "R08.D3.S1",
+              "title": "ارزیابی و امنیت هجومی",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d03-s01-t01",
+                  "code": "R08.D3.S1.T1",
+                  "title": "نفوذ و هک",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d03-s01-t02",
+                  "code": "R08.D3.S1.T2",
+                  "title": "امنیت کدهای نرم افزار",
+                  "gradeCount": null
+                }
+              ]
+            },
+            {
+              "id": "role-08-d03-s02",
+              "code": "R08.D3.S2",
+              "title": "دفاع سایبری و امنیت عملیات",
+              "gradeCount": null,
+              "tendencies": [
+                {
+                  "id": "role-08-d03-s02-t01",
+                  "code": "R08.D3.S2.T1",
+                  "title": "کارشناس پاسخگویی فنی و بازیابی",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d03-s02-t02",
+                  "code": "R08.D3.S2.T2",
+                  "title": "امنیت شبکه SOC",
+                  "gradeCount": null
+                },
+                {
+                  "id": "role-08-d03-s02-t03",
+                  "code": "R08.D3.S2.T3",
+                  "title": "امنیت فرآیندهای توسعه  DevSecOps / AppSec",
+                  "gradeCount": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "role-08-d04",
+          "code": "R08.D4",
+          "title": "سایر",
+          "gradeCount": 6,
+          "specialties": []
+        }
+      ]
+    }
+  ]
+}

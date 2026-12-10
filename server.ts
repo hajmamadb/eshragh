@@ -1,0 +1,3949 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+app.use(express.json({ limit: '8mb' }));
+
+const PORT = Number(process.env.PORT) || 3000;
+
+interface RoleCatalogItem {
+  id: string;
+  title: string;
+  domains: Array<{
+    id: string;
+    title: string;
+    specialties: Array<{
+      id: string;
+      title: string;
+      tendencies: Array<{ id: string; title: string }>;
+    }>;
+  }>;
+}
+
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+interface IsmcAiConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+function getIsmcAiConfig(): IsmcAiConfig | null {
+  const apiKey = process.env.ISMC_AI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_ISMC_AI_API_KEY') {
+    return null;
+  }
+  const rawBase = (process.env.ISMC_AI_BASE_URL?.trim() || 'https://ai.ismc.ir/api').replace(
+    /\/+$/,
+    ''
+  );
+  if (!/^https:\/\//i.test(rawBase)) {
+    return null;
+  }
+  const model = process.env.ISMC_AI_MODEL?.trim() || 'qwen38';
+  return { baseUrl: rawBase, apiKey, model };
+}
+
+async function callIsmcChatJson(
+  config: IsmcAiConfig,
+  systemInstruction: string,
+  userPrompt: string,
+  screenshot?: { mimeType: string; data: string } | null
+): Promise<Record<string, unknown>> {
+  const candidateUrls = config.baseUrl.endsWith('/v1')
+    ? [`${config.baseUrl}/chat/completions`]
+    : [`${config.baseUrl}/chat/completions`, `${config.baseUrl}/v1/chat/completions`];
+
+  let lastError = 'پاسخی از سرویس مدل qwen38 دریافت نشد.';
+
+  const userContent:
+    | string
+    | Array<
+        | { type: 'text'; text: string }
+        | { type: 'image_url'; image_url: { url: string } }
+      > = screenshot
+    ? [
+        { type: 'text', text: userPrompt },
+        {
+          type: 'image_url',
+          image_url: { url: `data:${screenshot.mimeType};base64,${screenshot.data}` },
+        },
+      ]
+    : userPrompt;
+
+  for (const endpoint of candidateUrls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 50000);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: config.model,
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: userContent },
+          ],
+          temperature: 0.2,
+          stream: false,
+        }),
+        signal: controller.signal,
+      });
+
+      if (response.status === 404 && endpoint !== candidateUrls[candidateUrls.length - 1]) {
+        continue;
+      }
+
+      const textBody = await response.text();
+      if (!response.ok) {
+        // If model doesn't support multimodal image_url, retry text-only cleanly
+        if (screenshot && (response.status === 400 || response.status === 422)) {
+          return await callIsmcChatJson(
+            config,
+            systemInstruction,
+            `${userPrompt}\n\n[توجه: مدل فعلی درگاه قابلیت پردازش مستقیم فایل تصویر را فعال نکرده است؛ تحلیل را بر اساس متن صفحه و توضیحات انجام بده و اگر عددی موجود نبود صادقانه اطلاع بده.]`,
+            null
+          );
+        }
+        lastError = `کد وضعیت ${response.status}: ${textBody.slice(0, 240)}`;
+        throw new Error(lastError);
+      }
+
+      const jsonBody = JSON.parse(textBody) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const content = jsonBody?.choices?.[0]?.message?.content || '';
+      const withoutThink = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      const parsed = extractJsonObject(withoutThink);
+      if (!parsed) {
+        throw new Error('خروجی مدل qwen38 در قالب JSON معتبر نبود.');
+      }
+      return parsed;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      if (endpoint === candidateUrls[candidateUrls.length - 1]) {
+        throw new Error(lastError);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw new Error(lastError);
+}
+
+const SAFE_HANDLE_REGEX = /^[A-Za-z0-9._-]{2,64}$/;
+
+interface CrawledChannelData {
+  snippet: string | null;
+  extractedTitle?: string;
+  extractedMetrics?: {
+    membersCount: string;
+    avgViewsLast30Posts: string;
+    avgPostsLastWeek: string;
+    engagementRate?: string;
+    activityPulse?: 'very_active' | 'active' | 'moderate' | 'low' | 'unknown';
+    metricsNote: string;
+  };
+}
+
+function parseCompactCountServer(raw: string): number | null {
+  if (!raw) return null;
+  const norm = toEnglishDigitsServer(raw)
+    .replace(/[,٬\s\u200c]+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const match = norm.match(/(\d+(?:\.\d+)?)\s*(k|m|b|هزار|میلیون|ملیون)?/i);
+  if (!match) return null;
+  const base = Number(match[1]);
+  if (!Number.isFinite(base) || base <= 0) return null;
+  const unit = (match[2] || '').toLowerCase();
+  let mult = 1;
+  if (unit === 'k' || unit === 'هزار') mult = 1_000;
+  else if (unit === 'm' || unit === 'میلیون' || unit === 'ملیون') mult = 1_000_000;
+  else if (unit === 'b') mult = 1_000_000_000;
+  return Math.round(base * mult);
+}
+
+function inferActivityPulseFromWeeklyServer(
+  postsPerWeek: number
+): 'very_active' | 'active' | 'moderate' | 'low' | 'unknown' {
+  if (!Number.isFinite(postsPerWeek) || postsPerWeek <= 0) return 'unknown';
+  if (postsPerWeek >= 10) return 'very_active';
+  if (postsPerWeek >= 4) return 'active';
+  if (postsPerWeek >= 1) return 'moderate';
+  return 'low';
+}
+
+async function crawlPublicChannelServer(safeUrl: string): Promise<CrawledChannelData> {
+  try {
+    const parsed = new URL(safeUrl);
+    const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+    const segments = parsed.pathname.split('/').filter(Boolean);
+
+    // Strict static allowlist of public social/messenger preview pages only (no arbitrary host fetching)
+    let targetFetchUrl: string | null = null;
+    if (host === 't.me' || host === 'telegram.me') {
+      const handle = segments[0] === 's' ? segments[1] : segments[0];
+      if (handle && SAFE_HANDLE_REGEX.test(handle)) {
+        targetFetchUrl = `https://t.me/s/${encodeURIComponent(handle)}`;
+      }
+    } else if (host === 'eitaa.com') {
+      const handle = segments[0];
+      if (handle && SAFE_HANDLE_REGEX.test(handle)) {
+        targetFetchUrl = `https://eitaa.com/${encodeURIComponent(handle)}`;
+      }
+    } else if (host === 'ble.ir') {
+      const handle = segments[0];
+      if (handle && SAFE_HANDLE_REGEX.test(handle)) {
+        targetFetchUrl = `https://ble.ir/${encodeURIComponent(handle)}`;
+      }
+    } else if (host === 'aparat.com') {
+      const handle = segments[0];
+      if (handle && SAFE_HANDLE_REGEX.test(handle)) {
+        targetFetchUrl = `https://www.aparat.com/${encodeURIComponent(handle)}`;
+      }
+    } else if (host === 'rubika.ir') {
+      const handle = segments[0];
+      if (handle && SAFE_HANDLE_REGEX.test(handle)) {
+        targetFetchUrl = `https://rubika.ir/${encodeURIComponent(handle)}`;
+      }
+    } else if (host === 'splus.ir') {
+      const handle = segments[0];
+      if (handle && SAFE_HANDLE_REGEX.test(handle)) {
+        targetFetchUrl = `https://splus.ir/${encodeURIComponent(handle)}`;
+      }
+    }
+
+    if (!targetFetchUrl) return { snippet: null };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(targetFetchUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; EshraghPublicCrawler/2.0)',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'fa-IR,fa;q=0.9,en;q=0.8',
+        },
+        signal: controller.signal,
+      });
+
+      if (!res.ok) return { snippet: null };
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+        return { snippet: null };
+      }
+
+      const html = (await res.text()).slice(0, 240_000);
+
+      // Extract meta tags (title, description, og:title, og:description)
+      const metaMatches: string[] = [];
+      let extractedTitle: string | undefined;
+      const ogTitleMatch = html.match(
+        /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']{1,160})["'][^>]*>/i
+      );
+      if (ogTitleMatch?.[1]) extractedTitle = ogTitleMatch[1].trim();
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      if (titleMatch?.[1]) {
+        const cleanT = titleMatch[1].replace(/\s+/g, ' ').trim();
+        metaMatches.push(`Title: ${cleanT}`);
+        if (!extractedTitle) extractedTitle = cleanT.slice(0, 90);
+      }
+
+      const metaRegex =
+        /<meta[^>]+(?:name|property)=["'](?:description|og:title|og:description)["'][^>]+content=["']([^"']{1,400})["'][^>]*>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = metaRegex.exec(html)) !== null) {
+        metaMatches.push(m[1].trim());
+      }
+
+      // Structured numeric extraction by crawler
+      const extraLines: string[] = [];
+      let membersNum: number | null = null;
+
+      const tgCounter = html.match(/class=["']tgme_header_counter["'][^>]*>([^<]+)</i);
+      if (tgCounter?.[1]) {
+        extraLines.push(`Subscribers: ${tgCounter[1].trim()}`);
+        membersNum = parseCompactCountServer(tgCounter[1]);
+      }
+
+      // Parse recent post views
+      const viewRegex = /class=["']tgme_widget_message_views["'][^>]*>([^<]+)</gi;
+      const viewsRaw: string[] = [];
+      const viewNums: number[] = [];
+      let vm: RegExpExecArray | null;
+      while ((vm = viewRegex.exec(html)) !== null && viewsRaw.length < 30) {
+        const vStr = vm[1].trim();
+        viewsRaw.push(vStr);
+        const parsedV = parseCompactCountServer(vStr);
+        if (parsedV) viewNums.push(parsedV);
+      }
+      if (viewsRaw.length > 0) {
+        extraLines.push(`Recent post views (${viewsRaw.length} posts): ${viewsRaw.join(', ')}`);
+      }
+      const avgViewsNum =
+        viewNums.length > 0
+          ? Math.round(viewNums.reduce((a, b) => a + b, 0) / viewNums.length)
+          : null;
+
+      // Parse recent post timestamps to compute posts per week
+      const dateRegex = /<time[^>]+datetime=["']([^"']+)["']/gi;
+      const dates: string[] = [];
+      const timestamps: number[] = [];
+      let dm: RegExpExecArray | null;
+      while ((dm = dateRegex.exec(html)) !== null && dates.length < 30) {
+        const dStr = dm[1].trim();
+        dates.push(dStr);
+        const ts = Date.parse(dStr);
+        if (Number.isFinite(ts)) timestamps.push(ts);
+      }
+      if (dates.length > 0) {
+        extraLines.push(`Recent post timestamps (${dates.length}): ${dates.slice(-15).join(', ')}`);
+      }
+
+      let weeklyPostsNum: number | null = null;
+      if (timestamps.length >= 2) {
+        const sortedTs = [...timestamps].sort((a, b) => a - b);
+        const spanDays = Math.max(
+          1,
+          (sortedTs[sortedTs.length - 1] - sortedTs[0]) / (1000 * 60 * 60 * 24)
+        );
+        weeklyPostsNum = Math.max(1, Math.round((sortedTs.length / spanDays) * 7));
+      }
+
+      // Plain text excerpt for Eitaa / Bale / Aparat / Rubika / Telegram bio & counters
+      const stripped = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;|&amp;|&quot;|&#39;/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 2600);
+
+      // Generic Persian/English subscriber/follower regex on stripped text when platform-specific counter absent
+      if (!membersNum && stripped) {
+        const genericSubMatch = stripped.match(
+          /([\d۰-۹.,٬]+\s*(?:[kKmM]|هزار|میلیون)?)\s*(?:عضو|اعضا|ممبر|دنبال[\u200c\s]?کننده|مشترک|subscribers?|followers?|members?)/i
+        );
+        if (genericSubMatch?.[1]) {
+          membersNum = parseCompactCountServer(genericSubMatch[1]);
+        }
+      }
+
+      const membersStr = membersNum ? String(membersNum) : '';
+      const viewsStr = avgViewsNum ? String(avgViewsNum) : '';
+      const postsStr = weeklyPostsNum ? String(weeklyPostsNum) : '';
+      const hasCrawlerNums = Boolean(membersStr || viewsStr || postsStr);
+
+      if (hasCrawlerNums) {
+        extraLines.push(
+          `[آمار استخراج‌شده مستقیم توسط کرالر]: اعضا=${membersStr || 'نامشخص'} | میانگین بازدید=${
+            viewsStr || 'نامشخص'
+          } | انتشار هفتگی=${postsStr || 'نامشخص'}`
+        );
+      }
+
+      const combined = [
+        `[پیش‌نمایش عمومی خوانده‌شده توسط کرالر از ${targetFetchUrl}]`,
+        ...metaMatches.slice(0, 4),
+        ...extraLines,
+        stripped ? `متن صفحه: ${stripped}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      return {
+        snippet: combined.length > 40 ? combined.slice(0, 4000) : null,
+        extractedTitle,
+        extractedMetrics: hasCrawlerNums
+          ? {
+              membersCount: membersStr,
+              avgViewsLast30Posts: viewsStr,
+              avgPostsLastWeek: postsStr,
+              engagementRate: computeEngagementRateServer(membersStr, viewsStr),
+              activityPulse: weeklyPostsNum
+                ? inferActivityPulseFromWeeklyServer(weeklyPostsNum)
+                : 'unknown',
+              metricsNote: 'آمار به‌صورت خودکار توسط کرالر از صفحه عمومی کانال استخراج شد.',
+            }
+          : undefined,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return { snippet: null };
+  }
+}
+
+async function fetchPublicChannelSnippetServer(safeUrl: string): Promise<string | null> {
+  const res = await crawlPublicChannelServer(safeUrl);
+  return res.snippet;
+}
+
+function toEnglishDigitsServer(input: string): string {
+  return String(input || '')
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
+}
+
+function isValidIranianNationalCodeServer(raw: string): boolean {
+  const digits = toEnglishDigitsServer(raw).trim();
+  if (!/^\d{10}$/.test(digits)) return false;
+  if (/^(\d)\1{9}$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    sum += Number(digits[i]) * (10 - i);
+  }
+  const remainder = sum % 11;
+  const control = Number(digits[9]);
+  return remainder < 2 ? control === remainder : control === 11 - remainder;
+}
+
+function isValidForeignUniqueCodeServer(raw: string): boolean {
+  const digits = toEnglishDigitsServer(raw).trim();
+  if (!/^\d{12}$/.test(digits)) return false;
+  if (/^(\d)\1{11}$/.test(digits)) return false;
+  return true;
+}
+
+function isValidIranianMobileServer(raw: string): boolean {
+  const digits = toEnglishDigitsServer(raw).trim();
+  return /^09\d{9}$/.test(digits);
+}
+
+app.get('/api/health', (_req, res) => {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const geminiConfigured = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+  const ismcConfig = getIsmcAiConfig();
+  const ismcConfigured = Boolean(ismcConfig);
+  const shahkarConfigured = Boolean(
+    process.env.SHAHKAR_API_URL?.trim() && process.env.SHAHKAR_API_TOKEN?.trim()
+  );
+  res.json({
+    ok: true,
+    aiConfigured: geminiConfigured || ismcConfigured,
+    geminiConfigured,
+    ismcConfigured,
+    ismcModel: process.env.ISMC_AI_MODEL?.trim() || 'qwen38',
+    shahkarConfigured,
+  });
+});
+
+app.post('/api/auth/verify-shahkar', async (req, res) => {
+  try {
+    const { nationality, identifier, phone } = req.body as {
+      nationality?: 'iranian' | 'foreign';
+      identifier?: string;
+      phone?: string;
+    };
+
+    if (nationality !== 'iranian' && nationality !== 'foreign') {
+      res.status(400).json({
+        matched: false,
+        code: 'INVALID_NATIONALITY',
+        message: 'ملیت انتخاب‌شده نامعتبر است.',
+      });
+      return;
+    }
+
+    const normalizedId = toEnglishDigitsServer(identifier || '').trim();
+    const normalizedPhone = toEnglishDigitsServer(phone || '').trim();
+
+    if (!/^\d+$/.test(normalizedId)) {
+      res.status(400).json({
+        matched: false,
+        code: 'NON_NUMERIC_IDENTIFIER',
+        message:
+          nationality === 'iranian'
+            ? 'کد ملی باید فقط شامل ارقام عددی باشد.'
+            : 'کد یکتای اتباع باید فقط شامل ارقام عددی باشد.',
+      });
+      return;
+    }
+
+    if (nationality === 'iranian') {
+      if (!isValidIranianNationalCodeServer(normalizedId)) {
+        res.status(400).json({
+          matched: false,
+          code: 'INVALID_NATIONAL_CODE',
+          message: 'کد ملی ۱۰ رقمی واردشده از نظر ساختار و رقم کنترلی معتبر نیست.',
+        });
+        return;
+      }
+    } else {
+      if (!isValidForeignUniqueCodeServer(normalizedId)) {
+        res.status(400).json({
+          matched: false,
+          code: 'INVALID_FOREIGN_UNIQUE_CODE',
+          message: 'کد یکتای اتباع باید دقیقاً ۱۲ رقم عددی معتبر باشد.',
+        });
+        return;
+      }
+    }
+
+    if (!isValidIranianMobileServer(normalizedPhone)) {
+      res.status(400).json({
+        matched: false,
+        code: 'INVALID_MOBILE',
+        message: 'شماره همراه باید دقیقاً ۱۱ رقم عددی و با ۰۹ شروع شود.',
+      });
+      return;
+    }
+
+    const shahkarUrl = process.env.SHAHKAR_API_URL?.trim();
+    const shahkarToken = process.env.SHAHKAR_API_TOKEN?.trim();
+
+    // Live Shahkar Gateway path (when configured via server environment variables)
+    if (shahkarUrl && shahkarToken) {
+      const gatewayResponse = await fetch(shahkarUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${shahkarToken}`,
+        },
+        body: JSON.stringify({
+          serviceNumber: normalizedPhone,
+          identificationNo: normalizedId,
+          identificationType: nationality === 'iranian' ? 0 : 1,
+        }),
+      });
+
+      const gatewayJson = (await gatewayResponse.json().catch(() => ({}))) as {
+        matched?: boolean;
+        response?: number;
+        trackingId?: string;
+        message?: string;
+      };
+
+      const isMatched =
+        gatewayResponse.ok &&
+        (gatewayJson.matched === true || gatewayJson.response === 200);
+
+      if (!isMatched) {
+        res.status(422).json({
+          matched: false,
+          mode: 'live',
+          code: 'SHAHKAR_MISMATCH',
+          message:
+            gatewayJson.message ||
+            'شماره همراه واردشده در سامانه شاهکار به نام مالک این شناسه ثبت نشده است.',
+        });
+        return;
+      }
+
+      res.json({
+        matched: true,
+        mode: 'live',
+        trackingId: gatewayJson.trackingId || `SHK-${Date.now().toString().slice(-8)}`,
+        verifiedAt: new Date().toISOString(),
+        message: 'تطبیق مالکیت شماره همراه و شناسه در سامانه شاهکار تأیید شد.',
+      });
+      return;
+    }
+
+    // Backend Prototype Sandbox Shahkar Check (strict format + deterministic mismatch simulation)
+    if (normalizedPhone.endsWith('0000')) {
+      res.status(422).json({
+        matched: false,
+        mode: 'sandbox',
+        code: 'SHAHKAR_MISMATCH',
+        message:
+          'عدم تطبیق شاهکار: شماره تلفن همراه واردشده متعلق به مالک این کد ملی/کد یکتا نیست.',
+      });
+      return;
+    }
+
+    res.json({
+      matched: true,
+      mode: 'sandbox',
+      trackingId: `SHK-DEMO-${Date.now().toString().slice(-6)}`,
+      verifiedAt: new Date().toISOString(),
+      message:
+        'استعلام تطبیق شاهکار در سرور انجام شد (حالت پیش‌نمایش؛ درگاه رسمی شاهکار متصل نیست).',
+    });
+  } catch (err) {
+    console.error('[API /api/auth/verify-shahkar] Error:', err);
+    res.status(502).json({
+      matched: false,
+      code: 'SHAHKAR_GATEWAY_ERROR',
+      message: 'خطا در برقراری ارتباط با سرویس استعلام شاهکار. لطفاً دوباره تلاش کنید.',
+    });
+  }
+});
+
+const PRIVATE_OR_LOCAL_HOST_SERVER_REGEX =
+  /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|::1|\[::1\]|172\.(1[6-9]|2\d|3[0-1])\.)/i;
+
+function normalizeSafeHttpUrlServer(raw: string): string | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 500) return null;
+  if (/^(javascript|data|vbscript|file|ftp):/i.test(trimmed)) return null;
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProtocol);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || !host.includes('.') || host.endsWith('.local') || host.endsWith('.internal')) {
+      return null;
+    }
+    if (PRIVATE_OR_LOCAL_HOST_SERVER_REGEX.test(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function detectPlatformServer(safeUrl: string): {
+  platform: string;
+  platformLabel: string;
+  handleOrDomain: string;
+} {
+  const parsed = new URL(safeUrl);
+  const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+  const pathParts = parsed.pathname.split('/').filter(Boolean);
+  const firstSegment = pathParts[0] ? `@${pathParts[0].replace(/^@/, '')}` : host;
+
+  if (host === 'eitaa.com' || host.endsWith('.eitaa.com') || host === 'eitaa.ir') {
+    return { platform: 'eitaa', platformLabel: 'پیام‌رسان ایتا', handleOrDomain: firstSegment };
+  }
+  if (host === 'ble.ir' || host.endsWith('.ble.ir') || host === 'bale.ai') {
+    return { platform: 'bale', platformLabel: 'پیام‌رسان بله', handleOrDomain: firstSegment };
+  }
+  if (host === 'rubika.ir' || host.endsWith('.rubika.ir')) {
+    return { platform: 'rubika', platformLabel: 'روبیکا', handleOrDomain: firstSegment };
+  }
+  if (host === 'splus.ir' || host.endsWith('.splus.ir')) {
+    return { platform: 'soroush', platformLabel: 'سروش‌پلاس', handleOrDomain: firstSegment };
+  }
+  if (host === 't.me' || host === 'telegram.me' || host.endsWith('.t.me')) {
+    return { platform: 'telegram', platformLabel: 'تلگرام', handleOrDomain: firstSegment };
+  }
+  if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+    return { platform: 'instagram', platformLabel: 'اینستاگرام', handleOrDomain: firstSegment };
+  }
+  if (host === 'aparat.com' || host.endsWith('.aparat.com')) {
+    return { platform: 'aparat', platformLabel: 'آپارات', handleOrDomain: firstSegment };
+  }
+  if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+    return { platform: 'youtube', platformLabel: 'یوتیوب', handleOrDomain: firstSegment };
+  }
+  if (host === 'virgool.io' || host.endsWith('.virgool.io')) {
+    return { platform: 'virgool', platformLabel: 'ویرگول', handleOrDomain: firstSegment };
+  }
+  if (host === 'x.com' || host === 'twitter.com') {
+    return { platform: 'x_twitter', platformLabel: 'شبکه ایکس (X)', handleOrDomain: firstSegment };
+  }
+  if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
+    return { platform: 'linkedin', platformLabel: 'لینکدین', handleOrDomain: host };
+  }
+  return { platform: 'website', platformLabel: 'وب‌سایت', handleOrDomain: host };
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  try {
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+const VALID_ACTIVITY_CATEGORIES = new Set([
+  'media_content',
+  'social_media_mgmt',
+  'religious_propagation',
+  'teaching_training',
+  'religious_research',
+  'art_production',
+  'film_documentary',
+  'graphic_design',
+  'programming_tech',
+  'cultural_mgmt',
+  'social_organizational',
+  'executive_support',
+  'group_activity',
+  'other_activity',
+]);
+
+const VALID_EXPERIENCE = new Set(['under_1', '1_to_3', '3_to_5', '5_to_10', 'over_10']);
+
+const VALID_PARTICIPATION = new Set([
+  'individual',
+  'group_member',
+  'group_leader',
+  'independent',
+  'project_based',
+  'volunteer',
+]);
+
+const VALID_AUDIENCES = new Set([
+  'children_teens',
+  'youth',
+  'family',
+  'general_public',
+  'seminary_scholars',
+  'cultural_media_activists',
+  'managers_officials',
+  'other_groups',
+]);
+
+const LINK_PREVIEW_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    title: {
+      type: Type.STRING,
+      description: 'عنوان حرفه‌ای و کوتاه کارت فعالیت به فارسی (حداکثر ۶۰ کاراکتر)',
+    },
+    summary: {
+      type: Type.STRING,
+      description: 'خلاصه ۲ تا ۳ جمله‌ای از فعالیت کنشگر بر اساس لینک‌ها و توضیحات به فارسی روان',
+    },
+    roleHint: {
+      type: Type.STRING,
+      description: 'یک عبارت کوتاه برای توصیف مسئولیت محوری کاربر در این فعالیت',
+    },
+    detectedRole: {
+      type: Type.STRING,
+      description: 'نقش اصلی تشخیص‌داده‌شده از بانک نقش‌های اشراق (مانند آفرینشگر، توزیعگر، متفکر رسانه، پیشران، تعاملگر، سفیر، مرجع پاسخ، فناور)',
+    },
+    detectedSkills: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '۳ تا ۵ مهارت تخصصی تشخیص‌داده‌شده به صورت خودکار به فارسی',
+    },
+    contentTopics: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '۲ تا ۵ موضوع محتوایی فعالیت تشخیص‌داده‌شده به صورت خودکار (مانند معارف اسلامی، پاسخ به شبهات، خانواده، سواد رسانه)',
+    },
+    categories: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '۱ تا ۴ شناسه از دسته‌های مجاز فعالیت',
+    },
+    experience: {
+      type: Type.STRING,
+      description: 'یکی از under_1 | 1_to_3 | 3_to_5 | 5_to_10 | over_10 یا رشته خالی در صورت نامشخص بودن',
+    },
+    experienceBasis: {
+      type: Type.STRING,
+      description: 'مبنای دقیق تشخیص سابقه فعالیت (مثلاً اشاره به مدت فعالیت در توضیحات، تاریخ ایجاد کانال یا عدم دسترسی به تاریخچه)',
+    },
+    participationTypes: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '۱ تا ۳ مورد از individual | group_member | group_leader | independent | project_based | volunteer',
+    },
+    participationBasis: {
+      type: Type.STRING,
+      description: 'مبنای دقیق تشخیص نوع مشارکت (مثلاً اداره کانال توسط تیم، مسئولیت مدیریت صفحه یا فعالیت فردی و مستقل)',
+    },
+    audiences: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '۱ تا ۳ مورد از children_teens | youth | family | general_public | seminary_scholars | cultural_media_activists | managers_officials | other_groups',
+    },
+    outputs: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '۲ تا ۴ خروجی یا دستاورد مشخص این فعالیت به فارسی',
+    },
+    channelMetrics: {
+      type: Type.OBJECT,
+      properties: {
+        membersCount: {
+          type: Type.STRING,
+          description: 'فقط رقم عددی تعداد ممبرها/اعضا در صورت وجود در لینک یا توضیحات؛ در غیر این صورت رشته خالی ""',
+        },
+        avgViewsLast30Posts: {
+          type: Type.STRING,
+          description: 'فقط رقم عددی میانگین بازدید ۳۰ پست اخیر کانال در صورت وجود در لینک یا توضیحات؛ در غیر این صورت رشته خالی ""',
+        },
+        avgPostsLastWeek: {
+          type: Type.STRING,
+          description: 'فقط رقم عددی میانگین تعداد پست منتشرشده در ۱ هفته اخیر در صورت وجود در لینک یا توضیحات؛ در غیر این صورت رشته خالی ""',
+        },
+        metricsNote: {
+          type: Type.STRING,
+          description: 'توضیح کوتاه و صادقانه درباره مبنای استخراج آمار کانال (یا اعلام عدم دسترسی عمومی برای تکمیل توسط کاربر)',
+        },
+      },
+      required: ['membersCount', 'avgViewsLast30Posts', 'avgPostsLastWeek', 'metricsNote'],
+    },
+    environmentTitles: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          url: { type: Type.STRING },
+          title: { type: Type.STRING },
+        },
+        required: ['url', 'title'],
+      },
+      description: 'عنوان فارسی خوانا برای هر یک از لینک‌های ارسالی',
+    },
+    environmentMetrics: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          url: { type: Type.STRING },
+          membersCount: {
+            type: Type.STRING,
+            description: 'فقط رقم عددی تعداد ممبر/دنبال‌کننده مختص همین لینک یا رشته خالی ""',
+          },
+          avgViewsLast30Posts: {
+            type: Type.STRING,
+            description: 'فقط رقم عددی میانگین بازدید ۳۰ پست اخیر مختص همین لینک یا رشته خالی ""',
+          },
+          avgPostsLastWeek: {
+            type: Type.STRING,
+            description: 'فقط رقم عددی میانگین پست منتشره ۱ هفته اخیر مختص همین لینک یا رشته خالی ""',
+          },
+          metricsNote: {
+            type: Type.STRING,
+            description: 'توضیح کوتاه و صادقانه درباره آمار همین لینک',
+          },
+        },
+        required: ['url', 'membersCount', 'avgViewsLast30Posts', 'avgPostsLastWeek', 'metricsNote'],
+      },
+      description: 'آمار تفکیک‌شده (تعداد ممبر، میانگین بازدید ۳۰ پست اخیر و میانگین پست هفتگی) مختص هر لینک شبکه اجتماعی یا پیام‌رسان',
+    },
+    aiConfidence: {
+      type: Type.STRING,
+      description: 'یکی از high | medium | low',
+    },
+    aiReasoning: {
+      type: Type.STRING,
+      description: 'توضیح کوتاه ۱ تا ۲ جمله‌ای درباره نحوه استخراج کارت فعالیت از لینک‌ها و توضیحات',
+    },
+  },
+  required: [
+    'title',
+    'summary',
+    'roleHint',
+    'detectedRole',
+    'detectedSkills',
+    'contentTopics',
+    'categories',
+    'experienceBasis',
+    'participationTypes',
+    'participationBasis',
+    'audiences',
+    'outputs',
+    'channelMetrics',
+    'aiConfidence',
+    'aiReasoning',
+  ],
+};
+
+function sanitizeNumericMetricServer(raw: unknown): string {
+  const digits = toEnglishDigitsServer(String(raw || '')).replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return digits.slice(0, 10);
+}
+
+const VALID_ACTIVITY_PULSES = new Set(['very_active', 'active', 'moderate', 'low', 'unknown']);
+const VALID_METRICS_SOURCES = new Set([
+  'web_and_url',
+  'screenshot_vision',
+  'description',
+  'manual',
+  'unavailable',
+]);
+const ALLOWED_SCREENSHOT_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+function isQuotaExhaustedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('GenerateRequestsPerDay') ||
+    msg.includes('Quota exceeded')
+  );
+}
+
+async function callWithTransientRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (isQuotaExhaustedError(err)) {
+        throw err;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE');
+      if (!isTransient || attempt === maxRetries) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+function extractGroundingSourcesServer(response: unknown): Array<{ title: string; url: string }> {
+  const rec = response as {
+    candidates?: Array<{
+      groundingMetadata?: {
+        groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+      };
+    }>;
+  };
+  const chunks = rec?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return [];
+
+  const seen = new Set<string>();
+  const results: Array<{ title: string; url: string }> = [];
+  for (const chunk of chunks) {
+    const uri = chunk?.web?.uri;
+    if (!uri) continue;
+    const safeUrl = normalizeSafeHttpUrlServer(uri);
+    if (!safeUrl || seen.has(safeUrl)) continue;
+    seen.add(safeUrl);
+    const title =
+      typeof chunk?.web?.title === 'string' && chunk.web.title.trim()
+        ? chunk.web.title.trim().slice(0, 100)
+        : new URL(safeUrl).hostname.replace(/^www\./i, '');
+    results.push({ title, url: safeUrl });
+    if (results.length >= 5) break;
+  }
+  return results;
+}
+
+function computeEngagementRateServer(membersStr: string, avgViewsStr: string): string | undefined {
+  const members = Number(membersStr);
+  const views = Number(avgViewsStr);
+  if (!Number.isFinite(members) || !Number.isFinite(views) || members <= 0 || views <= 0) {
+    return undefined;
+  }
+  const ratio = (views / members) * 100;
+  if (ratio > 500) return undefined;
+  return `${ratio.toFixed(1)}%`;
+}
+
+function buildTelegramPreviewHint(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+    if (host !== 't.me' && host !== 'telegram.me') return null;
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments.length === 1 && /^[A-Za-z0-9_]{3,64}$/.test(segments[0])) {
+      return `https://t.me/s/${segments[0]}`;
+    }
+    if (segments[0] === 's' && segments[1]) {
+      return `https://t.me/s/${segments[1]}`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const METRICS_DETECTION_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    membersCount: {
+      type: Type.STRING,
+      description: 'فقط رقم عددی تعداد ممبرها/دنبال‌کنندگان/اعضا (مثلاً "14500") یا رشته خالی "" در صورت نبود داده واقعی',
+    },
+    avgViewsLast30Posts: {
+      type: Type.STRING,
+      description: 'فقط رقم عددی میانگین بازدید ۳۰ پست اخیر (یا میانگین پست‌های اخیر قابل مشاهده) یا رشته خالی "" در صورت نبود داده واقعی',
+    },
+    avgPostsLastWeek: {
+      type: Type.STRING,
+      description: 'فقط رقم عددی تعداد یا میانگین پست منتشرشده در ۱ هفته اخیر یا رشته خالی "" در صورت نبود داده واقعی',
+    },
+    activityPulse: {
+      type: Type.STRING,
+      description: 'یکی از very_active | active | moderate | low | unknown',
+    },
+    detectionSource: {
+      type: Type.STRING,
+      description: 'یکی از screenshot_vision | web_and_url | description | unavailable',
+    },
+    confidence: {
+      type: Type.STRING,
+      description: 'یکی از high | medium | low',
+    },
+    metricsNote: {
+      type: Type.STRING,
+      description: 'توضیح کوتاه، شفاف و صادقانه به فارسی درباره منبع استخراج آمار، نحوه محاسبه میانگین یا علت عدم دسترسی عمومی',
+    },
+  },
+  required: [
+    'membersCount',
+    'avgViewsLast30Posts',
+    'avgPostsLastWeek',
+    'activityPulse',
+    'detectionSource',
+    'confidence',
+    'metricsNote',
+  ],
+};
+
+const VALID_ATTACHMENT_CATEGORIES = new Set(['image', 'video', 'audio', 'document', 'other']);
+const VALID_REQUIREMENT_CATEGORIES = new Set([
+  'identity',
+  'portfolio',
+  'channel_activity',
+  'skill_proof',
+  'content_standard',
+]);
+const VALID_REQUIREMENT_STATUSES = new Set(['met', 'pending', 'needs_action']);
+const VALID_CLARIFICATION_TARGETS = new Set([
+  'role',
+  'specialty',
+  'tendency',
+  'skills',
+  'experience',
+  'participation',
+  'audience',
+  'dates',
+  'format',
+  'requirements',
+]);
+
+const ESHRAGH_ROLE_DEFINITIONS: Record<string, string> = {
+  آفرینشگر:
+    'تولیدکننده مستقیم آثار رسانه‌ای (ویدئو، پادکست، گرافیک، موشن، متن یا روایت خلاقانه) که خلق و اجرای اثر را بر عهده دارد.',
+  توزیعگر:
+    'اداره‌کننده کانال، صفحه، گروه یا شبکه انتشار که مسئولیت بازنشر هدفمند، زمان‌بندی، رشد مخاطب و رساندن محتوا به جامعه هدف را بر عهده دارد.',
+  'متفکر رسانه':
+    'تحلیلگر، ایده‌پرداز و نظریه‌پرداز رسانه‌ای که راهبرد محتوایی، تحلیل گفتمان، جریان‌شناسی و مهندسی پیام را هدایت می‌کند.',
+  پیشران:
+    'راهبر تیم، مدیر مجموعه یا هدایت‌کننده پویش‌ها و کنشگران رسانه‌ای که شبکه‌سازی، هماهنگی گروه‌ها و پیشبرد پروژه‌های جمعی را مدیریت می‌کند.',
+  تعاملگر:
+    'کنشگر فعال در گفت‌وگوی مستقیم با مخاطبان، پاسخ‌گویی در بخش نظرات، مدیریت تعاملات اجتماعی و اقناع مخاطب در فضای عمومی.',
+  سفیر:
+    'معرفی‌کننده گفتمان و شبکه‌های کنشگری در محافل جدید، پل ارتباطی میان زیست‌بوم‌های مختلف و جذب ظرفیت‌های تازه.',
+  'مرجع پاسخ':
+    'پاسخ‌گوی تخصصی و مستند به شبهات، پرسش‌های دینی، فکری، تربیتی یا اجتماعی با تکیه بر دانش پژوهشی و حوزوی/تخصصی.',
+  فناور:
+    'طراح و توسعه‌دهنده ابزارهای دیجیتال، وب‌سایت، ربات، هوش مصنوعی یا زیرساخت‌های فنی برای تسهیل و ارتقای کنشگری رسانه‌ای.',
+};
+
+function getRoleDefinitionServer(roleName: string): string {
+  const clean = roleName.trim();
+  if (ESHRAGH_ROLE_DEFINITIONS[clean]) return ESHRAGH_ROLE_DEFINITIONS[clean];
+  for (const [key, def] of Object.entries(ESHRAGH_ROLE_DEFINITIONS)) {
+    if (clean.includes(key)) return def;
+  }
+  return `نقش تخصصی «${clean}» در زیست‌بوم کنشگری رسانه‌ای اشراق با مسئولیت اجرای مستمر و اثرگذار در این حوزه.`;
+}
+
+interface SanitizedAttachmentServer {
+  id: string;
+  name: string;
+  mimeType: string;
+  category: 'image' | 'video' | 'audio' | 'document' | 'other';
+  sizeKb: number;
+  durationLabel?: string;
+  dimensionsLabel?: string;
+  textExcerpt?: string;
+}
+
+interface SanitizedRequirementServer {
+  id: string;
+  title: string;
+  description: string;
+  category: 'identity' | 'portfolio' | 'channel_activity' | 'skill_proof' | 'content_standard';
+  status: 'met' | 'pending' | 'needs_action';
+  aiDecision: 'verified_ai' | 'requires_docs_dashboard' | 'deferred_env_ownership' | 'not_eligible';
+  confidencePercent: number;
+  basis: string;
+}
+
+interface SanitizedRoleSkillVerdictServer {
+  id: string;
+  itemType: 'role' | 'skill';
+  name: string;
+  definition: string;
+  confidencePercent: number;
+  status: 'confirmed_ai' | 'user_claimed_needs_docs' | 'rejected_ai';
+  reasoning: string;
+  requiredDocumentHint?: string;
+}
+
+interface SanitizedClarificationQuestionServer {
+  id: string;
+  question: string;
+  reason: string;
+  targetField:
+    | 'role'
+    | 'specialty'
+    | 'tendency'
+    | 'skills'
+    | 'experience'
+    | 'participation'
+    | 'audience'
+    | 'dates'
+    | 'format'
+    | 'requirements';
+  itemType?: 'role' | 'skill' | 'general';
+  itemName?: string;
+  itemDefinition?: string;
+  currentConfidencePercent?: number;
+  multiSelect: boolean;
+  options: Array<{
+    id: string;
+    label: string;
+    hint?: string;
+    claimAction?: 'confirm_claim' | 'deny_claim' | 'clarify';
+  }>;
+}
+
+function buildDefinitiveRequirementsServer(
+  verdicts: SanitizedRoleSkillVerdictServer[],
+  hasLinks: boolean,
+  hasAttachments: boolean,
+  hasMetrics: boolean
+): SanitizedRequirementServer[] {
+  const confirmedItems = verdicts.filter((v) => v.status === 'confirmed_ai');
+  const docsItems = verdicts.filter((v) => v.status === 'user_claimed_needs_docs');
+  const rejectedItems = verdicts.filter((v) => v.status === 'rejected_ai');
+
+  const list: SanitizedRequirementServer[] = [];
+
+  if (confirmedItems.length > 0) {
+    const names = confirmedItems.map((i) => i.name).join('، ');
+    const avgConf = Math.round(
+      confirmedItems.reduce((s, i) => s + i.confidencePercent, 0) / confirmedItems.length
+    );
+    list.push({
+      id: 'req-ai-confirmed-roles',
+      title: `احراز قطعی نقش و مهارت توسط هوش مصنوعی (${names})`,
+      description:
+        'تحلیل لینک‌ها، پیوست‌ها و شواهد فعالیت با اطمینان بالای ۹۰ درصد صلاحیت این نقش‌ها/مهارت‌ها را به‌طور قطعی تأیید کرد.',
+      category: 'skill_proof',
+      status: 'met',
+      aiDecision: 'verified_ai',
+      confidencePercent: Math.max(90, avgConf),
+      basis: confirmedItems[0].reasoning,
+    });
+  }
+
+  if (docsItems.length > 0) {
+    const names = docsItems.map((i) => i.name).join('، ');
+    list.push({
+      id: 'req-dashboard-docs',
+      title: `ارسال مستندات احراز برای «${names}» در داشبورد`,
+      description:
+        'این نقش/مهارت با تعریف رسمی توسط شما تأیید شد. پس از ثبت فعالیت، پیام ارسال مستندات (نمونه‌کار، گواهی یا شاهد اجرایی) در داشبورد شما فعال می‌شود.',
+      category: 'portfolio',
+      status: 'needs_action',
+      aiDecision: 'requires_docs_dashboard',
+      confidencePercent: Math.min(89, docsItems[0].confidencePercent || 75),
+      basis: 'بر اساس تأیید شما در مرحله رفع ابهام؛ تکمیل مستندات در داشبورد الزامی است.',
+    });
+  }
+
+  if (hasLinks) {
+    list.push({
+      id: 'req-env-ownership-dashboard',
+      title: 'احراز مالکیت محیط فعالیت (مرحله پسینی در داشبورد)',
+      description:
+        'مالکیت کانال، صفحه یا وب‌سایت معرفی‌شده در این مرحله مانع ثبت نیست و پس از ذخیره کارت، از بخش «وضعیت احراز» در داشبورد کاربری انجام می‌شود.',
+      category: 'identity',
+      status: 'pending',
+      aiDecision: 'deferred_env_ownership',
+      confidencePercent: 100,
+      basis: 'فرآیند احراز مالکیت محیط به‌صورت پسینی در داشبورد کاربری طراحی شده است.',
+    });
+  }
+
+  list.push({
+    id: 'req-demographics-crawler',
+    title: 'استخراج خودکار آمار و دموگرافی توسط کرالر و هوش مصنوعی',
+    description: hasMetrics
+      ? 'آمار مخاطبان، بازدید، تداوم انتشار و شاخص‌های دموگرافی به‌طور خودکار توسط کرالر و هوش مصنوعی تکمیل شد.'
+      : 'مشخصات دموگرافی مخاطبان بر اساس محتوای لینک و پیوست‌ها توسط هوش مصنوعی تحلیل شد و همگام‌سازی دوره‌ای کرالر فعال است.',
+    category: 'channel_activity',
+    status: hasMetrics || hasAttachments ? 'met' : 'pending',
+    aiDecision: 'verified_ai',
+    confidencePercent: hasMetrics ? 95 : 90,
+    basis: hasMetrics
+      ? 'داده‌های عددی کانال توسط کرالر عمومی و تحلیلگر qwen38 استخراج و ثبت شد.'
+      : 'تحلیل دموگرافی مخاطبان و نبض فعالیت توسط موتور هوش مصنوعی انجام شد.',
+  });
+
+  if (rejectedItems.length > 0) {
+    const names = rejectedItems.map((i) => i.name).join('، ');
+    list.push({
+      id: 'req-ai-rejected-roles',
+      title: `عدم احراز قطعی برای «${names}»`,
+      description:
+        'بر اساس تحلیل هوش مصنوعی و پاسخ‌های مرحله رفع ابهام، شرایط احراز این عنوان در این فعالیت برقرار نبود و از فهرست نقش‌های اعطایی کنار گذاشته شد.',
+      category: 'content_standard',
+      status: 'needs_action',
+      aiDecision: 'not_eligible',
+      confidencePercent: 95,
+      basis: rejectedItems[0].reasoning,
+    });
+  }
+
+  return list;
+}
+
+function buildDefinitionClarificationQuestionServer(
+  itemType: 'role' | 'skill',
+  itemName: string,
+  definition: string,
+  confidencePercent: number,
+  idx: number
+): SanitizedClarificationQuestionServer {
+  const typeLabel = itemType === 'role' ? 'نقش' : 'مهارت';
+  return {
+    id: `clarify-${itemType}-${idx + 1}`,
+    question: `آیا مطابق تعریف زیر، شما دارای ${typeLabel} «${itemName}» هستید؟`,
+    reason: `اطمینان فعلی هوش مصنوعی برای این ${typeLabel} (${confidencePercent}٪) کمتر از ۹۰٪ است و برای رسیدن به قطعیت نیازمند پاسخ شماست.`,
+    targetField: itemType === 'role' ? 'role' : 'skills',
+    itemType,
+    itemName,
+    itemDefinition: definition,
+    currentConfidencePercent: confidencePercent,
+    multiSelect: false,
+    options: [
+      {
+        id: `opt-confirm-${idx + 1}`,
+        label: `بله، این ${typeLabel} را دارم (مستنداتش را در داشبورد ارسال می‌کنم)`,
+        hint: 'تأیید مالکیت این نقش/مهارت و فعال‌شدن پیام ارسال مستندات در داشبورد',
+        claimAction: 'confirm_claim',
+      },
+      {
+        id: `opt-deny-${idx + 1}`,
+        label: `خیر، این ${typeLabel} در این فعالیت شامل من نمی‌شود`,
+        hint: 'عدم احراز قطعی این مورد و حذف آن از پیشنهاد نقش/مهارت',
+        claimAction: 'deny_claim',
+      },
+    ],
+  };
+}
+
+app.post('/api/activity/analyze-links', async (req, res) => {
+  try {
+    const { links, description, attachments, clarificationAnswers, provider } = req.body as {
+      links?: unknown;
+      description?: unknown;
+      attachments?: unknown;
+      clarificationAnswers?: unknown;
+      provider?: 'auto' | 'ismc_qwen38' | 'gemini';
+    };
+
+    const requestedProvider = provider || 'auto';
+    const ismcConfig = getIsmcAiConfig();
+    const geminiClient = getAiClient();
+
+    const useIsmc =
+      requestedProvider === 'ismc_qwen38' ||
+      (requestedProvider === 'auto' && Boolean(ismcConfig));
+
+    if (useIsmc && !ismcConfig) {
+      res.status(503).json({
+        code: 'ISMC_NOT_CONFIGURED',
+        message:
+          'کلید دسترسی مدل qwen38 (متغیر ISMC_AI_API_KEY) در بخش Settings > Secrets ثبت نشده است. پس از افزودن کلید یا انتخاب مدل Gemini دوباره تلاش کنید.',
+      });
+      return;
+    }
+
+    if (!useIsmc && !geminiClient) {
+      res.status(503).json({
+        code: 'GEMINI_NOT_CONFIGURED',
+        message: 'سرویس هوش مصنوعی روی سرور فعال نیست. لطفاً تنظیمات کلید سرویس را بررسی کنید.',
+      });
+      return;
+    }
+
+    const rawLinks = Array.isArray(links) ? links : [];
+    if (rawLinks.length > 10) {
+      res.status(400).json({
+        code: 'TOO_MANY_LINKS',
+        message: 'حداکثر ۱۰ لینک در هر درخواست قابل بررسی است.',
+      });
+      return;
+    }
+
+    const normalizedLinks: Array<{
+      url: string;
+      platform: string;
+      platformLabel: string;
+      handleOrDomain: string;
+    }> = [];
+    const seenUrls = new Set<string>();
+
+    for (const rawLink of rawLinks) {
+      if (typeof rawLink !== 'string' || !rawLink.trim()) continue;
+      const safeUrl = normalizeSafeHttpUrlServer(rawLink);
+      if (!safeUrl) {
+        res.status(400).json({
+          code: 'INVALID_URL',
+          message: `نشانی «${String(rawLink).slice(0, 60)}» نامعتبر یا غیرمجاز است. فقط لینک‌های عمومی http/https مجاز هستند.`,
+        });
+        return;
+      }
+      if (!seenUrls.has(safeUrl)) {
+        seenUrls.add(safeUrl);
+        const meta = detectPlatformServer(safeUrl);
+        normalizedLinks.push({ url: safeUrl, ...meta });
+      }
+    }
+
+    // Sanitize media attachments (max 6) and grab first inline image (if provided) for multimodal AI vision
+    const sanitizedAttachments: SanitizedAttachmentServer[] = [];
+    let firstInlineImage: { mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; data: string } | null =
+      null;
+
+    if (Array.isArray(attachments)) {
+      for (const rawAtt of attachments.slice(0, 6)) {
+        if (!rawAtt || typeof rawAtt !== 'object') continue;
+        const rec = rawAtt as Record<string, unknown>;
+        const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 120) : '';
+        if (!name) continue;
+        const rawCat = String(rec.category || 'other').trim();
+        const category = (
+          VALID_ATTACHMENT_CATEGORIES.has(rawCat) ? rawCat : 'other'
+        ) as SanitizedAttachmentServer['category'];
+        const mimeType =
+          typeof rec.mimeType === 'string'
+            ? rec.mimeType.trim().slice(0, 80)
+            : 'application/octet-stream';
+        const sizeKb =
+          typeof rec.sizeKb === 'number' && Number.isFinite(rec.sizeKb) && rec.sizeKb >= 0
+            ? Math.round(rec.sizeKb)
+            : 0;
+
+        sanitizedAttachments.push({
+          id:
+            typeof rec.id === 'string' && rec.id.trim()
+              ? rec.id.trim().slice(0, 64)
+              : `att-${sanitizedAttachments.length + 1}`,
+          name,
+          mimeType,
+          category,
+          sizeKb,
+          durationLabel:
+            typeof rec.durationLabel === 'string' && rec.durationLabel.trim()
+              ? rec.durationLabel.trim().slice(0, 30)
+              : undefined,
+          dimensionsLabel:
+            typeof rec.dimensionsLabel === 'string' && rec.dimensionsLabel.trim()
+              ? rec.dimensionsLabel.trim().slice(0, 30)
+              : undefined,
+          textExcerpt:
+            typeof rec.textExcerpt === 'string' && rec.textExcerpt.trim()
+              ? rec.textExcerpt.trim().slice(0, 600)
+              : undefined,
+        });
+
+        if (
+          !firstInlineImage &&
+          rec.inlineImage &&
+          typeof rec.inlineImage === 'object'
+        ) {
+          const img = rec.inlineImage as { mimeType?: unknown; data?: unknown };
+          const imgMime = String(img.mimeType || '').trim();
+          const imgData =
+            typeof img.data === 'string' ? img.data.replace(/^data:[^;]+;base64,/, '').trim() : '';
+          if (
+            ALLOWED_SCREENSHOT_MIMES.has(imgMime) &&
+            imgData.length > 60 &&
+            imgData.length <= 4_500_000
+          ) {
+            firstInlineImage = {
+              mimeType: imgMime as 'image/png' | 'image/jpeg' | 'image/webp',
+              data: imgData,
+            };
+          }
+        }
+      }
+    }
+
+    const cleanDescriptionInput =
+      typeof description === 'string' ? description.trim().slice(0, 2500) : '';
+
+    if (
+      normalizedLinks.length === 0 &&
+      sanitizedAttachments.length === 0 &&
+      cleanDescriptionInput.length < 10
+    ) {
+      res.status(400).json({
+        code: 'NO_INPUT_MEDIA_OR_LINKS',
+        message: 'لطفاً حداقل توضیح مختصری (۱۰ کاراکتر)، یک لینک معتبر یا یک فایل رسانه‌ای وارد کنید.',
+      });
+      return;
+    }
+
+    // Sanitize interactive clarification answers (Pass 2)
+    const sanitizedClarificationAnswers: Array<{
+      questionId: string;
+      question: string;
+      targetField?: string;
+      itemType?: 'role' | 'skill' | 'general';
+      itemName?: string;
+      itemDefinition?: string;
+      claimAction?: 'confirm_claim' | 'deny_claim' | 'clarify';
+      selectedLabels: string[];
+    }> = [];
+
+    if (Array.isArray(clarificationAnswers)) {
+      for (const rawAns of clarificationAnswers.slice(0, 8)) {
+        if (!rawAns || typeof rawAns !== 'object') continue;
+        const rec = rawAns as Record<string, unknown>;
+        const selectedLabels = Array.isArray(rec.selectedLabels)
+          ? rec.selectedLabels
+              .map((l) => String(l || '').trim().slice(0, 140))
+              .filter(Boolean)
+              .slice(0, 6)
+          : [];
+        if (selectedLabels.length === 0) continue;
+        const rawItemType = String(rec.itemType || 'general').trim();
+        const rawClaimAction = String(rec.claimAction || '').trim();
+        sanitizedClarificationAnswers.push({
+          questionId: String(rec.questionId || '').slice(0, 64),
+          question: String(rec.question || '').slice(0, 220),
+          targetField:
+            typeof rec.targetField === 'string' ? rec.targetField.slice(0, 40) : undefined,
+          itemType:
+            rawItemType === 'role' || rawItemType === 'skill' ? rawItemType : 'general',
+          itemName:
+            typeof rec.itemName === 'string' && rec.itemName.trim()
+              ? rec.itemName.trim().slice(0, 90)
+              : undefined,
+          itemDefinition:
+            typeof rec.itemDefinition === 'string' && rec.itemDefinition.trim()
+              ? rec.itemDefinition.trim().slice(0, 260)
+              : undefined,
+          claimAction:
+            rawClaimAction === 'confirm_claim' ||
+            rawClaimAction === 'deny_claim' ||
+            rawClaimAction === 'clarify'
+              ? rawClaimAction
+              : undefined,
+          selectedLabels,
+        });
+      }
+    }
+
+    const isClarificationFinalPass = sanitizedClarificationAnswers.length > 0;
+    const cleanDescription =
+      typeof description === 'string' ? description.trim().slice(0, 2500) : '';
+
+    const roleDefinitionsGuide = Object.entries(ESHRAGH_ROLE_DEFINITIONS)
+      .map(([name, def]) => `- ${name}: ${def}`)
+      .join('\n');
+
+    const systemInstruction = `شما «همیار هوشمند کاربر» برای ساخت «کارت استاندارد فعالیت» در سامانه «اشراق» هستید.
+وظیفه شما بررسی لینک‌ها، داده‌های استخراج‌شده توسط کرالر عمومی، توضیحات کاربر و فایل‌های رسانه‌ای پیوست‌شده است تا تا حد ممکن فیلدهای کارت استاندارد فعالیت را پیشنهاد دهید و هر موردی را که قابل تشخیص نبود، در پرسش‌های تعاملی گزینه‌ای از کاربر بپرسید.
+
+فیلدهای کارت استاندارد فعالیت (هر کدام از شواهد قابل تشخیص بود پیشنهاد دهید و اگر نبود خالی یا در پرسش تعاملی بگذارید):
+1. title: عنوان دقیق و کوتاه فعالیت
+2. summary: توضیحات روان و خلاصه فعالیت
+3. detectedSkills و outputs: مهارت‌ها و قالب/خروجی‌های رسانه‌ای (مثل ویدئو کوتاه، پادکست، پوستر، کانال خبری، وبلاگ و...)
+4. audiences: مخاطبان هدف از میان مقادیر مجاز
+5. environments: لینک‌ها و عناوین محیط‌های فعالیت
+6. participationTypes: نوع مشارکت (فردی یا گروهی و...)
+7. startDate و endDate: تاریخ شروع و پایان فعالیت (مثلاً «۱۴۰۱/۰۵» یا «بهار ۱۴۰۲» و در صورت تداوم «ادامه دارد»؛ اگر از متن یا لینک قابل استخراج نیست، هرگز تاریخ جعلی نسازید و مقدار "" برگردانید).
+
+تعاریف نقش‌های پیشنهادی اشراق:
+${roleDefinitionsGuide}
+
+نکته بسیار مهم در لحن:
+- در تمام متن‌های خروجی (aiReasoning، summary، question، reason، experienceBasis، participationBasis) از ادبیات «پیشنهاد همیار هوشمند» استفاده کنید و به هیچ وجه درباره مراحل احراز هویت یا احراز مالکیت یا رد احراز صحبت نکنید.
+
+قوانین ارزیابی داخلی نقش و مهارت (roleSkillVerdicts) و پرسش‌های تعاملی:
+۱. برای هر نقش و مهارت کلیدی، در آرایه roleSkillVerdicts یک شیء بسازید با کلیدهای:
+   { id, itemType ("role" | "skill"), name, definition (تعریف دقیق به فارسی), confidencePercent (۰ تا ۱۰۰), status, reasoning, requiredDocumentHint }.
+۲. آستانه اطمینان مستقیم ۹۰ درصد است:
+   - اگر بر اساس شواهد، confidencePercent >= 90 است => status: "confirmed_ai".
+   - اگر در مرحله اول درباره نقش، مهارت، قالب اثر، مخاطب هدف، فردی/گروهی بودن یا بازه زمانی (تاریخ شروع و پایان) ابهام وجود داشت => در clarificationQuestions پرسش گزینه‌ای کوتاه و شفاف بسازید (targetField می‌تواند role, specialty, skills, format, audience, participation, dates باشد).
+${
+  isClarificationFinalPass
+    ? `۳. قانون مرحله نهایی پس از پاسخ کاربر:
+   - پاسخ‌های کاربر را در تمام فیلدهای کارت (از جمله audiences، participationTypes، outputs، startDate، endDate، detectedRoles و detectedSkills) اعمال کنید.
+   - اگر پاسخ کاربر و شواهد اطمینان را به ۹۰ یا بالاتر رساند => status: "confirmed_ai" و confidencePercent >= 90.
+   - اگر کاربر موردی را تأیید کرد ولی شاهد مستقلی در لینک نبود => status: "user_claimed_needs_docs".
+   - اگر کاربر رد کرد => status: "rejected_ai" و آن را از detectedRoles حذف کنید.
+   - در این مرحله needsClarification باید false و clarificationQuestions آرایه خالی [] باشد.`
+    : `۳. قانون مرحله اول:
+   - هر فیلدی که با اطمینان از متن/لینک/پیوست قابل تشخیص است پیشنهاد دهید و اگر فیلد مهمی (مانند فردی یا گروهی، مخاطب هدف، قالب/مهارت یا تاریخ شروع و پایان) نامشخص بود یا اطمینان زیر ۹۰٪ داشت، needsClarification را true بگذارید و حداکثر ۳ تا ۴ پرسش گزینه‌ای بسازید.`
+}
+۴. استخراج دموگرافی و آمار:
+   - بر اساس داده‌های کرالر و متن، demographicInsights ({ primaryAudience, ageRange, geographyScope, genderBalance, activityPulseLabel, summaryNote }) را برگردانید.
+   - برای environmentMetrics فقط اعداد واقعی استخراج‌شده از کرالر یا متن را ثبت کنید.
+۵. دسته‌های مجاز categories: media_content, social_media_mgmt, religious_propagation, teaching_training, religious_research, art_production, film_documentary, graphic_design, programming_tech, cultural_mgmt, social_organizational, executive_support, group_activity, other_activity.
+۶. سابقه مجاز experience: under_1, 1_to_3, 3_to_5, 5_to_10, over_10 یا "". مشارکت مجاز participationTypes: individual, group_member, group_leader, independent, project_based, volunteer. مخاطبان مجاز audiences: children_teens, youth, family, general_public, seminary_scholars, cultural_media_activists, managers_officials, other_groups.
+۷. تمام متن‌ها باید فارسی رسمی، روان و با رعایت نیم‌فاصله باشد.`;
+
+    // Crawl public channel previews & extract structured metrics automatically
+    const crawledResults = await Promise.all(
+      normalizedLinks.slice(0, 5).map(async (item) => {
+        const crawled = await crawlPublicChannelServer(item.url);
+        return { url: item.url, ...crawled };
+      })
+    );
+    const crawlerTitleMap = new Map<string, string>();
+    const crawlerMetricsMap = new Map<
+      string,
+      NonNullable<CrawledChannelData['extractedMetrics']>
+    >();
+    const fetchedPreviews: string[] = [];
+
+    for (const c of crawledResults) {
+      if (c.extractedTitle) crawlerTitleMap.set(c.url, c.extractedTitle);
+      if (c.extractedMetrics) crawlerMetricsMap.set(c.url, c.extractedMetrics);
+      if (c.snippet) {
+        fetchedPreviews.push(`--- اطلاعات عمومی کرالر برای لینک ${c.url} ---\n${c.snippet}`);
+      }
+    }
+    const livePreviewBlock = fetchedPreviews.join('\n\n');
+
+    const linksListText =
+      normalizedLinks.length > 0
+        ? normalizedLinks
+            .map(
+              (item, idx) =>
+                `${idx + 1}. ${item.url} (پلتفرم: ${item.platformLabel} | شناسه/دامنه: ${item.handleOrDomain})`
+            )
+            .join('\n')
+        : 'لینکی وارد نشده است (تشخیص بر اساس فایل‌های رسانه‌ای پیوست و توضیحات).';
+
+    const attachmentsBlock =
+      sanitizedAttachments.length > 0
+        ? sanitizedAttachments
+            .map((att, idx) => {
+              const catLabel =
+                att.category === 'image'
+                  ? 'تصویر'
+                  : att.category === 'video'
+                  ? 'ویدئو'
+                  : att.category === 'audio'
+                  ? 'صوت/پادکست'
+                  : att.category === 'document'
+                  ? 'سند/پاورپوینت/PDF'
+                  : 'فایل رسانه‌ای';
+              const metaParts = [
+                `نوع: ${catLabel}`,
+                `فرمت: ${att.mimeType}`,
+                att.sizeKb > 0 ? `حجم: ${att.sizeKb} کیلوبایت` : '',
+                att.dimensionsLabel ? `ابعاد: ${att.dimensionsLabel}` : '',
+                att.durationLabel ? `مدت: ${att.durationLabel}` : '',
+              ].filter(Boolean);
+              return `${idx + 1}. نام فایل: «${att.name}» (${metaParts.join(' | ')})${
+                att.textExcerpt ? `\n   گزیده متن: ${att.textExcerpt}` : ''
+              }`;
+            })
+            .join('\n')
+        : 'فایل رسانه‌ای پیوست نشده است.';
+
+    const clarificationBlock = isClarificationFinalPass
+      ? `\nپاسخ‌های انتخابی کاربر به پرسش‌های رفع ابهام (حتماً در تصمیم قطعی roleSkillVerdicts لحاظ شود):\n${sanitizedClarificationAnswers
+          .map(
+            (ans, idx) =>
+              `${idx + 1}. پرسش: ${ans.question}${
+                ans.itemName ? ` [مورد: ${ans.itemType || 'general'} «${ans.itemName}»]` : ''
+              }${ans.claimAction ? ` [اقدام کاربر: ${ans.claimAction}]` : ''}\n   انتخاب کاربر: ${ans.selectedLabels.join(' ، ')}`
+          )
+          .join('\n')}\n`
+      : '';
+
+    const userPrompt = `لینک‌های فعالیت کاربر:\n${linksListText}\n\n${
+      livePreviewBlock
+        ? `محتوای عمومی و آمار استخراج‌شده توسط کرالر از صفحات کانال‌ها:\n${livePreviewBlock}\n\n`
+        : ''
+    }فایل‌های رسانه‌ای پیوست‌شده توسط کاربر:\n${attachmentsBlock}\n\nتوضیحات اختیاری کاربر:\n${
+      cleanDescription || 'توضیح اضافه‌ای وارد نشده است.'
+    }\n${clarificationBlock}
+لطفاً تمام شواهد بالا را تحلیل کن و خروجی را دقیقاً به صورت یک شیء JSON معتبر با کلیدهای زیر برگردان:
+title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detectedTendency, detectedSkills, contentTopics, startDate (string یا "" اگر نامشخص است), endDate (string مثل "ادامه دارد" یا تاریخ یا "" اگر نامشخص است), roleSkillVerdicts (آرایه‌ای از {id, itemType: "role"|"skill", name, definition, confidencePercent: 0..100, status: "confirmed_ai"|"uncertain"|"user_claimed_needs_docs"|"rejected_ai", reasoning, requiredDocumentHint}), demographicInsights ({primaryAudience, ageRange, geographyScope, genderBalance, activityPulseLabel, summaryNote}), categories, experience, experienceBasis, participationTypes, participationBasis, audiences, outputs, channelMetrics ({membersCount, avgViewsLast30Posts, avgPostsLastWeek, metricsNote}), environmentTitles (آرایه‌ای از {url, title}), environmentMetrics (آرایه‌ای از {url, membersCount, avgViewsLast30Posts, avgPostsLastWeek, metricsNote}), needsClarification (boolean), ambiguitySummary (string), clarificationQuestions (آرایه‌ای از {id, question, reason, targetField, itemType: "role"|"skill"|"general", itemName, itemDefinition, currentConfidencePercent, multiSelect, options: [{id, label, hint, claimAction: "confirm_claim"|"deny_claim"|"clarify"}]}), aiConfidencePercent (عدد ۰ تا ۱۰۰), aiConfidence ("high"|"medium"|"low"), aiReasoning.`;
+
+    let parsed: Record<string, unknown> | null = null;
+    let urlContextUsed = Boolean(livePreviewBlock);
+    let usedModelName = ismcConfig?.model || 'qwen38';
+    let groundingSources: Array<{ title: string; url: string }> = [];
+
+    if (useIsmc && ismcConfig) {
+      usedModelName = ismcConfig.model;
+      parsed = await callIsmcChatJson(
+        ismcConfig,
+        `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون توضیح اضافه باشد.`,
+        userPrompt,
+        firstInlineImage
+      );
+    } else if (geminiClient) {
+      usedModelName = 'gemini-4-hydrogen';
+      const geminiContents:
+        | string
+        | Array<
+            | { text: string }
+            | { inlineData: { mimeType: string; data: string } }
+          > = firstInlineImage
+        ? [
+            { text: userPrompt },
+            {
+              inlineData: {
+                mimeType: firstInlineImage.mimeType,
+                data: firstInlineImage.data,
+              },
+            },
+          ]
+        : userPrompt;
+
+      try {
+        const ctxResponse = await callWithTransientRetry(
+          () =>
+            geminiClient.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: geminiContents,
+              config: {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                tools:
+                  normalizedLinks.length > 0
+                    ? [{ urlContext: {} }, { googleSearch: {} }]
+                    : undefined,
+              },
+            }),
+          1
+        );
+        groundingSources = extractGroundingSourcesServer(ctxResponse);
+        const maybeJson = extractJsonObject(ctxResponse.text ?? '');
+        if (
+          maybeJson &&
+          typeof maybeJson.title === 'string' &&
+          typeof maybeJson.summary === 'string' &&
+          typeof maybeJson.detectedRole === 'string'
+        ) {
+          parsed = maybeJson;
+          urlContextUsed = normalizedLinks.length > 0;
+        }
+      } catch (urlCtxErr) {
+        console.warn('[API /api/activity/analyze-links] Gemini first pass fallback:', urlCtxErr);
+      }
+
+      if (!parsed) {
+        const structuredResponse = await callWithTransientRetry(
+          () =>
+            geminiClient.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: geminiContents,
+              config: {
+                systemInstruction: `${systemInstruction}\nخروجی را صرفاً در قالب یک شیء JSON معتبر بدون متن اضافه برگردان.`,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+              },
+            }),
+          2
+        );
+        const rawText = (structuredResponse.text ?? '').trim();
+        const maybeJson = extractJsonObject(rawText);
+        if (!maybeJson) {
+          throw new Error('پاسخ معتبر JSON از سرویس هوش مصنوعی دریافت نشد.');
+        }
+        parsed = maybeJson;
+      }
+    }
+
+    if (!parsed) {
+      throw new Error('پاسخ معتبری از سرویس تحلیل هوشمند دریافت نشد.');
+    }
+
+    const envTitleMap = new Map<string, string>();
+    if (Array.isArray(parsed.environmentTitles)) {
+      for (const entry of parsed.environmentTitles) {
+        if (entry && typeof entry === 'object') {
+          const rec = entry as { url?: unknown; title?: unknown };
+          if (typeof rec.url === 'string' && typeof rec.title === 'string' && rec.title.trim()) {
+            const norm = normalizeSafeHttpUrlServer(rec.url);
+            if (norm) envTitleMap.set(norm, rec.title.trim().slice(0, 90));
+          }
+        }
+      }
+    }
+
+    const sanitizedCategories = Array.isArray(parsed.categories)
+      ? Array.from(
+          new Set(
+            parsed.categories
+              .map((c) => String(c))
+              .filter((c) => VALID_ACTIVITY_CATEGORIES.has(c))
+          )
+        ).slice(0, 4)
+      : [];
+
+    const sanitizedParticipation = Array.isArray(parsed.participationTypes)
+      ? Array.from(
+          new Set(
+            parsed.participationTypes
+              .map((p) => String(p))
+              .filter((p) => VALID_PARTICIPATION.has(p))
+          )
+        ).slice(0, 3)
+      : [];
+
+    const sanitizedAudiences = Array.isArray(parsed.audiences)
+      ? Array.from(
+          new Set(
+            parsed.audiences
+              .map((a) => String(a))
+              .filter((a) => VALID_AUDIENCES.has(a))
+          )
+        ).slice(0, 4)
+      : [];
+
+    const sanitizedOutputs = Array.isArray(parsed.outputs)
+      ? parsed.outputs
+          .map((o) => String(o || '').trim())
+          .filter(Boolean)
+          .slice(0, 5)
+      : [];
+
+    const sanitizedSkills = Array.isArray(parsed.detectedSkills)
+      ? Array.from(
+          new Set(
+            parsed.detectedSkills
+              .map((s) => String(s || '').trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 6)
+      : [];
+
+    const sanitizedTopics = Array.isArray(parsed.contentTopics)
+      ? Array.from(
+          new Set(
+            parsed.contentTopics
+              .map((t) => String(t || '').trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 6)
+      : [];
+
+    const sanitizedRolesList = Array.isArray(parsed.detectedRoles)
+      ? Array.from(
+          new Set(
+            parsed.detectedRoles
+              .map((r) => String(r || '').trim().slice(0, 60))
+              .filter(Boolean)
+          )
+        ).slice(0, 4)
+      : [];
+
+    const primaryRoleRaw =
+      typeof parsed.detectedRole === 'string' && parsed.detectedRole.trim()
+        ? parsed.detectedRole.trim().slice(0, 60)
+        : sanitizedRolesList[0] || 'آفرینشگر';
+
+    const detectedRoles = Array.from(
+      new Set([primaryRoleRaw, ...sanitizedRolesList])
+    ).slice(0, 4);
+    const detectedRole = detectedRoles[0];
+
+    const detectedSpecialty =
+      typeof parsed.detectedSpecialty === 'string' && parsed.detectedSpecialty.trim()
+        ? parsed.detectedSpecialty.trim().slice(0, 90)
+        : sanitizedSkills[0] || 'تولید و مدیریت محتوای رسانه‌ای';
+
+    const detectedTendency =
+      typeof parsed.detectedTendency === 'string' && parsed.detectedTendency.trim()
+        ? parsed.detectedTendency.trim().slice(0, 90)
+        : sanitizedTopics[0] || 'معارف دینی و تبیین اجتماعی';
+
+    const finalSkills =
+      sanitizedSkills.length > 0
+        ? sanitizedSkills
+        : ['تولید محتوای رسانه‌ای', 'مدیریت انتشار در شبکه‌های اجتماعی'];
+
+    const rawExp = String(parsed.experience || '').trim();
+    const sanitizedExp = VALID_EXPERIENCE.has(rawExp) ? rawExp : '';
+
+    const rawConf = String(parsed.aiConfidence || '').trim();
+    const rawConfPercent = Number(parsed.aiConfidencePercent);
+    const baseConfPercent =
+      Number.isFinite(rawConfPercent) && rawConfPercent >= 0 && rawConfPercent <= 100
+        ? Math.round(rawConfPercent)
+        : rawConf === 'high'
+        ? 92
+        : rawConf === 'low'
+        ? 62
+        : 76;
+
+    // Parse AI roleSkillVerdicts and enforce deterministic >=90% certainty policy
+    interface RawVerdictTemp {
+      id: string;
+      itemType: 'role' | 'skill';
+      name: string;
+      definition: string;
+      confidencePercent: number;
+      rawStatus: string;
+      reasoning: string;
+      requiredDocumentHint?: string;
+    }
+
+    const rawVerdicts: RawVerdictTemp[] = [];
+    const seenVerdictKey = new Set<string>();
+
+    if (Array.isArray(parsed.roleSkillVerdicts)) {
+      for (const rv of parsed.roleSkillVerdicts.slice(0, 10)) {
+        if (!rv || typeof rv !== 'object') continue;
+        const rec = rv as Record<string, unknown>;
+        const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 80) : '';
+        if (!name) continue;
+        const itemType: 'role' | 'skill' =
+          String(rec.itemType || '').trim() === 'skill' ? 'skill' : 'role';
+        const key = `${itemType}:${name}`;
+        if (seenVerdictKey.has(key)) continue;
+        seenVerdictKey.add(key);
+
+        const cNum = Number(rec.confidencePercent);
+        const confidencePercent =
+          Number.isFinite(cNum) && cNum >= 0 && cNum <= 100
+            ? Math.round(cNum)
+            : baseConfPercent;
+        const definition =
+          typeof rec.definition === 'string' && rec.definition.trim()
+            ? rec.definition.trim().slice(0, 260)
+            : itemType === 'role'
+            ? getRoleDefinitionServer(name)
+            : `توانمندی عملی در «${name}» برای تولید، اجرا یا راهبری آثار رسانه‌ای در این فعالیت.`;
+
+        rawVerdicts.push({
+          id:
+            typeof rec.id === 'string' && rec.id.trim()
+              ? rec.id.trim().slice(0, 48)
+              : `verdict-${rawVerdicts.length + 1}`,
+          itemType,
+          name,
+          definition,
+          confidencePercent,
+          rawStatus: String(rec.status || '').trim(),
+          reasoning:
+            typeof rec.reasoning === 'string' && rec.reasoning.trim()
+              ? rec.reasoning.trim().slice(0, 240)
+              : confidencePercent >= 90
+              ? 'شواهد موجود در لینک، پیوست‌ها و توضیحات این مورد را با اطمینان بالای ۹۰ درصد تأیید کرد.'
+              : 'برای اطمینان بالای ۹۰ درصد نیازمند تطبیق با تعریف نقش/مهارت و پاسخ کاربر است.',
+          requiredDocumentHint:
+            typeof rec.requiredDocumentHint === 'string' && rec.requiredDocumentHint.trim()
+              ? rec.requiredDocumentHint.trim().slice(0, 200)
+              : undefined,
+        });
+      }
+    }
+
+    // Ensure every detectedRole & top skill has a verdict entry
+    for (const rName of detectedRoles) {
+      const key = `role:${rName}`;
+      if (!seenVerdictKey.has(key)) {
+        seenVerdictKey.add(key);
+        rawVerdicts.push({
+          id: `verdict-role-${rawVerdicts.length + 1}`,
+          itemType: 'role',
+          name: rName,
+          definition: getRoleDefinitionServer(rName),
+          confidencePercent: baseConfPercent,
+          rawStatus: baseConfPercent >= 90 ? 'confirmed_ai' : 'uncertain',
+          reasoning:
+            baseConfPercent >= 90
+              ? 'شواهد تحلیل‌شده توسط هوش مصنوعی این نقش را با اطمینان بالای ۹۰ درصد تأیید کرد.'
+              : 'اطمینان اولیه زیر ۹۰ درصد است و باید با تعریف رسمی نقش از کاربر پرسیده شود.',
+        });
+      }
+    }
+    for (const sName of finalSkills.slice(0, 3)) {
+      const key = `skill:${sName}`;
+      if (!seenVerdictKey.has(key)) {
+        seenVerdictKey.add(key);
+        rawVerdicts.push({
+          id: `verdict-skill-${rawVerdicts.length + 1}`,
+          itemType: 'skill',
+          name: sName,
+          definition: `تسلط اجرایی و تولیدی در مهارت «${sName}» متناسب با فعالیت اعلام‌شده.`,
+          confidencePercent: baseConfPercent,
+          rawStatus: baseConfPercent >= 90 ? 'confirmed_ai' : 'uncertain',
+          reasoning:
+            baseConfPercent >= 90
+              ? 'مهارت بر اساس محتوای لینک و پیوست‌ها با قطعیت بالای ۹۰ درصد تشخیص داده شد.'
+              : 'برای قطعیت بالای ۹۰ درصد در این مهارت، تطبیق با تعریف و تأیید کاربر لازم است.',
+        });
+      }
+    }
+
+    // Map user's Pass-2 confirmation/denial decisions by item name
+    const userClaimMap = new Map<
+      string,
+      { action: 'confirm_claim' | 'deny_claim' | 'clarify'; itemType: 'role' | 'skill'; definition?: string }
+    >();
+    for (const ans of sanitizedClarificationAnswers) {
+      if (!ans.itemName) continue;
+      let action: 'confirm_claim' | 'deny_claim' | 'clarify' = ans.claimAction || 'clarify';
+      if (action === 'clarify') {
+        const joined = ans.selectedLabels.join(' ');
+        if (/^(?:بله|دارم|تأیید)/i.test(joined) || joined.includes('مستنداتش')) {
+          action = 'confirm_claim';
+        } else if (/^(?:خیر|ندارم|شامل من نمی‌شود)/i.test(joined) || joined.includes('عدم احراز')) {
+          action = 'deny_claim';
+        }
+      }
+      userClaimMap.set(ans.itemName.trim(), {
+        action,
+        itemType: ans.itemType === 'skill' ? 'skill' : 'role',
+        definition: ans.itemDefinition,
+      });
+    }
+
+    // Build definitive verdicts + identify Pass-1 uncertain items (<90%)
+    const uncertainItemsPass1: RawVerdictTemp[] = [];
+    const roleSkillVerdicts: SanitizedRoleSkillVerdictServer[] = [];
+
+    for (const rv of rawVerdicts) {
+      if (!isClarificationFinalPass) {
+        if (rv.rawStatus === 'rejected_ai') {
+          roleSkillVerdicts.push({
+            id: rv.id,
+            itemType: rv.itemType,
+            name: rv.name,
+            definition: rv.definition,
+            confidencePercent: rv.confidencePercent,
+            status: 'rejected_ai',
+            reasoning: rv.reasoning,
+          });
+        } else if (rv.confidencePercent >= 90 && rv.rawStatus !== 'uncertain') {
+          roleSkillVerdicts.push({
+            id: rv.id,
+            itemType: rv.itemType,
+            name: rv.name,
+            definition: rv.definition,
+            confidencePercent: Math.max(90, rv.confidencePercent),
+            status: 'confirmed_ai',
+            reasoning: rv.reasoning,
+          });
+        } else {
+          uncertainItemsPass1.push(rv);
+          roleSkillVerdicts.push({
+            id: rv.id,
+            itemType: rv.itemType,
+            name: rv.name,
+            definition: rv.definition,
+            confidencePercent: Math.min(89, rv.confidencePercent),
+            status: 'user_claimed_needs_docs',
+            reasoning: rv.reasoning,
+            requiredDocumentHint:
+              rv.requiredDocumentHint ||
+              `ارائه نمونه‌کار، لینک مستند یا گواهی اجرایی مرتبط با ${
+                rv.itemType === 'role' ? 'نقش' : 'مهارت'
+              } «${rv.name}» در داشبورد.`,
+          });
+        }
+      } else {
+        // Pass 2: MUST reach 100% definitive decision
+        const claim = userClaimMap.get(rv.name);
+        if (claim?.action === 'deny_claim' || rv.rawStatus === 'rejected_ai') {
+          roleSkillVerdicts.push({
+            id: rv.id,
+            itemType: rv.itemType,
+            name: rv.name,
+            definition: rv.definition,
+            confidencePercent: Math.min(35, rv.confidencePercent),
+            status: 'rejected_ai',
+            reasoning:
+              claim?.action === 'deny_claim'
+                ? 'بر اساس پاسخ شما به تعریف رسمی و تحلیل هوش مصنوعی، این عنوان قابل احراز نیست.'
+                : rv.reasoning,
+          });
+        } else if (claim?.action === 'confirm_claim' && rv.confidencePercent < 90) {
+          roleSkillVerdicts.push({
+            id: rv.id,
+            itemType: rv.itemType,
+            name: rv.name,
+            definition: claim.definition || rv.definition,
+            confidencePercent: Math.min(88, Math.max(70, rv.confidencePercent)),
+            status: 'user_claimed_needs_docs',
+            reasoning:
+              'شما مطابق تعریف رسمی این عنوان را تأیید کردید؛ برای تثبیت نهایی، ارسال مستندات در داشبورد فعال شد.',
+            requiredDocumentHint:
+              rv.requiredDocumentHint ||
+              `لطفاً نمونه‌کار، فایل رسانه‌ای یا گواهی مرتبط با ${
+                rv.itemType === 'role' ? 'نقش' : 'مهارت'
+              } «${rv.name}» را از بخش وضعیت احراز داشبورد ارسال کنید.`,
+          });
+        } else if (rv.rawStatus === 'user_claimed_needs_docs') {
+          roleSkillVerdicts.push({
+            id: rv.id,
+            itemType: rv.itemType,
+            name: rv.name,
+            definition: rv.definition,
+            confidencePercent: Math.min(89, Math.max(70, rv.confidencePercent)),
+            status: 'user_claimed_needs_docs',
+            reasoning: rv.reasoning,
+            requiredDocumentHint:
+              rv.requiredDocumentHint ||
+              `ارسال مستندات پشتیبان برای احراز ${
+                rv.itemType === 'role' ? 'نقش' : 'مهارت'
+              } «${rv.name}» در داشبورد کاربری.`,
+          });
+        } else {
+          // Confirmed definitively by AI (>= 90%) after Q&A
+          roleSkillVerdicts.push({
+            id: rv.id,
+            itemType: rv.itemType,
+            name: rv.name,
+            definition: rv.definition,
+            confidencePercent: Math.max(92, rv.confidencePercent),
+            status: 'confirmed_ai',
+            reasoning:
+              rv.reasoning ||
+              'با جمع‌بندی شواهد و پاسخ‌های مرحله رفع ابهام، این عنوان با اطمینان بالای ۹۰ درصد قطعی شد.',
+          });
+        }
+      }
+    }
+
+    // Ensure Pass-2 user-confirmed items not echoed back by LLM are still preserved as user_claimed_needs_docs
+    if (isClarificationFinalPass) {
+      for (const [itemName, claim] of userClaimMap.entries()) {
+        const exists = roleSkillVerdicts.some((v) => v.name === itemName);
+        if (!exists && claim.action === 'confirm_claim') {
+          roleSkillVerdicts.push({
+            id: `verdict-claim-${roleSkillVerdicts.length + 1}`,
+            itemType: claim.itemType,
+            name: itemName,
+            definition:
+              claim.definition ||
+              (claim.itemType === 'role'
+                ? getRoleDefinitionServer(itemName)
+                : `مهارت تخصصی «${itemName}»`),
+            confidencePercent: 78,
+            status: 'user_claimed_needs_docs',
+            reasoning:
+              'این مورد با تعریف رسمی توسط شما تأیید شد و پیام ارسال مستندات آن در داشبورد نمایش داده می‌شود.',
+            requiredDocumentHint: `ارسال نمونه‌کار یا مستندات مرتبط با ${
+              claim.itemType === 'role' ? 'نقش' : 'مهارت'
+            } «${itemName}» در داشبورد.`,
+          });
+        } else if (!exists && claim.action === 'deny_claim') {
+          roleSkillVerdicts.push({
+            id: `verdict-reject-${roleSkillVerdicts.length + 1}`,
+            itemType: claim.itemType,
+            name: itemName,
+            definition:
+              claim.definition ||
+              (claim.itemType === 'role'
+                ? getRoleDefinitionServer(itemName)
+                : `مهارت تخصصی «${itemName}»`),
+            confidencePercent: 15,
+            status: 'rejected_ai',
+            reasoning: 'مطابق پاسخ شما در مرحله رفع ابهام، این عنوان شامل فعالیت شما نبوده و احراز نشد.',
+          });
+        }
+      }
+    }
+
+    // Filter final granted roles & skills so rejected_ai items are never granted
+    const rejectedNames = new Set(
+      roleSkillVerdicts.filter((v) => v.status === 'rejected_ai').map((v) => v.name)
+    );
+    const activeRoleVerdicts = roleSkillVerdicts.filter(
+      (v) => v.itemType === 'role' && v.status !== 'rejected_ai'
+    );
+    const activeSkillVerdicts = roleSkillVerdicts.filter(
+      (v) => v.itemType === 'skill' && v.status !== 'rejected_ai'
+    );
+
+    const finalDetectedRoles = Array.from(
+      new Set([
+        ...activeRoleVerdicts.map((v) => v.name),
+        ...detectedRoles.filter((r) => !rejectedNames.has(r)),
+      ])
+    ).slice(0, 4);
+    const finalPrimaryRole = finalDetectedRoles[0] || detectedRole;
+    const finalGrantedSkills = Array.from(
+      new Set([
+        ...activeSkillVerdicts.map((v) => v.name),
+        ...finalSkills.filter((s) => !rejectedNames.has(s)),
+      ])
+    ).slice(0, 6);
+
+    // Sanitize choice-only clarification questions (ONLY on Pass 1 when uncertain items exist)
+    let sanitizedQuestions: SanitizedClarificationQuestionServer[] = [];
+    if (!isClarificationFinalPass && Array.isArray(parsed.clarificationQuestions)) {
+      for (const rawQ of parsed.clarificationQuestions.slice(0, 4)) {
+        if (!rawQ || typeof rawQ !== 'object') continue;
+        const rec = rawQ as Record<string, unknown>;
+        const qText = typeof rec.question === 'string' ? rec.question.trim().slice(0, 220) : '';
+        if (!qText) continue;
+        const rawOpts = Array.isArray(rec.options) ? rec.options : [];
+        const options = rawOpts
+          .map((opt, oIdx) => {
+            if (typeof opt === 'string' && opt.trim()) {
+              return { id: `opt-${oIdx + 1}`, label: opt.trim().slice(0, 120) };
+            }
+            if (opt && typeof opt === 'object') {
+              const oRec = opt as Record<string, unknown>;
+              const label =
+                typeof oRec.label === 'string' ? oRec.label.trim().slice(0, 120) : '';
+              if (!label) return null;
+              const hint =
+                typeof oRec.hint === 'string' && oRec.hint.trim()
+                  ? oRec.hint.trim().slice(0, 120)
+                  : undefined;
+              const rawAction = String(oRec.claimAction || '').trim();
+              const claimAction =
+                rawAction === 'confirm_claim' ||
+                rawAction === 'deny_claim' ||
+                rawAction === 'clarify'
+                  ? (rawAction as 'confirm_claim' | 'deny_claim' | 'clarify')
+                  : undefined;
+              return {
+                id:
+                  typeof oRec.id === 'string' && oRec.id.trim()
+                    ? oRec.id.trim().slice(0, 40)
+                    : `opt-${oIdx + 1}`,
+                label,
+                hint,
+                claimAction,
+              };
+            }
+            return null;
+          })
+          .filter(
+            (
+              o
+            ): o is {
+              id: string;
+              label: string;
+              hint?: string;
+              claimAction?: 'confirm_claim' | 'deny_claim' | 'clarify';
+            } => Boolean(o)
+          )
+          .slice(0, 5);
+
+        if (options.length < 2) continue;
+
+        const rawTarget = String(rec.targetField || 'role').trim();
+        const rawItemType = String(rec.itemType || '').trim();
+        const itemType: 'role' | 'skill' | 'general' =
+          rawItemType === 'role' || rawItemType === 'skill'
+            ? rawItemType
+            : rawTarget === 'role'
+            ? 'role'
+            : rawTarget === 'skills'
+            ? 'skill'
+            : 'general';
+        const itemName =
+          typeof rec.itemName === 'string' && rec.itemName.trim()
+            ? rec.itemName.trim().slice(0, 80)
+            : undefined;
+        const itemDefinition =
+          typeof rec.itemDefinition === 'string' && rec.itemDefinition.trim()
+            ? rec.itemDefinition.trim().slice(0, 260)
+            : itemName && itemType === 'role'
+            ? getRoleDefinitionServer(itemName)
+            : undefined;
+        const qConf = Number(rec.currentConfidencePercent);
+
+        sanitizedQuestions.push({
+          id:
+            typeof rec.id === 'string' && rec.id.trim()
+              ? rec.id.trim().slice(0, 48)
+              : `clarify-${sanitizedQuestions.length + 1}`,
+          question: qText,
+          reason:
+            typeof rec.reason === 'string' && rec.reason.trim()
+              ? rec.reason.trim().slice(0, 180)
+              : 'اطمینان فعلی هوش مصنوعی کمتر از ۹۰٪ است و برای رسیدن به قطعیت نیازمند انتخاب شماست.',
+          targetField: (
+            VALID_CLARIFICATION_TARGETS.has(rawTarget) ? rawTarget : 'role'
+          ) as SanitizedClarificationQuestionServer['targetField'],
+          itemType,
+          itemName,
+          itemDefinition,
+          currentConfidencePercent:
+            Number.isFinite(qConf) && qConf >= 0 && qConf < 100
+              ? Math.round(qConf)
+              : Math.min(88, baseConfPercent),
+          multiSelect: Boolean(rec.multiSelect),
+          options,
+        });
+      }
+    }
+
+    // Ensure every Pass-1 uncertain role/skill (<90%) has a definition-backed question
+    if (!isClarificationFinalPass && uncertainItemsPass1.length > 0) {
+      const coveredNames = new Set(
+        sanitizedQuestions.map((q) => (q.itemName || '').trim()).filter(Boolean)
+      );
+      for (const unc of uncertainItemsPass1.slice(0, 3)) {
+        if (!coveredNames.has(unc.name) && sanitizedQuestions.length < 4) {
+          sanitizedQuestions.push(
+            buildDefinitionClarificationQuestionServer(
+              unc.itemType,
+              unc.name,
+              unc.definition,
+              unc.confidencePercent,
+              sanitizedQuestions.length
+            )
+          );
+          coveredNames.add(unc.name);
+        }
+      }
+    }
+
+    // Trigger clarification ONLY when Pass 1 has uncertain items (<90%) or explicit AI ambiguity
+    const needsClarification =
+      !isClarificationFinalPass &&
+      (uncertainItemsPass1.length > 0 ||
+        (Boolean(parsed.needsClarification) && sanitizedQuestions.length > 0) ||
+        baseConfPercent < 90);
+
+    if (needsClarification && sanitizedQuestions.length === 0) {
+      sanitizedQuestions.push(
+        buildDefinitionClarificationQuestionServer(
+          'role',
+          finalPrimaryRole,
+          getRoleDefinitionServer(finalPrimaryRole),
+          Math.min(85, baseConfPercent),
+          0
+        )
+      );
+    }
+
+    const ambiguitySummary = needsClarification
+      ? typeof parsed.ambiguitySummary === 'string' && parsed.ambiguitySummary.trim()
+        ? parsed.ambiguitySummary.trim().slice(0, 260)
+        : 'اطمینان هوش مصنوعی در موارد زیر کمتر از ۹۰٪ است. تعریف هر نقش یا مهارت را ببینید و با یک لمس به قطعیت برسانید.'
+      : '';
+
+    // Merge crawler-extracted metrics (priority!) with AI-extracted metrics
+    const rawMetrics =
+      parsed.channelMetrics && typeof parsed.channelMetrics === 'object'
+        ? (parsed.channelMetrics as Record<string, unknown>)
+        : {};
+
+    const firstCrawlerMetrics = Array.from(crawlerMetricsMap.values())[0];
+    const membersCount =
+      firstCrawlerMetrics?.membersCount || sanitizeNumericMetricServer(rawMetrics.membersCount);
+    const avgViewsLast30Posts =
+      firstCrawlerMetrics?.avgViewsLast30Posts ||
+      sanitizeNumericMetricServer(rawMetrics.avgViewsLast30Posts);
+    const avgPostsLastWeek =
+      firstCrawlerMetrics?.avgPostsLastWeek ||
+      sanitizeNumericMetricServer(rawMetrics.avgPostsLastWeek);
+    const hasAnyMetric = Boolean(membersCount || avgViewsLast30Posts || avgPostsLastWeek);
+
+    const metricsNote =
+      firstCrawlerMetrics?.metricsNote ||
+      (typeof rawMetrics.metricsNote === 'string' && rawMetrics.metricsNote.trim()
+        ? rawMetrics.metricsNote.trim().slice(0, 260)
+        : hasAnyMetric
+        ? 'آمار به‌صورت خودکار توسط کرالر و هوش مصنوعی از داده‌های عمومی کانال تکمیل شد.'
+        : 'همگام‌سازی خودکار کرالر برای این محیط فعال است و پس از دسترسی عمومی به‌روزرسانی می‌شود.');
+
+    const envMetricsMap = new Map<
+      string,
+      {
+        membersCount: string;
+        avgViewsLast30Posts: string;
+        avgPostsLastWeek: string;
+        engagementRate?: string;
+        activityPulse?: 'very_active' | 'active' | 'moderate' | 'low' | 'unknown';
+        detectionSource: 'web_and_url' | 'description' | 'unavailable';
+        sources?: Array<{ title: string; url: string }>;
+        metricsNote: string;
+      }
+    >();
+
+    if (Array.isArray(parsed.environmentMetrics)) {
+      for (const entry of parsed.environmentMetrics) {
+        if (!entry || typeof entry !== 'object') continue;
+        const rec = entry as Record<string, unknown>;
+        if (typeof rec.url !== 'string') continue;
+        const norm = normalizeSafeHttpUrlServer(rec.url);
+        if (!norm) continue;
+        const crawlerM = crawlerMetricsMap.get(norm);
+        const eMembers = crawlerM?.membersCount || sanitizeNumericMetricServer(rec.membersCount);
+        const eViews =
+          crawlerM?.avgViewsLast30Posts || sanitizeNumericMetricServer(rec.avgViewsLast30Posts);
+        const ePosts =
+          crawlerM?.avgPostsLastWeek || sanitizeNumericMetricServer(rec.avgPostsLastWeek);
+        const eHasAny = Boolean(eMembers || eViews || ePosts);
+        envMetricsMap.set(norm, {
+          membersCount: eMembers,
+          avgViewsLast30Posts: eViews,
+          avgPostsLastWeek: ePosts,
+          engagementRate: computeEngagementRateServer(eMembers, eViews),
+          activityPulse:
+            crawlerM?.activityPulse ||
+            (ePosts ? inferActivityPulseFromWeeklyServer(Number(ePosts)) : 'unknown'),
+          detectionSource: eHasAny
+            ? urlContextUsed || Boolean(crawlerM)
+              ? 'web_and_url'
+              : 'description'
+            : 'unavailable',
+          sources: groundingSources.length > 0 ? groundingSources : undefined,
+          metricsNote:
+            crawlerM?.metricsNote ||
+            (typeof rec.metricsNote === 'string' && rec.metricsNote.trim()
+              ? rec.metricsNote.trim().slice(0, 260)
+              : eHasAny
+              ? 'به‌صورت خودکار توسط کرالر و تحلیلگر هوش مصنوعی استخراج شد.'
+              : 'آمار عمومی این محیط در نوبت پایش خودکار کرالر قرار گرفت.'),
+        });
+      }
+    }
+
+    const socialLinksCount = normalizedLinks.filter((l) => l.platform !== 'website').length;
+
+    const environments = normalizedLinks.map((item) => {
+      const isSocialOrMessenger = item.platform !== 'website';
+      const crawlerM = crawlerMetricsMap.get(item.url);
+      const specificMetrics = envMetricsMap.get(item.url);
+
+      let resolvedMetrics:
+        | {
+            membersCount: string;
+            avgViewsLast30Posts: string;
+            avgPostsLastWeek: string;
+            engagementRate?: string;
+            activityPulse?: 'very_active' | 'active' | 'moderate' | 'low' | 'unknown';
+            detectionSource: 'web_and_url' | 'description' | 'unavailable';
+            sources?: Array<{ title: string; url: string }>;
+            metricsNote: string;
+          }
+        | undefined;
+
+      if (isSocialOrMessenger) {
+        if (specificMetrics) {
+          resolvedMetrics = specificMetrics;
+        } else if (crawlerM) {
+          resolvedMetrics = {
+            ...crawlerM,
+            detectionSource: 'web_and_url',
+            sources: groundingSources.length > 0 ? groundingSources : undefined,
+          };
+        } else if (socialLinksCount === 1 && hasAnyMetric) {
+          resolvedMetrics = {
+            membersCount,
+            avgViewsLast30Posts,
+            avgPostsLastWeek,
+            engagementRate: computeEngagementRateServer(membersCount, avgViewsLast30Posts),
+            activityPulse: avgPostsLastWeek
+              ? inferActivityPulseFromWeeklyServer(Number(avgPostsLastWeek))
+              : 'unknown',
+            detectionSource: urlContextUsed ? 'web_and_url' : 'description',
+            sources: groundingSources.length > 0 ? groundingSources : undefined,
+            metricsNote,
+          };
+        } else {
+          resolvedMetrics = {
+            membersCount: '',
+            avgViewsLast30Posts: '',
+            avgPostsLastWeek: '',
+            activityPulse: 'unknown',
+            detectionSource: 'unavailable',
+            metricsNote:
+              'پایش خودکار آمار توسط کرالر و ربات‌های سامانه در حال تکمیل است.',
+          };
+        }
+      }
+
+      return {
+        platform: item.platform,
+        platformLabel: item.platformLabel,
+        title:
+          envTitleMap.get(item.url) ||
+          crawlerTitleMap.get(item.url) ||
+          `${item.platformLabel} (${item.handleOrDomain})`,
+        url: item.url,
+        handleOrDomain: item.handleOrDomain,
+        metrics: resolvedMetrics,
+      };
+    });
+
+    // Sanitize AI + crawler demographic insights
+    const rawDemo =
+      parsed.demographicInsights && typeof parsed.demographicInsights === 'object'
+        ? (parsed.demographicInsights as Record<string, unknown>)
+        : {};
+    const audienceLabelMap: Record<string, string> = {
+      children_teens: 'کودکان و نوجوانان',
+      youth: 'جوانان و دانشجویان',
+      family: 'خانواده‌ها و والدین',
+      general_public: 'عموم مخاطبان فارسی‌زبان',
+      seminary_scholars: 'طلاب، پژوهشگران و اساتید',
+      cultural_media_activists: 'کنشگران فرهنگی و رسانه‌ای',
+      managers_officials: 'مدیران و راهبران مجموعه‌ها',
+      other_groups: 'مخاطبان تخصصی',
+    };
+    const fallbackAudienceStr =
+      sanitizedAudiences.length > 0
+        ? sanitizedAudiences.map((a) => audienceLabelMap[a] || a).join('، ')
+        : 'عموم مخاطبان فارسی‌زبان و علاقه‌مندان معارف';
+
+    const demographicInsights = {
+      primaryAudience:
+        typeof rawDemo.primaryAudience === 'string' && rawDemo.primaryAudience.trim()
+          ? rawDemo.primaryAudience.trim().slice(0, 120)
+          : fallbackAudienceStr,
+      ageRange:
+        typeof rawDemo.ageRange === 'string' && rawDemo.ageRange.trim()
+          ? rawDemo.ageRange.trim().slice(0, 80)
+          : sanitizedAudiences.includes('children_teens')
+          ? '۱۲ تا ۱۸ سال'
+          : sanitizedAudiences.includes('youth')
+          ? '۱۸ تا ۳۵ سال'
+          : '۱۸ تا ۴۵ سال',
+      geographyScope:
+        typeof rawDemo.geographyScope === 'string' && rawDemo.geographyScope.trim()
+          ? rawDemo.geographyScope.trim().slice(0, 80)
+          : 'سراسری (مخاطبان فارسی‌زبان ایران)',
+      genderBalance:
+        typeof rawDemo.genderBalance === 'string' && rawDemo.genderBalance.trim()
+          ? rawDemo.genderBalance.trim().slice(0, 60)
+          : 'ترکیبی (عمومی)',
+      activityPulseLabel:
+        typeof rawDemo.activityPulseLabel === 'string' && rawDemo.activityPulseLabel.trim()
+          ? rawDemo.activityPulseLabel.trim().slice(0, 60)
+          : avgPostsLastWeek
+          ? `${avgPostsLastWeek} انتشار در هفته`
+          : 'پایش خودکار فعال',
+      extractionSource: (urlContextUsed || crawlerMetricsMap.size > 0
+        ? 'crawler_and_ai'
+        : 'ai_inferred') as 'crawler_and_ai' | 'ai_inferred',
+      summaryNote:
+        typeof rawDemo.summaryNote === 'string' && rawDemo.summaryNote.trim()
+          ? rawDemo.summaryNote.trim().slice(0, 220)
+          : 'شاخص‌های دموگرافی و آمار مخاطبان به‌صورت خودکار توسط کرالر و تحلیلگر هوشمند استخراج و تکمیل شد.',
+    };
+
+    // Build definitive AI-decided requirements (never user-toggled!)
+    const initialRequirements = buildDefinitiveRequirementsServer(
+      roleSkillVerdicts,
+      normalizedLinks.length > 0,
+      sanitizedAttachments.length > 0,
+      hasAnyMetric || crawlerMetricsMap.size > 0
+    );
+
+    const confirmedVerdicts = roleSkillVerdicts.filter((v) => v.status === 'confirmed_ai');
+    const finalConfidencePercent = isClarificationFinalPass
+      ? confirmedVerdicts.length > 0
+        ? Math.max(
+            90,
+            Math.round(
+              confirmedVerdicts.reduce((s, v) => s + v.confidencePercent, 0) /
+                confirmedVerdicts.length
+            )
+          )
+        : 92
+      : baseConfPercent;
+
+    const finalConfidenceBand: 'high' | 'medium' | 'low' =
+      finalConfidencePercent >= 90
+        ? 'high'
+        : finalConfidencePercent >= 70
+        ? 'medium'
+        : 'low';
+
+    const fallbackTitle =
+      normalizedLinks.length > 0
+        ? `فعالیت رسانه‌ای در ${normalizedLinks[0].platformLabel}`
+        : `فعالیت ${finalPrimaryRole} (${detectedSpecialty})`;
+
+    const fallbackSummary =
+      cleanDescription ||
+      (normalizedLinks.length > 0
+        ? `فعالیت رسانه‌ای و محتوایی معرفی‌شده از طریق ${normalizedLinks
+            .map((l) => l.platformLabel)
+            .join(' و ')}.`
+        : `فعالیت معرفی‌شده بر اساس ${sanitizedAttachments.length} فایل رسانه‌ای پیوست‌شده در حوزه ${detectedSpecialty}.`);
+
+    const rawStartDate =
+      typeof parsed.startDate === 'string' ? parsed.startDate.trim().slice(0, 40) : '';
+    const rawEndDate =
+      typeof parsed.endDate === 'string' ? parsed.endDate.trim().slice(0, 40) : '';
+
+    res.json({
+      preview: {
+        title:
+          typeof parsed.title === 'string' && parsed.title.trim()
+            ? parsed.title.trim().slice(0, 100)
+            : fallbackTitle,
+        summary:
+          typeof parsed.summary === 'string' && parsed.summary.trim()
+            ? parsed.summary.trim().slice(0, 700)
+            : fallbackSummary,
+        roleHint:
+          typeof parsed.roleHint === 'string' && parsed.roleHint.trim()
+            ? parsed.roleHint.trim().slice(0, 90)
+            : `${finalPrimaryRole} · ${detectedSpecialty}`,
+        detectedRole: finalPrimaryRole,
+        detectedRoles: finalDetectedRoles,
+        detectedSpecialty,
+        detectedTendency,
+        detectedSkills: finalGrantedSkills,
+        contentTopics:
+          sanitizedTopics.length > 0
+            ? sanitizedTopics
+            : ['معارف دینی و فرهنگی', 'تبیین رسانه‌ای'],
+        initialRequirements,
+        roleSkillVerdicts,
+        demographicInsights,
+        categories:
+          sanitizedCategories.length > 0 ? sanitizedCategories : ['media_content'],
+        experience: sanitizedExp,
+        experienceBasis:
+          typeof parsed.experienceBasis === 'string' && parsed.experienceBasis.trim()
+            ? parsed.experienceBasis.trim().slice(0, 240)
+            : sanitizedExp
+            ? 'بر اساس شواهد موجود در لینک‌ها، پیوست‌ها و توضیحات شما پیشنهاد شده است.'
+            : 'تخمین اولیه همیار هوشمند بر اساس داده‌های عمومی محیط فعالیت انجام شد.',
+        participationTypes:
+          sanitizedParticipation.length > 0 ? sanitizedParticipation : ['individual'],
+        participationBasis:
+          typeof parsed.participationBasis === 'string' && parsed.participationBasis.trim()
+            ? parsed.participationBasis.trim().slice(0, 240)
+            : 'بر اساس شرح فعالیت، شواهد لینک‌ها و فایل‌های پیوست پیشنهاد شده است.',
+        audiences:
+          sanitizedAudiences.length > 0 ? sanitizedAudiences : ['general_public'],
+        outputs: sanitizedOutputs,
+        startDate: rawStartDate,
+        endDate: rawEndDate,
+        channelMetrics: {
+          membersCount,
+          avgViewsLast30Posts,
+          avgPostsLastWeek,
+          engagementRate: computeEngagementRateServer(membersCount, avgViewsLast30Posts),
+          activityPulse: avgPostsLastWeek
+            ? inferActivityPulseFromWeeklyServer(Number(avgPostsLastWeek))
+            : 'unknown',
+          detectionSource: hasAnyMetric
+            ? urlContextUsed || crawlerMetricsMap.size > 0
+              ? 'web_and_url'
+              : 'description'
+            : 'unavailable',
+          sources: groundingSources.length > 0 ? groundingSources : undefined,
+          metricsNote,
+        },
+        environments,
+        needsClarification,
+        ambiguitySummary,
+        clarificationQuestions: needsClarification ? sanitizedQuestions : [],
+        aiConfidence: finalConfidenceBand,
+        aiConfidencePercent: finalConfidencePercent,
+        aiReasoning:
+          typeof parsed.aiReasoning === 'string' && parsed.aiReasoning.trim()
+            ? parsed.aiReasoning.trim().slice(0, 420)
+            : 'این پیشنهاد بر اساس تحلیل همیار هوشمند از لینک‌ها، پیوست‌ها و توضیحات شما آماده شده است و قابل اصلاح و تکمیل است.',
+        urlContextUsed: urlContextUsed || crawlerMetricsMap.size > 0,
+        model: usedModelName,
+      },
+    });
+  } catch (err) {
+    console.error('[API /api/activity/analyze-links] Error:', err);
+    if (isQuotaExhaustedError(err)) {
+      res.status(429).json({
+        code: 'AI_QUOTA_EXCEEDED',
+        message:
+          'سقف مصرف روزانه سرویس هوش مصنوعی Gemini تکمیل شده است. لطفاً مدل qwen38 (ISMC) را انتخاب کنید یا بعداً دوباره تلاش نمایید.',
+      });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'خطای نامشخص در تحلیل فعالیت';
+    res.status(500).json({
+      code: 'LINK_ANALYSIS_ERROR',
+      message: `خطا در تحلیل هوشمند فعالیت: ${message}`,
+    });
+  }
+});
+
+app.post('/api/activity/detect-metrics', async (req, res) => {
+  try {
+    const { links, description, screenshot, provider } = req.body as {
+      links?: unknown;
+      description?: unknown;
+      screenshot?: { mimeType?: unknown; data?: unknown };
+      provider?: 'auto' | 'ismc_qwen38' | 'gemini';
+    };
+
+    const geminiClient = getAiClient();
+    const ismcConfig = getIsmcAiConfig();
+
+    const normalizedLinks: Array<{
+      url: string;
+      platform: string;
+      platformLabel: string;
+      handleOrDomain: string;
+      telegramPreviewUrl: string | null;
+    }> = [];
+    const seenUrls = new Set<string>();
+
+    if (links !== undefined) {
+      if (!Array.isArray(links)) {
+        res.status(400).json({
+          code: 'INVALID_LINKS_FORMAT',
+          message: 'قالب فهرست لینک‌ها نامعتبر است.',
+        });
+        return;
+      }
+      if (links.length > 10) {
+        res.status(400).json({
+          code: 'TOO_MANY_LINKS',
+          message: 'حداکثر ۱۰ لینک در هر درخواست قابل بررسی است.',
+        });
+        return;
+      }
+      for (const rawLink of links) {
+        if (typeof rawLink !== 'string' || !rawLink.trim()) continue;
+        const safeUrl = normalizeSafeHttpUrlServer(rawLink);
+        if (!safeUrl) {
+          res.status(400).json({
+            code: 'INVALID_URL',
+            message: `نشانی «${String(rawLink).slice(0, 60)}» نامعتبر یا غیرمجاز است. فقط لینک‌های عمومی http/https مجاز هستند.`,
+          });
+          return;
+        }
+        if (!seenUrls.has(safeUrl)) {
+          seenUrls.add(safeUrl);
+          const meta = detectPlatformServer(safeUrl);
+          normalizedLinks.push({
+            url: safeUrl,
+            ...meta,
+            telegramPreviewUrl: buildTelegramPreviewHint(safeUrl),
+          });
+        }
+      }
+    }
+
+    let validScreenshot: { mimeType: string; data: string } | null = null;
+    if (screenshot !== undefined && screenshot !== null) {
+      if (typeof screenshot !== 'object') {
+        res.status(400).json({
+          code: 'INVALID_SCREENSHOT',
+          message: 'قالب فایل تصویر ارسالی نامعتبر است.',
+        });
+        return;
+      }
+      const rawMime = String(screenshot.mimeType || '').trim().toLowerCase();
+      if (!ALLOWED_SCREENSHOT_MIMES.has(rawMime)) {
+        res.status(400).json({
+          code: 'INVALID_SCREENSHOT_TYPE',
+          message: 'فقط تصاویر با فرمت PNG، JPG یا WEBP برای تحلیل آمار مجاز هستند.',
+        });
+        return;
+      }
+      const rawData = String(screenshot.data || '')
+        .trim()
+        .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
+        .replace(/\s+/g, '');
+      if (!rawData || rawData.length > 7_000_000 || !/^[A-Za-z0-9+/=]+$/.test(rawData)) {
+        res.status(400).json({
+          code: 'INVALID_SCREENSHOT_DATA',
+          message: 'حجم یا ساختار تصویر ارسالی معتبر نیست (حداکثر ۵ مگابایت).',
+        });
+        return;
+      }
+      validScreenshot = { mimeType: rawMime, data: rawData };
+    }
+
+    const cleanDescription =
+      typeof description === 'string' ? description.trim().slice(0, 2500) : '';
+
+    if (normalizedLinks.length === 0 && !validScreenshot && !cleanDescription) {
+      res.status(400).json({
+        code: 'NO_INPUT',
+        message: 'لطفاً حداقل یک لینک معتبر یا تصویر (اسکرین‌شات) صفحه کانال را وارد کنید.',
+      });
+      return;
+    }
+
+    const systemInstruction = `شما «ابزار هوشمند تشخیص آمار کانال و رسانه» در سامانه اشراق هستید.
+وظیفه شما استخراج دقیق و صادقانه شاخص‌های عددی کانال/صفحه شامل:
+۱. تعداد ممبرها / دنبال‌کنندگان / مشترکان (membersCount)
+۲. میانگین بازدید ۳۰ پست اخیر کانال (avgViewsLast30Posts)
+۳. میانگین تعداد پست منتشرشده در ۱ هفته اخیر (avgPostsLastWeek)
+۴. وضعیت پویایی و استمرار انتشار کانال (activityPulse: یکی از very_active | active | moderate | low | unknown)
+
+قوانین حیاتی صداقت داده‌ای:
+- هرگز آمار جعلی یا حدسی نسازید! فقط اعدادی را گزارش کنید که واقعاً در تصویر ارسالی (اسکرین‌شات)، محتوای صفحه عمومی/پیش‌نمایش وب (مثل t.me/s/...)، نتایج جستجوی وب یا توضیحات کاربر وجود داشته باشد.
+- اعداد فارسی، عربی یا اختصاری مانند 14.5K، 2.3M، ۱۲٫۴ هزار یا ۳٬۵۰۰ را دقیق به عدد کامل انگلیسی بدون علامت کاما تبدیل کنید (مثلاً "14500").
+- اگر در اسکرین‌شات یا صفحه عمومی چندین پست اخیر همراه با تعداد بازدید (مثلاً آیکون چشم یا Views) دیده می‌شود، میانگین حسابی آن‌ها را محاسبه کنید و در metricsNote بنویسید میانگین بر اساس چند پست قابل مشاهده محاسبه شده است.
+- اگر تاریخ/ساعت پست‌های هفته اخیر دیده می‌شود، تعداد پست‌های منتشرشده در ۷ روز اخیر را بشمارید.
+- اگر بستر موردنظر (مانند برخی کانال‌های ایتا، بله، روبیکا یا اینستاگرام) دسترسی مستقیم عمومی به آمار را محدود کرده و تصویری هم ارسال نشده است، فیلدهای نامشخص را رشته خالی "" بگذارید، detectionSource را "unavailable" قرار دهید و در metricsNote به‌طور شفاف توضیح دهید که برای استخراج خودکار و دقیق آمار این پیام‌رسان می‌توانید اسکرین‌شات صفحه کانال را در همین ابزار بارگذاری کنید.
+- تمام متن‌های توضیحی باید فارسی روان، دقیق و با رعایت نیم‌فاصله باشد.`;
+
+    const fetchedSnippets = await Promise.all(
+      normalizedLinks.slice(0, 5).map(async (item) => {
+        const snippet = await fetchPublicChannelSnippetServer(item.url);
+        return snippet ? { url: item.url, label: item.platformLabel, snippet } : null;
+      })
+    );
+    const validSnippets = fetchedSnippets.filter(
+      (s): s is { url: string; label: string; snippet: string } => Boolean(s)
+    );
+
+    const linksSummary =
+      normalizedLinks.length > 0
+        ? normalizedLinks
+            .map((item, idx) => {
+              const tgHint = item.telegramPreviewUrl
+                ? ` | پیش‌نمایش وب عمومی تلگرام: ${item.telegramPreviewUrl}`
+                : '';
+              return `${idx + 1}. ${item.url} (پلتفرم: ${item.platformLabel} | شناسه: ${item.handleOrDomain}${tgHint})`;
+            })
+            .join('\n')
+        : 'لینکی وارد نشده است (تحلیل صرفاً از روی تصویر یا توضیحات).';
+
+    const fetchedPublicDataSection =
+      validSnippets.length > 0
+        ? `\n\nداده‌های واقعی خوانده‌شده از صفحه عمومی کانال:\n${validSnippets
+            .map((s) => s.snippet)
+            .join('\n\n')}\n(تاریخ امروز سرور برای شمارش پست‌های ۱ هفته اخیر: ${new Date().toISOString().slice(0, 10)})`
+        : '';
+
+    const userPrompt = `لینک‌های کانال/صفحه برای بررسی آمار:\n${linksSummary}${fetchedPublicDataSection}\n\nوضعیت تصویر (اسکرین‌شات) پیوست:\n${
+      validScreenshot
+        ? 'یک اسکرین‌شات واقعی از صفحه کانال/پیام‌رسان پیوست شده است؛ تمام اعداد ممبر، بازدید پست‌ها (آیکون چشم/Views) و تاریخ پست‌ها را با دقت کامل از تصویر استخراج کن.'
+        : 'تصویری پیوست نشده است.'
+    }\n\nتوضیحات تکمیلی کاربر:\n${
+      cleanDescription || 'توضیح اضافه‌ای وارد نشده است.'
+    }\n\nخروجی را دقیقاً به صورت یک شیء JSON معتبر با کلیدهای membersCount, avgViewsLast30Posts, avgPostsLastWeek, activityPulse, detectionSource, confidence, metricsNote برگردان.`;
+
+    let parsed: Record<string, unknown> | null = null;
+    let groundingSources: Array<{ title: string; url: string }> = validSnippets.map((s) => ({
+      title: `صفحه عمومی ${s.label}`,
+      url: s.url,
+    }));
+    let usedModel = ismcConfig?.model || 'qwen38';
+
+    const requestedProvider = provider || 'auto';
+    const useIsmc =
+      requestedProvider === 'ismc_qwen38' ||
+      (requestedProvider === 'auto' && Boolean(ismcConfig));
+
+    if (useIsmc && !ismcConfig) {
+      res.status(503).json({
+        code: 'ISMC_NOT_CONFIGURED',
+        message:
+          'کلید دسترسی مدل اختصاصی qwen38 (متغیر ISMC_AI_API_KEY) در تنظیمات سرور ثبت نشده است.',
+      });
+      return;
+    }
+
+    if (useIsmc && ismcConfig) {
+      usedModel = ismcConfig.model;
+      parsed = await callIsmcChatJson(
+        ismcConfig,
+        `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون متن اضافه باشد.`,
+        userPrompt,
+        validScreenshot
+      );
+    } else if (geminiClient) {
+      usedModel = 'gemini-4-hydrogen';
+      const contentParts: Array<
+        { text: string } | { inlineData: { mimeType: string; data: string } }
+      > = [{ text: userPrompt }];
+      if (validScreenshot) {
+        contentParts.push({
+          inlineData: {
+            mimeType: validScreenshot.mimeType,
+            data: validScreenshot.data,
+          },
+        });
+      }
+
+      // Pass 1: Use URL Context + Google Search grounding when links exist
+      if (normalizedLinks.length > 0) {
+        try {
+          const groundedResponse = await callWithTransientRetry(
+            () =>
+              geminiClient.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: [{ role: 'user', parts: contentParts }],
+                config: {
+                  systemInstruction,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  tools: [{ urlContext: {} }, { googleSearch: {} }],
+                },
+              }),
+            1
+          );
+          const geminiSources = extractGroundingSourcesServer(groundedResponse);
+          if (geminiSources.length > 0) groundingSources = geminiSources;
+          const maybeJson = extractJsonObject(groundedResponse.text ?? '');
+          if (maybeJson && typeof maybeJson.metricsNote === 'string') {
+            parsed = maybeJson;
+          }
+        } catch (groundedErr) {
+          console.warn(
+            '[API /api/activity/detect-metrics] grounded pass fallback triggered:',
+            groundedErr
+          );
+        }
+      }
+
+      // Pass 2: Structured JSON schema pass
+      if (!parsed) {
+        const structuredResponse = await callWithTransientRetry(
+          () =>
+            geminiClient.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: [{ role: 'user', parts: contentParts }],
+              config: {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+                responseSchema: METRICS_DETECTION_RESPONSE_SCHEMA,
+              },
+            }),
+          2
+        );
+        const rawText = (structuredResponse.text ?? '').trim();
+        if (!rawText) {
+          throw new Error('پاسخ خالی از سرویس هوش مصنوعی دریافت شد.');
+        }
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      }
+    } else {
+      res.status(503).json({
+        code: 'AI_METRICS_NOT_CONFIGURED',
+        message:
+          'سرویس هوش مصنوعی برای ابزار تشخیص آمار روی سرور پیکربندی نشده است.',
+      });
+      return;
+    }
+
+    if (!parsed) {
+      throw new Error('پاسخ معتبری از ابزار تشخیص آمار دریافت نشد.');
+    }
+
+    const membersCount = sanitizeNumericMetricServer(parsed.membersCount);
+    const avgViewsLast30Posts = sanitizeNumericMetricServer(parsed.avgViewsLast30Posts);
+    const avgPostsLastWeek = sanitizeNumericMetricServer(parsed.avgPostsLastWeek);
+    const hasAnyMetric = Boolean(membersCount || avgViewsLast30Posts || avgPostsLastWeek);
+
+    const rawPulse = String(parsed.activityPulse || '').trim();
+    const activityPulse = VALID_ACTIVITY_PULSES.has(rawPulse)
+      ? rawPulse
+      : avgPostsLastWeek
+      ? Number(avgPostsLastWeek) >= 14
+        ? 'very_active'
+        : Number(avgPostsLastWeek) >= 5
+        ? 'active'
+        : Number(avgPostsLastWeek) >= 2
+        ? 'moderate'
+        : 'low'
+      : 'unknown';
+
+    const rawSource = String(parsed.detectionSource || '').trim();
+    const detectionSource = VALID_METRICS_SOURCES.has(rawSource)
+      ? rawSource
+      : hasAnyMetric
+      ? validScreenshot
+        ? 'screenshot_vision'
+        : groundingSources.length > 0
+        ? 'web_and_url'
+        : 'description'
+      : 'unavailable';
+
+    const rawConf = String(parsed.confidence || '').trim();
+    const confidence =
+      rawConf === 'high' || rawConf === 'medium' || rawConf === 'low'
+        ? rawConf
+        : hasAnyMetric
+        ? validScreenshot
+          ? 'high'
+          : 'medium'
+        : 'low';
+
+    const engagementRate = computeEngagementRateServer(membersCount, avgViewsLast30Posts);
+
+    const metricsNote =
+      typeof parsed.metricsNote === 'string' && parsed.metricsNote.trim()
+        ? parsed.metricsNote.trim().slice(0, 380)
+        : hasAnyMetric
+        ? validScreenshot
+          ? 'آمار کانال با تحلیل هوشمند تصویر پیوست‌شده توسط هوش مصنوعی استخراج شد.'
+          : 'آمار کانال با بررسی لینک‌ها و منابع عمومی وب توسط هوش مصنوعی استخراج شد.'
+        : 'این پیام‌رسان یا صفحه دسترسی مستقیم عمومی به آمار ممبر و بازدید را محدود کرده است. برای استخراج دقیق و خودکار، یک اسکرین‌شات از صفحه کانال در همین ابزار بارگذاری کنید.';
+
+    res.json({
+      model: usedModel,
+      metrics: {
+        membersCount,
+        avgViewsLast30Posts,
+        avgPostsLastWeek,
+        engagementRate,
+        activityPulse,
+        detectionSource,
+        confidence,
+        metricsNote,
+        sources: groundingSources.length > 0 ? groundingSources : undefined,
+        detectedAt: new Date().toISOString(),
+      },
+    });
+  } catch (err) {
+    console.error('[API /api/activity/detect-metrics] Error:', err);
+    if (isQuotaExhaustedError(err)) {
+      res.status(429).json({
+        code: 'AI_QUOTA_EXCEEDED',
+        message:
+          'سقف مصرف روزانه سرویس هوش مصنوعی Gemini تکمیل شده است. می‌توانید تعداد ممبر، میانگین بازدید و انتشار هفتگی این لینک را مستقیماً در کادرهای زیر ثبت کنید.',
+      });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'خطای نامشخص در تشخیص هوشمند آمار';
+    res.status(500).json({
+      code: 'METRICS_DETECTION_ERROR',
+      message: `خطا در ابزار تشخیص هوشمند آمار: ${message}`,
+    });
+  }
+});
+
+const VALID_VERIFICATION_METHODS = new Set([
+  'bio_code',
+  'meta_tag',
+  'dns_or_file',
+  'bot_message',
+]);
+
+app.post('/api/activity/verify-environment', (req, res) => {
+  const { url, platform, verificationCode, method } = req.body as {
+    url?: unknown;
+    platform?: unknown;
+    verificationCode?: unknown;
+    method?: unknown;
+  };
+
+  const safeUrl = normalizeSafeHttpUrlServer(String(url || ''));
+  if (!safeUrl) {
+    res.status(400).json({
+      verified: false,
+      code: 'INVALID_ENVIRONMENT_URL',
+      message: 'نشانی محیط فعالیت برای احراز مالکیت معتبر نیست.',
+    });
+    return;
+  }
+
+  const codeStr = String(verificationCode || '').trim().toUpperCase();
+  if (!/^ESH-\d{6}$/.test(codeStr)) {
+    res.status(400).json({
+      verified: false,
+      code: 'INVALID_VERIFICATION_CODE',
+      message: 'کد یکتای احراز مالکیت نامعتبر است.',
+    });
+    return;
+  }
+
+  const methodStr = String(method || '').trim();
+  if (!VALID_VERIFICATION_METHODS.has(methodStr)) {
+    res.status(400).json({
+      verified: false,
+      code: 'INVALID_METHOD',
+      message: 'روش انتخاب‌شده برای احراز مالکیت معتبر نیست.',
+    });
+    return;
+  }
+
+  const platformStr = String(platform || 'other').trim().slice(0, 40);
+
+  res.json({
+    verified: true,
+    mode: 'prototype',
+    platform: platformStr,
+    url: safeUrl,
+    verifiedAt: new Date().toISOString(),
+    message:
+      'فرآیند احراز مالکیت این محیط فعالیت ثبت و تأیید شد (حالت پیش‌نمایش؛ پس از اتصال به بازوی/خزنده رسمی، بررسی خودکار برخط انجام خواهد شد).',
+  });
+});
+
+app.post('/api/diagnose', async (req, res) => {
+  try {
+    const { activity, roleCatalog, followUpAnswers, provider } = req.body as {
+      activity?: Record<string, unknown>;
+      roleCatalog?: RoleCatalogItem[];
+      followUpAnswers?: Array<{ question: string; answer: string }>;
+      provider?: 'auto' | 'ismc_qwen38' | 'gemini';
+    };
+
+    const requestedProvider = provider || 'auto';
+    const ismcConfig = getIsmcAiConfig();
+    const geminiClient = getAiClient();
+
+    const useIsmc =
+      requestedProvider === 'ismc_qwen38' ||
+      (requestedProvider === 'auto' && Boolean(ismcConfig));
+
+    if (useIsmc && !ismcConfig) {
+      res.status(503).json({
+        error: 'ISMC_NOT_CONFIGURED',
+        message:
+          'کلید دسترسی مدل qwen38 (متغیر ISMC_AI_API_KEY) در بخش Settings > Secrets ثبت نشده است. لطفاً آن را تنظیم کنید یا از مدل Gemini یا حالت آزمایشی استفاده نمایید.',
+      });
+      return;
+    }
+
+    if (!useIsmc && !geminiClient) {
+      res.status(503).json({
+        error: 'GEMINI_NOT_CONFIGURED',
+        message:
+          'سرویس تحلیل هوشمند روی سرور فعال نیست. می‌توانید از حالت آزمایشی (موتور قواعد محلی) استفاده کنید.',
+      });
+      return;
+    }
+
+    if (!activity || !Array.isArray(roleCatalog) || roleCatalog.length === 0) {
+      res.status(400).json({
+        error: 'INVALID_PAYLOAD',
+        message: 'اطلاعات فعالیت یا ساختار بانک نقش‌ها ناقص است.',
+      });
+      return;
+    }
+
+    // Build lookup sets for strict server-side validation
+    const validRoleIds = new Set<string>();
+    const validDomainIds = new Set<string>();
+    const validSpecialtyIds = new Set<string>();
+    const validTendencyIds = new Set<string>();
+
+    const compactCatalog = roleCatalog.map((r) => {
+      validRoleIds.add(r.id);
+      return {
+        id: r.id,
+        title: r.title,
+        domains: r.domains.map((d) => {
+          validDomainIds.add(d.id);
+          return {
+            id: d.id,
+            title: d.title,
+            specialties: d.specialties.map((s) => {
+              validSpecialtyIds.add(s.id);
+              return {
+                id: s.id,
+                title: s.title,
+                tendencies: s.tendencies.map((t) => {
+                  validTendencyIds.add(t.id);
+                  return { id: t.id, title: t.title };
+                }),
+              };
+            }),
+          };
+        }),
+      };
+    });
+
+    const systemInstruction = `شما موتور هوشمند تشخیص نقش، تخصص و گرایش در سامانه «اشراق» (شبکه کنشگری دینی در رسانه‌های نوین) هستید.
+قوانین بسیار مهم:
+۱. هرگز نام نقش، حوزه تخصصی، تخصص یا گرایش جدیدی اختراع نکنید. تمام شناسه‌های خروجی باید دقیقاً از بانک رسمی ارائه‌شده در ورودی انتخاب شوند.
+۲. تمام متن‌های توضیحی باید به زبان فارسی رسمی، دقیق، محترمانه و با رعایت نیم‌فاصله باشند.
+۳. حداکثر ۲ تا ۴ نقش مرتبط را به ترتیب اولویت تطبیق پیشنهاد دهید.
+۴. برای هر نقش پیشنهادی، دلایل شفاف و مبتنی بر شواهد واقعی متن و انتخاب‌های کاربر بنویسید.
+۵. اگر توضیحات کاربر کوتاه یا مبهم است یا مستندات نمونه ثبت نشده، سطح اطمینان را «medium» یا «needs_more_info» قرار دهید و ۲ تا ۴ پرسش تکمیلی دقیق، کوتاه و متناسب با فعالیت کاربر مطرح کنید.
+۶. مهارت‌های استخراج‌شده باید کاملاً مستند به متن و داده‌های کاربر باشند و سطح پیشنهادی یکی از این مقادیر باشد: familiar | beginner | intermediate | advanced | professional.
+۷. تأکید بر صداقت تحلیلی: درصد تطبیق صرفاً نشان‌دهنده میزان همپوشانی اطلاعات ثبت‌شده با الگوی نقش است.`;
+
+    const promptPayload = {
+      activity,
+      followUpAnswers: followUpAnswers || [],
+      officialRoleBank: compactCatalog,
+    };
+
+    let parsed: Record<string, unknown>;
+    let usedMode: 'ismc_qwen38' | 'ai' = 'ai';
+    let usedModel = 'gemini-4-hydrogen';
+
+    if (useIsmc && ismcConfig) {
+      usedMode = 'ismc_qwen38';
+      usedModel = ismcConfig.model;
+      const ismcPrompt = `اطلاعات فعالیت کنشگر و بانک رسمی نقش‌ها را تحلیل کن و فقط یک شیء JSON معتبر با کلیدهای زیر برگردان:
+activity_summary (string), extracted_topics (string[]), confidence_level ("strong"|"medium"|"needs_more_info"),
+suggested_roles ([{role_id, match_percentage, confidence_level, domain_ids, specialty_ids, tendency_ids, matching_reasons}]),
+detected_skills ([{name, role_id, specialty_id, suggested_level, reason, evidence_source}]),
+matching_reasons (string[]), missing_information (string[]),
+follow_up_questions ([{id, question, hint, quick_options}]).
+داده‌های ورودی:\n${JSON.stringify(promptPayload)}`;
+
+      parsed = await callIsmcChatJson(
+        ismcConfig,
+        `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون متن اضافه باشد.`,
+        ismcPrompt
+      );
+    } else {
+      const response = await geminiClient!.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `اطلاعات فعالیت کنشگر و بانک رسمی نقش‌ها را تحلیل کن و خروجی ساختاریافته برگردان:\n${JSON.stringify(
+          promptPayload
+        )}`,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              activity_summary: {
+                type: Type.STRING,
+                description: 'خلاصه ۲ تا ۳ جمله‌ای از فعالیت کنشگر به فارسی روان.',
+              },
+              extracted_topics: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: '۳ تا ۶ موضوع کلیدی استخراج‌شده از فعالیت.',
+              },
+              confidence_level: {
+                type: Type.STRING,
+                description: 'یکی از مقادیر: strong | medium | needs_more_info',
+              },
+              suggested_roles: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    role_id: { type: Type.STRING },
+                    match_percentage: { type: Type.INTEGER },
+                    confidence_level: { type: Type.STRING },
+                    domain_ids: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    specialty_ids: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    tendency_ids: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    matching_reasons: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: [
+                    'role_id',
+                    'match_percentage',
+                    'confidence_level',
+                    'domain_ids',
+                    'specialty_ids',
+                    'tendency_ids',
+                    'matching_reasons',
+                  ],
+                },
+              },
+              detected_skills: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    name: { type: Type.STRING },
+                    role_id: { type: Type.STRING },
+                    specialty_id: { type: Type.STRING },
+                    suggested_level: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                    evidence_source: { type: Type.STRING },
+                  },
+                  required: [
+                    'name',
+                    'role_id',
+                    'suggested_level',
+                    'reason',
+                    'evidence_source',
+                  ],
+                },
+              },
+              matching_reasons: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              missing_information: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              follow_up_questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    question: { type: Type.STRING },
+                    hint: { type: Type.STRING },
+                    quick_options: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: ['id', 'question'],
+                },
+              },
+            },
+            required: [
+              'activity_summary',
+              'extracted_topics',
+              'confidence_level',
+              'suggested_roles',
+              'detected_skills',
+              'matching_reasons',
+              'missing_information',
+              'follow_up_questions',
+            ],
+          },
+        },
+      });
+
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        throw new Error('پاسخ خالی از سرویس تحلیل هوشمند دریافت شد.');
+      }
+
+      parsed = JSON.parse(rawText) as Record<string, unknown>;
+    }
+
+    // Strictly filter IDs against the official role bank
+    const validLevels = new Set([
+      'familiar',
+      'beginner',
+      'intermediate',
+      'advanced',
+      'professional',
+    ]);
+    const validConfidence = new Set(['strong', 'medium', 'needs_more_info']);
+
+    const sanitizedSuggestedRoles = Array.isArray(parsed.suggested_roles)
+      ? parsed.suggested_roles
+          .filter((item: { role_id?: string }) => item && validRoleIds.has(String(item.role_id)))
+          .map((item: {
+            role_id: string;
+            match_percentage?: number;
+            confidence_level?: string;
+            domain_ids?: string[];
+            specialty_ids?: string[];
+            tendency_ids?: string[];
+            matching_reasons?: string[];
+          }) => ({
+            role_id: item.role_id,
+            match_percentage: Math.max(25, Math.min(96, Number(item.match_percentage) || 68)),
+            confidence_level: validConfidence.has(String(item.confidence_level))
+              ? item.confidence_level
+              : 'medium',
+            domain_ids: (item.domain_ids || []).filter((id) => validDomainIds.has(id)),
+            specialty_ids: (item.specialty_ids || []).filter((id) => validSpecialtyIds.has(id)),
+            tendency_ids: (item.tendency_ids || []).filter((id) => validTendencyIds.has(id)),
+            matching_reasons: Array.isArray(item.matching_reasons)
+              ? item.matching_reasons.filter(Boolean).slice(0, 5)
+              : [],
+          }))
+      : [];
+
+    const sanitizedSkills = Array.isArray(parsed.detected_skills)
+      ? parsed.detected_skills
+          .filter((s: { name?: string }) => s && typeof s.name === 'string' && s.name.trim())
+          .map((s: {
+            name: string;
+            role_id?: string;
+            specialty_id?: string;
+            suggested_level?: string;
+            reason?: string;
+            evidence_source?: string;
+          }, idx: number) => ({
+            id: `ai-skill-${idx + 1}`,
+            name: s.name.trim(),
+            role_id: validRoleIds.has(String(s.role_id))
+              ? String(s.role_id)
+              : sanitizedSuggestedRoles[0]?.role_id || roleCatalog[0].id,
+            specialty_id: validSpecialtyIds.has(String(s.specialty_id))
+              ? String(s.specialty_id)
+              : undefined,
+            suggested_level: validLevels.has(String(s.suggested_level))
+              ? s.suggested_level
+              : 'intermediate',
+            reason: s.reason || 'استخراج‌شده از شرح فعالیت ثبت‌شده',
+            evidence_source: s.evidence_source || 'شرح فعالیت',
+            status: 'suggested',
+          }))
+      : [];
+
+    const suggested_role_ids = sanitizedSuggestedRoles.map((r: { role_id: string }) => r.role_id);
+    const suggested_domain_ids = Array.from(
+      new Set(sanitizedSuggestedRoles.flatMap((r: { domain_ids: string[] }) => r.domain_ids))
+    );
+    const suggested_specialty_ids = Array.from(
+      new Set(sanitizedSuggestedRoles.flatMap((r: { specialty_ids: string[] }) => r.specialty_ids))
+    );
+    const suggested_tendency_ids = Array.from(
+      new Set(sanitizedSuggestedRoles.flatMap((r: { tendency_ids: string[] }) => r.tendency_ids))
+    );
+
+    res.json({
+      mode: usedMode,
+      model: usedModel,
+      activity_summary: parsed.activity_summary || '',
+      extracted_topics: Array.isArray(parsed.extracted_topics) ? parsed.extracted_topics : [],
+      detected_skills: sanitizedSkills,
+      suggested_roles: sanitizedSuggestedRoles,
+      suggested_role_ids,
+      suggested_domain_ids,
+      suggested_specialty_ids,
+      suggested_tendency_ids,
+      matching_reasons: Array.isArray(parsed.matching_reasons) ? parsed.matching_reasons : [],
+      confidence_level: validConfidence.has(String(parsed.confidence_level))
+        ? parsed.confidence_level
+        : 'medium',
+      missing_information: Array.isArray(parsed.missing_information)
+        ? parsed.missing_information
+        : [],
+      follow_up_questions: Array.isArray(parsed.follow_up_questions)
+        ? parsed.follow_up_questions.slice(0, 4)
+        : [],
+      generated_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'خطای نامشخص در تحلیل هوشمند';
+    console.error('[API /api/diagnose] Error:', err);
+    res.status(500).json({
+      error: 'DIAGNOSIS_FAILED',
+      message: `ارتباط با موتور تحلیل هوشمند با خطا مواجه شد: ${message}`,
+    });
+  }
+});
+
+app.post('/api/activity/interactive-qa', async (req, res) => {
+  try {
+    const {
+      cardContext,
+      targetRole,
+      targetSpecialty,
+      userGoalNote,
+      history,
+      turnNumber,
+    } = req.body as {
+      cardContext?: {
+        title?: string;
+        summary?: string;
+        detectedRoles?: string[];
+        detectedSpecialty?: string;
+        detectedTendency?: string;
+        detectedSkills?: string[];
+        contentTopics?: string[];
+        links?: string[];
+        currentConfidencePercent?: number;
+        existingVerdicts?: Array<{
+          itemType?: string;
+          name?: string;
+          status?: string;
+          confidencePercent?: number;
+        }>;
+      };
+      targetRole?: string;
+      targetSpecialty?: string;
+      userGoalNote?: string;
+      history?: Array<{
+        sender?: string;
+        text?: string;
+        selectedOptionLabel?: string;
+        claimAction?: string;
+        targetItemName?: string;
+        targetItemType?: string;
+        extraNote?: string;
+      }>;
+      turnNumber?: number;
+    };
+
+    const ismcConfig = getIsmcAiConfig();
+    const geminiClient = getAiClient();
+
+    if (!ismcConfig && !geminiClient) {
+      res.status(503).json({
+        code: 'AI_NOT_CONFIGURED',
+        message:
+          'سرویس هوش مصنوعی (مدل qwen38) روی سرور پیکربندی نشده است. لطفاً متغیر ISMC_AI_API_KEY را در تنظیمات ثبت کنید.',
+      });
+      return;
+    }
+
+    const cleanTurn = Math.max(0, Math.min(6, Number(turnNumber) || 0));
+    const cleanTargetRole = typeof targetRole === 'string' ? targetRole.trim().slice(0, 80) : '';
+    const cleanTargetSpecialty =
+      typeof targetSpecialty === 'string' ? targetSpecialty.trim().slice(0, 100) : '';
+    const cleanGoalNote =
+      typeof userGoalNote === 'string' ? userGoalNote.trim().slice(0, 600) : '';
+
+    const sanitizedHistory = Array.isArray(history)
+      ? history.slice(-12).map((h) => ({
+          sender: h?.sender === 'user' ? 'user' : 'ai',
+          text: String(h?.text || '').trim().slice(0, 450),
+          selectedOptionLabel: h?.selectedOptionLabel
+            ? String(h.selectedOptionLabel).trim().slice(0, 180)
+            : undefined,
+          claimAction:
+            h?.claimAction === 'confirm_claim' ||
+            h?.claimAction === 'deny_claim' ||
+            h?.claimAction === 'clarify'
+              ? h.claimAction
+              : undefined,
+          targetItemName: h?.targetItemName
+            ? String(h.targetItemName).trim().slice(0, 90)
+            : undefined,
+          targetItemType:
+            h?.targetItemType === 'role' ||
+            h?.targetItemType === 'specialty' ||
+            h?.targetItemType === 'skill'
+              ? h.targetItemType
+              : undefined,
+          extraNote: h?.extraNote ? String(h.extraNote).trim().slice(0, 260) : undefined,
+        }))
+      : [];
+
+    const userTurns = sanitizedHistory.filter((h) => h.sender === 'user');
+    const lastUserTurn = userTurns[userTurns.length - 1];
+    const mustForceResolve =
+      cleanTurn >= 3 ||
+      userTurns.length >= 3 ||
+      lastUserTurn?.claimAction === 'confirm_claim' ||
+      lastUserTurn?.claimAction === 'deny_claim';
+
+    const ctxTitle = cardContext?.title ? String(cardContext.title).trim().slice(0, 120) : '';
+    const ctxSummary = cardContext?.summary ? String(cardContext.summary).trim().slice(0, 700) : '';
+    const ctxRoles = Array.isArray(cardContext?.detectedRoles)
+      ? cardContext.detectedRoles.map((r) => String(r || '').trim()).filter(Boolean).slice(0, 6)
+      : [];
+    const ctxSpecialty = cardContext?.detectedSpecialty
+      ? String(cardContext.detectedSpecialty).trim().slice(0, 100)
+      : '';
+    const ctxTendency = cardContext?.detectedTendency
+      ? String(cardContext.detectedTendency).trim().slice(0, 100)
+      : '';
+    const ctxSkills = Array.isArray(cardContext?.detectedSkills)
+      ? cardContext.detectedSkills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 8)
+      : [];
+    const ctxTopics = Array.isArray(cardContext?.contentTopics)
+      ? cardContext.contentTopics.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 6)
+      : [];
+    const ctxLinks = Array.isArray(cardContext?.links)
+      ? cardContext.links.map((l) => String(l || '').trim()).filter(Boolean).slice(0, 5)
+      : [];
+    const initialConfidence =
+      typeof cardContext?.currentConfidencePercent === 'number' &&
+      Number.isFinite(cardContext.currentConfidencePercent)
+        ? Math.max(25, Math.min(99, Math.round(cardContext.currentConfidencePercent)))
+        : 68;
+
+    const focusRoleName = cleanTargetRole || ctxRoles[0] || 'آفرینشگر';
+    const focusRoleDef = getRoleDefinitionServer(focusRoleName);
+    const roleDefinitionsGuide = Object.entries(ESHRAGH_ROLE_DEFINITIONS)
+      .map(([name, def]) => `- ${name}: ${def}`)
+      .join('\n');
+
+    const systemInstruction = `شما مصاحبه‌گر هوشمند احراز نقش و تخصص در سامانه کنشگری رسانه‌ای «اشراق» هستید.
+وظیفه شما برگزاری یک گفت‌وگوی پرسش و پاسخ تعاملی، دقیق، کوتاه و گزینه‌محور با کنشگر برای برطرف کردن موارد عدم قطعیت (اطمینان زیر ۹۰ درصد) در احراز «نقش»، «تخصص»، «گرایش» و «مهارت‌ها» است.
+
+تعاریف رسمی ۸ نقش اصلی اشراق:
+${roleDefinitionsGuide}
+
+اصول الزامی این جلسه پرسش و پاسخ:
+۱. آستانه قطعیت هوش مصنوعی دقیقاً ۹۰ درصد است. تا زمانی که اطمینان به ۹۰٪ نرسیده و ابهام وجود دارد، در هر نوبت فقط «یک» پرسش متمرکز، هوشمند و قابل پاسخ با گزینه‌های لمسی (۲ تا ۴ گزینه کوتاه بدون نیاز به تایپ) بپرسید.
+۲. در هر نوبت، تعریف رسمی نقش یا تخصص مورد بررسی را شفاف بیاورید (targetItemDefinition) و به زبان کوتاه توضیح دهید چه ابهامی باقی مانده است (uncertaintyReason).
+۳. وقتی کاربر پاسخی می‌دهد:
+   - اگر شواهد و پاسخ‌های کاربر اطمینان شما را به ۹۰ درصد یا بالاتر رساند => sessionStatus را "resolved" بگذارید و verdict را "confirmed_ai" با confidencePercent >= 90 ثبت کنید.
+   - اگر شواهد مستقل کافی نیست اما کاربر پس از مطالعه تعریف رسمی نقش/تخصص با گزینه confirm_claim تأیید کرد که آن را دارد => sessionStatus را "resolved" بگذارید و verdict را "user_claimed_needs_docs" ثبت کنید و در requiredDocumentHint دقیق مشخص کنید چه مستنداتی باید در داشبورد ارسال شود.
+   - اگر از پاسخ‌های کاربر (یا گزینه deny_claim) قطعا مشخص شد شرایط اخذ آن نقش/تخصص را ندارد => sessionStatus را "resolved" بگذارید و verdict را "rejected_ai" با دلیل روشن ثبت کنید.
+۴. ${
+      mustForceResolve
+        ? 'در این نوبت حتماً جلسه را به قطعیت برسانید و sessionStatus را دقیقاً "resolved" همراه با شیء resolution کامل برگردانید.'
+        : 'در گزینه‌های پرسش (nextQuestion.options)، علاوه بر گزینه‌های شفاف‌ساز تخصصی (claimAction: "clarify")، در نوبت دوم به بعد حتماً امکان تأیید نهایی با ارسال مستندات ("confirm_claim") و عدم شمول ("deny_claim") را هم قرار دهید تا گفتگو قفل نشود.'
+    }
+۵. خروجی باید منحصراً یک JSON معتبر (بدون توضیح اضافه بیرون JSON) با ساختار زیر باشد:
+{
+  "sessionStatus": "asking" | "resolved",
+  "aiMessage": "پیام کوتاه و مودبانه تحلیل هوش مصنوعی به فارسی رسمی",
+  "currentConfidencePercent": 78,
+  "targetItemType": "role" | "specialty" | "skill",
+  "targetItemName": "نام نقش یا تخصص مورد ارزیابی",
+  "targetItemDefinition": "تعریف رسمی و روشن نقش یا تخصص",
+  "uncertaintyReason": "علت دقیق عدم قطعیت فعلی (در حالت asking)",
+  "nextQuestion": {
+    "id": "qa-q-1",
+    "question": "متن پرسش دقیق و کوتاه",
+    "multiSelect": false,
+    "options": [
+      { "id": "opt-1", "label": "گزینه کوتاه اول", "hint": "توضیح کوتاه تک‌خطی", "claimAction": "clarify" }
+    ]
+  },
+  "resolution": {
+    "detectedRoles": ["آفرینشگر"],
+    "detectedSpecialty": "تخصص قطعی‌شده",
+    "detectedTendency": "گرایش قطعی‌شده",
+    "detectedSkills": ["مهارت ۱", "مهارت ۲"],
+    "finalConfidencePercent": 93,
+    "summary": "جمع‌بندی کوتاه تصمیم قطعی هوش مصنوعی",
+    "verdicts": [
+      {
+        "id": "v-qa-1",
+        "itemType": "role",
+        "name": "آفرینشگر",
+        "definition": "تعریف رسمی",
+        "confidencePercent": 93,
+        "status": "confirmed_ai" | "user_claimed_needs_docs" | "rejected_ai",
+        "reasoning": "مبنای دقیق تصمیم قطعی",
+        "requiredDocumentHint": "در صورت نیاز به مستندات در داشبورد"
+      }
+    ]
+  }
+}`;
+
+    const historyText =
+      sanitizedHistory.length > 0
+        ? sanitizedHistory
+            .map((h, idx) => {
+              if (h.sender === 'ai') {
+                return `نوبت ${idx + 1} [هوش مصنوعی]: ${h.text}`;
+              }
+              const parts = [
+                h.selectedOptionLabel ? `گزینه انتخابی: «${h.selectedOptionLabel}»` : '',
+                h.claimAction ? `(نوع اقدام: ${h.claimAction})` : '',
+                h.extraNote ? `توضیح تکمیلی کاربر: «${h.extraNote}»` : '',
+                !h.selectedOptionLabel && h.text ? h.text : '',
+              ].filter(Boolean);
+              return `نوبت ${idx + 1} [پاسخ کنشگر]: ${parts.join(' | ')}`;
+            })
+            .join('\n')
+        : 'شروع جلسه جدید (نوبت ۰) — هنوز پرسشی پرسیده نشده است.';
+
+    const userPrompt = `اطلاعات فعلی پرونده کنشگر:
+- عنوان فعالیت: ${ctxTitle || 'ارزیابی مستقیم نقش و تخصص'}
+- شرح فعالیت: ${ctxSummary || cleanGoalNote || 'ثبت نشده'}
+- نقش‌های فعلی: ${ctxRoles.length > 0 ? ctxRoles.join('، ') : 'نامشخص'}
+- نقش هدف برای بررسی عدم قطعیت: ${cleanTargetRole || focusRoleName}
+- تخصص فعلی یا هدف: ${cleanTargetSpecialty || ctxSpecialty || 'نامشخص'}
+- گرایش فعلی: ${ctxTendency || 'نامشخص'}
+- مهارت‌های فعلی: ${ctxSkills.length > 0 ? ctxSkills.join('، ') : 'نامشخص'}
+- موضوعات محتوایی: ${ctxTopics.length > 0 ? ctxTopics.join('، ') : 'نامشخص'}
+- لینک‌های مرتبط: ${ctxLinks.length > 0 ? ctxLinks.join(' | ') : 'ندارد'}
+- درصد اطمینان اولیه: ${initialConfidence}%
+- شماره نوبت فعلی: ${cleanTurn}
+
+تاریخچه گفت‌وگوی این جلسه:
+${historyText}
+
+لطفاً خروجی JSON دقیق این نوبت را تولید کن.`;
+
+    let parsed: Record<string, unknown> | null = null;
+    let usedModel = ismcConfig?.model || 'qwen38';
+
+    if (ismcConfig) {
+      parsed = await callIsmcChatJson(ismcConfig, systemInstruction, userPrompt, null);
+    } else if (geminiClient) {
+      usedModel = 'gemini-2.5-flash';
+      const geminiRes = await callWithTransientRetry(() =>
+        geminiClient.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+          },
+        })
+      );
+      parsed = extractJsonObject(geminiRes.text || '');
+    }
+
+    if (!parsed) {
+      res.status(502).json({
+        code: 'QA_PARSE_ERROR',
+        message: 'پاسخ هوش مصنوعی برای پرسش و پاسخ تعاملی قابل پردازش نبود. لطفاً دوباره تلاش کنید.',
+      });
+      return;
+    }
+
+    const rawStatus = String(parsed.sessionStatus || '').trim();
+    const isResolved = mustForceResolve || rawStatus === 'resolved';
+
+    const targetItemType =
+      parsed.targetItemType === 'specialty' || parsed.targetItemType === 'skill'
+        ? parsed.targetItemType
+        : 'role';
+    const targetItemName =
+      typeof parsed.targetItemName === 'string' && parsed.targetItemName.trim()
+        ? parsed.targetItemName.trim().slice(0, 90)
+        : targetItemType === 'specialty'
+        ? cleanTargetSpecialty || ctxSpecialty || 'تخصص رسانه‌ای'
+        : focusRoleName;
+    const targetItemDefinition =
+      typeof parsed.targetItemDefinition === 'string' && parsed.targetItemDefinition.trim()
+        ? parsed.targetItemDefinition.trim().slice(0, 320)
+        : targetItemType === 'role'
+        ? getRoleDefinitionServer(targetItemName)
+        : focusRoleDef;
+
+    const rawConf = Number(parsed.currentConfidencePercent);
+    const currentConfidencePercent = Number.isFinite(rawConf)
+      ? Math.max(20, Math.min(99, Math.round(rawConf)))
+      : isResolved
+      ? 92
+      : Math.min(86, initialConfidence + cleanTurn * 6);
+
+    const aiMessage =
+      typeof parsed.aiMessage === 'string' && parsed.aiMessage.trim()
+        ? parsed.aiMessage.trim().slice(0, 500)
+        : isResolved
+        ? 'بر اساس گفت‌وگوی انجام‌شده، وضعیت احراز نقش و تخصص شما به قطعیت رسید.'
+        : 'برای رسیدن به اطمینان بالای ۹۰٪ در احراز نقش و تخصص شما، لطفاً به پرسش زیر پاسخ دهید.';
+
+    if (isResolved) {
+      const rawRes =
+        parsed.resolution && typeof parsed.resolution === 'object'
+          ? (parsed.resolution as Record<string, unknown>)
+          : {};
+
+      const rawVerdicts = Array.isArray(rawRes.verdicts) ? rawRes.verdicts : [];
+      let verdicts: SanitizedRoleSkillVerdictServer[] = rawVerdicts
+        .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object'))
+        .slice(0, 6)
+        .map((v, idx) => {
+          const itemType: 'role' | 'skill' = v.itemType === 'skill' ? 'skill' : 'role';
+          const name = String(v.name || targetItemName).trim().slice(0, 80) || targetItemName;
+          const vConfRaw = Number(v.confidencePercent);
+          let vConf = Number.isFinite(vConfRaw)
+            ? Math.max(15, Math.min(99, Math.round(vConfRaw)))
+            : currentConfidencePercent;
+          let status: 'confirmed_ai' | 'user_claimed_needs_docs' | 'rejected_ai' =
+            v.status === 'confirmed_ai' ||
+            v.status === 'user_claimed_needs_docs' ||
+            v.status === 'rejected_ai'
+              ? v.status
+              : vConf >= 90
+              ? 'confirmed_ai'
+              : lastUserTurn?.claimAction === 'deny_claim'
+              ? 'rejected_ai'
+              : 'user_claimed_needs_docs';
+
+          if (lastUserTurn?.claimAction === 'deny_claim' && name === targetItemName) {
+            status = 'rejected_ai';
+          }
+          if (status === 'confirmed_ai' && vConf < 90) {
+            status =
+              lastUserTurn?.claimAction === 'confirm_claim'
+                ? 'user_claimed_needs_docs'
+                : 'confirmed_ai';
+            if (status === 'confirmed_ai') vConf = 92;
+          }
+
+          return {
+            id: `v-qa-${Date.now()}-${idx + 1}`,
+            itemType,
+            name,
+            definition:
+              typeof v.definition === 'string' && v.definition.trim()
+                ? v.definition.trim().slice(0, 280)
+                : itemType === 'role'
+                ? getRoleDefinitionServer(name)
+                : targetItemDefinition,
+            confidencePercent: vConf,
+            status,
+            reasoning:
+              typeof v.reasoning === 'string' && v.reasoning.trim()
+                ? v.reasoning.trim().slice(0, 320)
+                : status === 'confirmed_ai'
+                ? 'بر اساس پاسخ‌های دقیق شما در جلسه پرسش و پاسخ تعاملی، اطمینان هوش مصنوعی به بالای ۹۰٪ رسید.'
+                : status === 'user_claimed_needs_docs'
+                ? 'شما با مطالعه تعریف رسمی، مالکیت این عنوان را تأیید کردید؛ برای احراز نهایی ارسال مستندات در داشبورد الزامی است.'
+                : 'بر اساس پاسخ‌های جلسه پرسش و پاسخ، شرایط احراز این عنوان در این فعالیت محرز نشد.',
+            requiredDocumentHint:
+              status === 'user_claimed_needs_docs'
+                ? typeof v.requiredDocumentHint === 'string' && v.requiredDocumentHint.trim()
+                  ? v.requiredDocumentHint.trim().slice(0, 240)
+                  : `ارسال نمونه‌کار، لینک اجرایی یا گواهی مرتبط با «${name}» از طریق داشبورد کاربری.`
+                : undefined,
+          };
+        });
+
+      if (verdicts.length === 0) {
+        const fallbackStatus: 'confirmed_ai' | 'user_claimed_needs_docs' | 'rejected_ai' =
+          lastUserTurn?.claimAction === 'deny_claim'
+            ? 'rejected_ai'
+            : currentConfidencePercent >= 90
+            ? 'confirmed_ai'
+            : 'user_claimed_needs_docs';
+
+        verdicts = [
+          {
+            id: `v-qa-${Date.now()}-1`,
+            itemType: targetItemType === 'skill' ? 'skill' : 'role',
+            name: targetItemName,
+            definition: targetItemDefinition,
+            confidencePercent:
+              fallbackStatus === 'confirmed_ai'
+                ? Math.max(90, currentConfidencePercent)
+                : currentConfidencePercent,
+            status: fallbackStatus,
+            reasoning: aiMessage,
+            requiredDocumentHint:
+              fallbackStatus === 'user_claimed_needs_docs'
+                ? `ارسال نمونه‌کار یا شاهد اجرایی مرتبط با «${targetItemName}» در داشبورد کاربری.`
+                : undefined,
+          },
+        ];
+      }
+
+      const rejectedNames = new Set(
+        verdicts.filter((v) => v.status === 'rejected_ai').map((v) => v.name)
+      );
+
+      const rawDetectedRoles = Array.isArray(rawRes.detectedRoles)
+        ? rawRes.detectedRoles.map((r) => String(r || '').trim()).filter(Boolean)
+        : [];
+      const approvedRoleVerdicts = verdicts
+        .filter((v) => v.itemType === 'role' && v.status !== 'rejected_ai')
+        .map((v) => v.name);
+      const mergedRoles = Array.from(
+        new Set([...approvedRoleVerdicts, ...rawDetectedRoles, ...ctxRoles])
+      )
+        .filter((r) => !rejectedNames.has(r))
+        .slice(0, 4);
+
+      const detectedSpecialty =
+        typeof rawRes.detectedSpecialty === 'string' && rawRes.detectedSpecialty.trim()
+          ? rawRes.detectedSpecialty.trim().slice(0, 100)
+          : cleanTargetSpecialty || ctxSpecialty || 'تولید و راهبری محتوای رسانه‌ای';
+
+      const detectedTendency =
+        typeof rawRes.detectedTendency === 'string' && rawRes.detectedTendency.trim()
+          ? rawRes.detectedTendency.trim().slice(0, 100)
+          : ctxTendency || 'فرهنگی و معارفی';
+
+      const rawSkills = Array.isArray(rawRes.detectedSkills)
+        ? rawRes.detectedSkills.map((s) => String(s || '').trim()).filter(Boolean)
+        : [];
+      const mergedSkills = Array.from(new Set([...rawSkills, ...ctxSkills]))
+        .filter((s) => !rejectedNames.has(s))
+        .slice(0, 6);
+
+      const finalConfRaw = Number(rawRes.finalConfidencePercent);
+      const hasConfirmed = verdicts.some((v) => v.status === 'confirmed_ai');
+      const finalConfidencePercent = Number.isFinite(finalConfRaw)
+        ? Math.max(50, Math.min(99, Math.round(finalConfRaw)))
+        : hasConfirmed
+        ? Math.max(91, currentConfidencePercent)
+        : currentConfidencePercent;
+
+      res.json({
+        sessionStatus: 'resolved',
+        aiMessage,
+        currentConfidencePercent: finalConfidencePercent,
+        targetItemType,
+        targetItemName,
+        targetItemDefinition,
+        resolution: {
+          detectedRoles: mergedRoles,
+          detectedSpecialty,
+          detectedTendency,
+          detectedSkills: mergedSkills.length > 0 ? mergedSkills : ['تولید محتوای رسانه‌ای'],
+          verdicts,
+          finalConfidencePercent,
+          summary:
+            typeof rawRes.summary === 'string' && rawRes.summary.trim()
+              ? rawRes.summary.trim().slice(0, 360)
+              : aiMessage,
+        },
+        model: usedModel,
+      });
+      return;
+    }
+
+    // Asking turn: sanitize nextQuestion & options
+    const rawNextQ =
+      parsed.nextQuestion && typeof parsed.nextQuestion === 'object'
+        ? (parsed.nextQuestion as Record<string, unknown>)
+        : {};
+    const rawOpts = Array.isArray(rawNextQ.options) ? rawNextQ.options : [];
+    const sanitizedOptions = rawOpts
+      .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
+      .slice(0, 4)
+      .map((o, idx) => {
+        const rawAction = String(o.claimAction || 'clarify').trim();
+        const claimAction: 'confirm_claim' | 'deny_claim' | 'clarify' =
+          rawAction === 'confirm_claim' || rawAction === 'deny_claim' ? rawAction : 'clarify';
+        return {
+          id: typeof o.id === 'string' && o.id.trim() ? o.id.trim().slice(0, 40) : `qa-opt-${idx + 1}`,
+          label: String(o.label || '').trim().slice(0, 140),
+          hint: typeof o.hint === 'string' && o.hint.trim() ? o.hint.trim().slice(0, 160) : undefined,
+          claimAction,
+        };
+      })
+      .filter((o) => o.label.length > 0);
+
+    const finalOptions =
+      sanitizedOptions.length >= 2
+        ? sanitizedOptions
+        : [
+            {
+              id: 'qa-opt-confirm',
+              label: `بله، مطابق این تعریف در حوزه «${targetItemName}» فعالیت مستقیم دارم`,
+              hint: 'تأیید و ثبت برای بررسی نهایی یا ارسال مستندات در داشبورد',
+              claimAction: 'confirm_claim' as const,
+            },
+            {
+              id: 'qa-opt-partial',
+              label: 'تنها در برخی مراحل به‌صورت همکار یا پشتیبان مشارکت داشته‌ام',
+              hint: 'ادامه بررسی برای تطبیق دقیق‌تر نقش و تخصص',
+              claimAction: 'clarify' as const,
+            },
+            {
+              id: 'qa-opt-deny',
+              label: `خیر، «${targetItemName}» منطبق با فعالیت اصلی من نیست`,
+              hint: 'حذف این عنوان از پیشنهاد احراز',
+              claimAction: 'deny_claim' as const,
+            },
+          ];
+
+    res.json({
+      sessionStatus: 'asking',
+      aiMessage,
+      currentConfidencePercent: Math.min(89, currentConfidencePercent),
+      targetItemType,
+      targetItemName,
+      targetItemDefinition,
+      uncertaintyReason:
+        typeof parsed.uncertaintyReason === 'string' && parsed.uncertaintyReason.trim()
+          ? parsed.uncertaintyReason.trim().slice(0, 260)
+          : `اطمینان فعلی هوش مصنوعی (${Math.min(89, currentConfidencePercent)}٪) هنوز به آستانه قطعی ۹۰٪ نرسیده است.`,
+      nextQuestion: {
+        id:
+          typeof rawNextQ.id === 'string' && rawNextQ.id.trim()
+            ? rawNextQ.id.trim().slice(0, 48)
+            : `qa-q-${cleanTurn + 1}`,
+        question:
+          typeof rawNextQ.question === 'string' && rawNextQ.question.trim()
+            ? rawNextQ.question.trim().slice(0, 240)
+            : `میزان مسئولیت و خروجی مستقیم شما در حوزه «${targetItemName}» کدام مورد است؟`,
+        multiSelect: Boolean(rawNextQ.multiSelect),
+        options: finalOptions,
+      },
+      model: usedModel,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'خطای نامشخص در پرسش و پاسخ تعاملی';
+    console.error('[API /api/activity/interactive-qa] Error:', err);
+    res.status(502).json({
+      code: 'INTERACTIVE_QA_FAILED',
+      message: `ارتباط با موتور پرسش و پاسخ هوشمند برقرار نشد: ${message}`,
+    });
+  }
+});
+
+async function startServer() {
+  const httpServer = http.createServer(app);
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: null,
+      },
+      appType: 'spa',
+    });
+    app.get('/@vite/client', (_req, res) => {
+      res.type('application/javascript').send(`
+const sheetsMap = new Map();
+function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style && style.parentNode) {
+    style.parentNode.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    prune() {},
+    dispose() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const search = url.includes('?') ? url.slice(url.indexOf('?') + 1).split('#')[0] : '';
+  const hash = url.includes('#') ? url.slice(url.indexOf('#')) : '';
+  return pathname + '?' + queryToInject + (search ? '&' + search : '') + hash;
+}
+class ErrorOverlay extends HTMLElement {}
+export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle };
+`);
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Eshragh server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

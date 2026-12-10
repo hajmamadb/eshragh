@@ -1,0 +1,162 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasValidParentRoot(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidUserCloudRoot(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.ownerUid is string &&
+        data.ownerUid == request.auth.uid &&
+        data.ownerUid == userId &&
+        data.ownerUid.size() >= 1 &&
+        data.ownerUid.size() <= 128 &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 254 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneAccountState(data, userId, accountId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'accountKey',
+          'phone',
+          'profile',
+          'activity',
+          'socialProfile',
+          'directState',
+          'exploreInteractions',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'accountKey',
+          'phone',
+          'profile',
+          'activity',
+          'socialProfile',
+          'directState',
+          'exploreInteractions',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerUid is string &&
+        data.ownerUid == request.auth.uid &&
+        data.ownerUid == userId &&
+        data.ownerUid.size() >= 1 &&
+        data.ownerUid.size() <= 128 &&
+        isValidId(data.accountKey) &&
+        data.accountKey == accountId &&
+        data.accountKey.size() >= 3 &&
+        data.accountKey.size() <= 64 &&
+        data.phone is string &&
+        data.phone.size() >= 4 &&
+        data.phone.size() <= 32 &&
+        data.profile is map &&
+        data.profile.keys().size() <= 30 &&
+        data.activity is map &&
+        data.activity.keys().size() <= 25 &&
+        data.socialProfile is map &&
+        data.socialProfile.keys().size() <= 15 &&
+        data.directState is map &&
+        data.directState.keys().size() <= 10 &&
+        data.exploreInteractions is map &&
+        data.exploreInteractions.keys().size() <= 10 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Cloud root profile for verified users
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserCloudRoot(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserCloudRoot(incoming(), userId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Per-phone-number isolated account subcollection
+      match /accounts/{accountId} {
+        allow get: if isValidId(userId) && isValidId(accountId) && isOwner(userId) && hasValidParentRoot(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && existing().ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) &&
+          isValidId(accountId) &&
+          isOwner(userId) &&
+          isValidPhoneAccountState(incoming(), userId, accountId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentRoot(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(accountId) &&
+          isOwner(userId) &&
+          isValidPhoneAccountState(incoming(), userId, accountId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().accountKey == existing().accountKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'phone',
+            'profile',
+            'activity',
+            'socialProfile',
+            'directState',
+            'exploreInteractions',
+            'updatedAt'
+          ]) &&
+          hasValidParentRoot(userId);
+
+        allow delete: if isValidId(userId) &&
+          isValidId(accountId) &&
+          isOwner(userId) &&
+          hasValidParentRoot(userId);
+      }
+    }
+  }
+}

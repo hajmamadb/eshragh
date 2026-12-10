@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Remix اشراق",
+  "description": "شبکه حرفه‌ای کنشگران دینی و رسانه‌ای برای ورود، ثبت فعالیت و تشخیص هوشمند نقش‌ها.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
