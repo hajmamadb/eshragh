@@ -1,0 +1,126 @@
+import { timingSafeEqual } from 'crypto';
+import express, { Request, Response } from 'express';
+import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
+import { sendBaleContactRequest, sendBaleMessage } from './client';
+import { getBaleSettingsRepository } from './settings';
+
+type JsonRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): JsonRecord | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as JsonRecord)
+    : null;
+}
+
+function asChatId(value: unknown): string | null {
+  if (typeof value === 'string' && /^\d+$/.test(value)) return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+    return String(value);
+  }
+  return null;
+}
+
+function normalizeIranianPhone(value: string): string | null {
+  const digits = value
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 1632))
+    .replace(/\D/g, '');
+  const localPhone = digits.startsWith('0098')
+    ? `0${digits.slice(4)}`
+    : digits.startsWith('98') && digits.length === 12
+      ? `0${digits.slice(2)}`
+      : digits;
+  return /^09\d{9}$/.test(localPhone) ? localPhone : null;
+}
+
+function isValidWebhookSecret(candidate: string): boolean {
+  const configured = getBaleSettingsRepository().get().webhookSecret;
+  if (!configured || !/^[A-Za-z0-9_-]{32,}$/.test(configured)) return false;
+  const expectedBytes = Buffer.from(configured);
+  const candidateBytes = Buffer.from(candidate);
+  return (
+    expectedBytes.length === candidateBytes.length &&
+    timingSafeEqual(expectedBytes, candidateBytes)
+  );
+}
+
+async function handleUpdate(
+  body: unknown,
+  database: EshraghCoreDatabase
+): Promise<void> {
+  const update = asRecord(body);
+  const message = asRecord(update?.message);
+  const chat = asRecord(message?.chat);
+  const sender = asRecord(message?.from);
+  if (!message || !chat || !sender || chat.type !== 'private') return;
+
+  const chatId = asChatId(chat.id);
+  const senderId = asChatId(sender.id);
+  if (!chatId || !senderId || chatId !== senderId) return;
+
+  const text = typeof message.text === 'string' ? message.text.trim() : '';
+  if (/^\/stop(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) {
+    database.unlinkBaleChat(chatId);
+    await sendBaleMessage(chatId, 'اتصال ربات بله لغو شد.');
+    return;
+  }
+
+  if (/^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) {
+    database.requestBalePhoneShare(chatId);
+    await sendBaleContactRequest(chatId);
+    return;
+  }
+
+  const contact = asRecord(message.contact);
+  if (!contact || typeof contact.phone_number !== 'string') return;
+  if (asChatId(contact.user_id) !== senderId) {
+    await sendBaleMessage(
+      chatId,
+      'مالکیت این شماره از بله قابل تأیید نیست؛ اتصال انجام نشد. از ارسال کد پیامکی استفاده کنید.'
+    );
+    return;
+  }
+
+  const phone = normalizeIranianPhone(contact.phone_number);
+  if (!phone) {
+    await sendBaleMessage(chatId, 'شمارهٔ همراه ایران معتبر نیست. دوباره /start را بزنید.');
+    return;
+  }
+  if (!database.linkBaleChat(phone, chatId)) {
+    await sendBaleMessage(chatId, 'درخواست اتصال منقضی شده است. دوباره /start را بزنید.');
+    return;
+  }
+  await sendBaleMessage(
+    chatId,
+    'اتصال انجام شد. از این پس کد ورود به این ربات و از طریق پیامک ارسال می‌شود. برای لغو اتصال /stop را بفرستید.'
+  );
+}
+
+export function createBaleRouter(database = getCoreDatabase()) {
+  const router = express.Router();
+
+  router.post('/webhook/:secret', async (req: Request, res: Response) => {
+    const configuredSecret = getBaleSettingsRepository().get().webhookSecret;
+    if (!/^[A-Za-z0-9_-]{32,}$/.test(configuredSecret)) {
+      res.status(503).json({ ok: false });
+      return;
+    }
+    if (!isValidWebhookSecret(req.params.secret)) {
+      res.status(401).json({ ok: false });
+      return;
+    }
+
+    try {
+      await handleUpdate(req.body, database);
+      res.json({ ok: true });
+    } catch (error) {
+      console.error(
+        'Bale webhook processing failed:',
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+      res.status(502).json({ ok: false });
+    }
+  });
+
+  return router;
+}

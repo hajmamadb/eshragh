@@ -43,6 +43,7 @@ import {
   loginWithForeignUniqueCodeMock,
   loginWithOtpMock,
   loginWithPasswordMock,
+  requestOtp,
   registerMockUser,
   verifyShahkarBackend,
 } from '../../services/auth.service';
@@ -76,6 +77,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [isRequestingOtp, setIsRequestingOtp] = useState(false);
   const [activeSsoProvider, setActiveSsoProvider] =
     useState<ExternalAuthProvider | null>(null);
 
@@ -112,10 +114,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     open: boolean;
     phone: string;
     context: 'login_otp' | 'forgot_password' | 'register';
+    simulated: boolean;
+    channels?: {
+      sms: 'sent' | 'simulated' | 'failed';
+      bale: 'sent' | 'failed' | 'not_linked';
+    };
+    botUrl?: string | null;
   }>({
     open: false,
     phone: '',
     context: 'login_otp',
+    simulated: false,
   });
 
   const handleNationalityChange = (next: Nationality) => {
@@ -162,7 +171,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     onAuthSuccess(result.session, 'ورود به سامانه اشراق با موفقیت انجام شد.');
   };
 
-  const handleOtpOrForgotSubmit = (e: React.FormEvent) => {
+  const handleOtpOrForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     const phoneErr = validateIranianMobile(loginPhone);
@@ -170,10 +179,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
       setLoginError(phoneErr);
       return;
     }
+    setIsRequestingOtp(true);
+    const phone = normalizePhone(loginPhone);
+    const result = await requestOtp(phone);
+    setIsRequestingOtp(false);
+    if (!result.ok) {
+      setLoginError(result.message || 'ارسال کد تأیید انجام نشد.');
+      return;
+    }
     setOtpModal({
       open: true,
-      phone: normalizePhone(loginPhone),
+      phone,
       context: loginMode === 'forgot' ? 'forgot_password' : 'login_otp',
+      simulated: result.delivery === 'simulated',
+      channels: result.channels,
+      botUrl: result.botUrl,
     });
   };
 
@@ -214,7 +234,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     setRegStep(2);
   };
 
-  const handleRegStep2Submit = (e: React.FormEvent) => {
+  const handleRegStep2Submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
 
@@ -235,10 +255,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
       return;
     }
 
+    setIsRequestingOtp(true);
+    const phone = normalizePhone(regPhone);
+    const result = await requestOtp(phone);
+    setIsRequestingOtp(false);
+    if (!result.ok) {
+      setRegError(result.message || 'ارسال کد تأیید انجام نشد.');
+      return;
+    }
+
     setOtpModal({
       open: true,
-      phone: normalizePhone(regPhone),
+      phone,
       context: 'register',
+      simulated: result.delivery === 'simulated',
+      channels: result.channels,
+      botUrl: result.botUrl,
     });
   };
 
@@ -692,6 +724,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
 
                     <button
                       type="submit"
+                      disabled={isRequestingOtp}
                       className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
                     >
                       <span>دریافت کد تأیید شش‌رقمی</span>
@@ -1137,10 +1170,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                       </button>
                       <button
                         type="submit"
+                        disabled={isRequestingOtp}
                         className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
                       >
                         <UserCheck className="h-4 w-4" />
-                        <span>ایجاد حساب و تأیید شماره همراه</span>
+                        <span>{isRequestingOtp ? 'در حال ارسال کد…' : 'ایجاد حساب و تأیید شماره همراه'}</span>
                       </button>
                     </div>
                   </form>
@@ -1161,6 +1195,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
         <OtpVerificationModal
           open={otpModal.open}
           phone={otpModal.phone}
+          simulated={otpModal.simulated}
+          channels={otpModal.channels}
+          botUrl={otpModal.botUrl}
           title={
             otpModal.context === 'register'
               ? 'تأیید شماره همراه برای تکمیل ثبت‌نام'

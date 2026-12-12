@@ -17,12 +17,16 @@ import {
   buildDeterministicRoleDiagnosis,
 } from './server/ai-models/fallback-engine';
 import { createAiModelsRouter } from './server/ai-models/router';
+import { createBaleAdminRouter } from './server/bale/admin-router';
+import { createBaleRouter } from './server/bale/router';
 import { createCatalogRouter } from './server/catalog/router';
 import { createFeedbackRouter } from './server/feedback/router';
 import { createGamificationRouter } from './server/gamification/router';
 import { getRoleSkillsRepository } from './server/role-skills/database';
 import { createRoleSkillsRouter } from './server/role-skills/router';
 import { createStateRouter } from './server/state/router';
+import { createTsmsAdminRouter } from './server/sms/router';
+import { sendOtp, SmsServiceError, verifyOtp } from './server/sms/tsms';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,11 +34,47 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: '16mb' }));
 app.use('/api/ai-models', createAiModelsRouter());
+app.use('/api/bale', createBaleRouter());
 app.use('/api/catalog', createCatalogRouter());
 app.use('/api/feedback', createFeedbackRouter());
 app.use('/api/gamification', createGamificationRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());
 app.use('/api/state', createStateRouter());
+app.use('/api/admin/bale', createBaleAdminRouter());
+app.use('/api/admin/tsms', createTsmsAdminRouter());
+
+app.post('/api/auth/send-otp', async (req, res) => {
+  const phone = toEnglishDigitsServer(String(req.body?.phone || '')).trim();
+  if (!isValidIranianMobileServer(phone)) {
+    res.status(400).json({ ok: false, message: 'شماره همراه معتبر نیست.' });
+    return;
+  }
+
+  try {
+    const delivery = await sendOtp(phone);
+    res.json({ ok: true, ...delivery });
+  } catch (error) {
+    const statusCode = error instanceof SmsServiceError ? error.statusCode : 502;
+    res.status(statusCode).json({
+      ok: false,
+      message: error instanceof Error ? error.message : 'ارسال کد تأیید انجام نشد.',
+    });
+  }
+});
+
+app.post('/api/auth/verify-otp', (req, res) => {
+  const phone = toEnglishDigitsServer(String(req.body?.phone || '')).trim();
+  const code = toEnglishDigitsServer(String(req.body?.code || '')).trim();
+  if (!isValidIranianMobileServer(phone) || !/^\d{6}$/.test(code)) {
+    res.status(400).json({ ok: false, message: 'شماره همراه یا کد تأیید معتبر نیست.' });
+    return;
+  }
+  if (!verifyOtp(phone, code)) {
+    res.status(400).json({ ok: false, message: 'کد تأیید اشتباه است یا اعتبار آن پایان یافته است.' });
+    return;
+  }
+  res.json({ ok: true });
+});
 
 const PORT = Number(process.env.PORT) || 6500;
 

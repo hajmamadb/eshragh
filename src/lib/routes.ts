@@ -16,6 +16,8 @@ export type AdminSectionKey =
   | 'gamification'
   | 'role-skills'
   | 'ai-models'
+  | 'tsms'
+  | 'bale'
   | 'feedback';
 
 export interface AppPageDefinition {
@@ -141,6 +143,22 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     requiresAuth: false,
   },
   {
+    pageKey: 'admin-tsms',
+    code: 'ADM_SMS',
+    routePath: '/admin/tsms',
+    titleFa: 'داشبورد مدیریت — تنظیمات پیامک TSMS',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+  {
+    pageKey: 'admin-bale',
+    code: 'ADM_BAL',
+    routePath: '/admin/bale',
+    titleFa: 'داشبورد مدیریت — تنظیمات ربات بله',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+  {
     pageKey: 'admin-feedback',
     code: 'ADM_FBK',
     routePath: '/admin/feedback',
@@ -165,6 +183,8 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSectionKey>([
   'gamification',
   'role-skills',
   'ai-models',
+  'tsms',
+  'bale',
   'feedback',
 ]);
 

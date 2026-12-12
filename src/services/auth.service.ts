@@ -18,8 +18,6 @@ import {
   UserProfile,
 } from '../types/user';
 
-export const PROTOTYPE_MOCK_OTP = '123456';
-
 export interface ShahkarVerificationResponse {
   matched: boolean;
   mode?: 'live' | 'sandbox';
@@ -51,6 +49,42 @@ export function saveAuthSession(session: AuthSession): void {
 
 export function clearAuthSession(): void {
   removeStorage(STORAGE_KEYS.AUTH_SESSION);
+}
+
+export interface OtpRequestResponse {
+  ok: boolean;
+  delivery?: 'sent' | 'simulated';
+  channels?: {
+    sms: 'sent' | 'simulated' | 'failed';
+    bale: 'sent' | 'failed' | 'not_linked';
+  };
+  botUrl?: string | null;
+  message?: string;
+}
+
+async function postOtpRequest(path: string, payload: Record<string, string>): Promise<OtpRequestResponse> {
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as OtpRequestResponse;
+    if (!response.ok || !data.ok) {
+      return { ok: false, message: data.message || 'درخواست کد تأیید انجام نشد.' };
+    }
+    return data;
+  } catch {
+    return { ok: false, message: 'ارتباط با سرور برای کد تأیید برقرار نشد.' };
+  }
+}
+
+export function requestOtp(phone: string): Promise<OtpRequestResponse> {
+  return postOtpRequest('/api/auth/send-otp', { phone: normalizePhone(phone) });
+}
+
+export function verifyOtpCode(phone: string, code: string): Promise<OtpRequestResponse> {
+  return postOtpRequest('/api/auth/verify-otp', { phone: normalizePhone(phone), code });
 }
 
 function getRegisteredUsers(): StoredUserEntry[] {

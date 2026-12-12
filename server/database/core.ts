@@ -228,6 +228,17 @@ export class EshraghCoreDatabase {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS bale_chat_links (
+        phone TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL UNIQUE,
+        linked_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS bale_pending_phone_shares (
+        chat_id TEXT PRIMARY KEY,
+        requested_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS activities_registry (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -428,6 +439,51 @@ export class EshraghCoreDatabase {
       moduleGroup: String(r.module_group) as AppPageDefinition['moduleGroup'],
       requiresAuth: Number(r.requires_auth) === 1,
     }));
+  }
+
+  public requestBalePhoneShare(chatId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO bale_pending_phone_shares (chat_id, requested_at)
+         VALUES (?, ?)
+         ON CONFLICT(chat_id) DO UPDATE SET requested_at = excluded.requested_at`
+      )
+      .run(chatId, Date.now());
+  }
+
+  public linkBaleChat(phone: string, chatId: string): boolean {
+    const pending = this.db
+      .prepare('SELECT requested_at FROM bale_pending_phone_shares WHERE chat_id = ?')
+      .get(chatId) as { requested_at: number } | undefined;
+
+    if (!pending || Date.now() - pending.requested_at > 10 * 60 * 1000) {
+      this.db.prepare('DELETE FROM bale_pending_phone_shares WHERE chat_id = ?').run(chatId);
+      return this.getBaleChatId(phone) === chatId;
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO bale_chat_links (phone, chat_id, linked_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(phone) DO UPDATE SET
+           chat_id = excluded.chat_id,
+           linked_at = excluded.linked_at`
+      )
+      .run(phone, chatId, new Date().toISOString());
+    this.db.prepare('DELETE FROM bale_pending_phone_shares WHERE chat_id = ?').run(chatId);
+    return true;
+  }
+
+  public getBaleChatId(phone: string): string | null {
+    const row = this.db
+      .prepare('SELECT chat_id FROM bale_chat_links WHERE phone = ?')
+      .get(phone) as { chat_id: string } | undefined;
+    return row?.chat_id ?? null;
+  }
+
+  public unlinkBaleChat(chatId: string): void {
+    this.db.prepare('DELETE FROM bale_chat_links WHERE chat_id = ?').run(chatId);
+    this.db.prepare('DELETE FROM bale_pending_phone_shares WHERE chat_id = ?').run(chatId);
   }
 
   private logAudit(

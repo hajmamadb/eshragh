@@ -57,7 +57,9 @@ import {
 import { AdminSectionKey } from '../../lib/routes';
 import { fetchFeedbackReports } from '../../services/feedback.service';
 import { AdminInspectorPanel } from './AdminInspectorPanel';
+import { BaleAdminWorkspace } from './BaleAdminWorkspace';
 import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
+import { TsmsAdminWorkspace } from './TsmsAdminWorkspace';
 import { EvaluationAdminWorkspace } from './EvaluationAdminWorkspace';
 import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
@@ -655,6 +657,36 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => {
+              setAdminSection('tsms');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'tsms'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <MessageSquareText className="h-4 w-4 shrink-0 text-brand-tertiary" />
+            <span>تنظیمات پیامک TSMS</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAdminSection('bale');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'bale'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <Bot className="h-4 w-4 shrink-0 text-brand-tertiary" />
+            <span>تنظیمات ربات بله</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setAdminSection('feedback');
               setMobileSidebarOpen(false);
             }}
@@ -878,6 +910,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                     ? 'جدول مرجع نقش-مهارت (دیتابیس)'
                     : adminSection === 'ai-models'
                     ? 'تنظیمات مدل‌های هوش مصنوعی (گپ‌جی‌پی‌تی و OpenAI)'
+                    : adminSection === 'tsms'
+                    ? 'تنظیمات سرویس پیامکی TSMS'
+                    : adminSection === 'bale'
+                    ? 'تنظیمات ربات بله برای کد ورود'
                     : adminSection === 'feedback'
                     ? 'گزارش اشکال، پیشنهادها و دیتابیس یکپارچه'
                     : stageFilter === 'all'
@@ -1068,6 +1104,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             <RoleSkillsAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'ai-models' ? (
             <AiModelsAdminWorkspace onNotify={onNotify} />
+          ) : adminSection === 'tsms' ? (
+            <TsmsAdminWorkspace onNotify={onNotify} />
+          ) : adminSection === 'bale' ? (
+            <BaleAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'feedback' ? (
             <FeedbackAdminWorkspace
               onNotify={onNotify}

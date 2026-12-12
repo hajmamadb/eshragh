@@ -1,0 +1,11 @@
+import crypto from 'crypto';
+import { Request } from 'express';
+
+export function isAuthorizedForServiceSettings(req: Request): boolean {
+  const configuredToken = process.env.TSMS_ADMIN_TOKEN?.trim();
+  const suppliedToken = req.header('authorization')?.replace(/^Bearer\s+/i, '').trim();
+  if (!configuredToken || !suppliedToken) return false;
+  const expected = Buffer.from(configuredToken);
+  const supplied = Buffer.from(suppliedToken);
+  return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
+}
