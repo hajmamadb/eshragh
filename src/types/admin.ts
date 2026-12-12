@@ -1,5 +1,14 @@
 import { AdminSectionKey } from '../lib/routes';
-import { ActivityRecord, ChannelMetricsSnapshot, PlatformChannelType } from './activity';
+import {
+  ActivityEnvironmentItem,
+  ActivityMediaAttachment,
+  ActivityRecord,
+  ActivitySample,
+  ChannelMetricsSnapshot,
+  PlatformChannelType,
+  ProfileActivityCard,
+  RoleSkillVerdictStatus,
+} from './activity';
 import { UserProfile } from './user';
 
 export type AdminVerificationStatus =
@@ -46,6 +55,19 @@ export interface AdminVerificationEvidence {
   documentName?: string;
   documentUrl?: string;
   activityTitle?: string;
+  /** Linked full activity card for reviewer cross-checking */
+  relatedCard?: ProfileActivityCard;
+  /** All related real activity environments/channels attached to the activity */
+  relatedEnvironments?: ActivityEnvironmentItem[];
+  /** All uploaded files, portfolio samples, screenshots, and documents */
+  relatedAttachments?: ActivityMediaAttachment[];
+  /** Portfolio samples recorded on the user's ActivityRecord */
+  relatedSamples?: ActivitySample[];
+  /** Original raw description written by the user */
+  userActivityDescription?: string;
+  /** AI verdict classification and missing document hint (if any) */
+  verdictStatus?: RoleSkillVerdictStatus;
+  requiredDocumentHint?: string;
 }
 
 export interface AdminVerificationItem {

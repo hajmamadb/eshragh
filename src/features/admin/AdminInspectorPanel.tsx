@@ -1,19 +1,30 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  Award,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
   ExternalLink,
+  FileAudio,
   FileText,
+  FileVideo,
   History,
+  Image as ImageIcon,
+  Layers,
+  Link2,
   MessageSquarePlus,
+  Paperclip,
   Save,
   ShieldCheck,
+  Sparkles,
   User,
   X,
 } from 'lucide-react';
 import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart';
+import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
 import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
 import {
   getAdminStageLabel,
@@ -23,6 +34,7 @@ import {
   AdminVerificationItem,
   AdminVerificationStatus,
 } from '../../types/admin';
+import { renderPlatformIcon } from '../activity-registration/LinkActivityIntroSection';
 import {
   ADMIN_STAGE_CONFIG,
   ADMIN_STATUS_CONFIG,
@@ -62,6 +74,12 @@ function formatPersianDateTime(iso: string): string {
   }
 }
 
+function formatFileSizeKbFa(sizeKb?: number): string {
+  if (!sizeKb || !Number.isFinite(sizeKb)) return '';
+  if (sizeKb < 1024) return `${toPersianDigits(Math.round(sizeKb))} کیلوبایت`;
+  return `${toPersianDigits((sizeKb / 1024).toFixed(1))} مگابایت`;
+}
+
 export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
   item,
   currentIndex,
@@ -73,13 +91,18 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
 }) => {
   const [draftStatus, setDraftStatus] = useState<AdminVerificationStatus>('pending');
   const [noteInput, setNoteInput] = useState('');
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{
+    src: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!item) return;
     setDraftStatus(item.status);
     setNoteInput(item.latestNote || '');
-    setCopiedCode(false);
+    setCopiedCode(null);
   }, [item?.id, item?.status, item?.latestNote]);
 
   if (!item) {
@@ -91,9 +114,9 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
         <h3 className="mt-3 text-sm font-bold text-brand-primary">
           ردیفی برای بررسی انتخاب نشده است
         </h3>
-        <p className="mt-1 max-w-[260px] text-xs text-status-gray">
-          روی هر ردیف از جدول احراز هویت، مالکیت، نقش‌ها یا مهارت‌ها کلیک کنید تا جزئیات،
-          شواهد و ابزار تعیین وضعیت و یادداشت در اینجا باز شود.
+        <p className="mt-1 max-w-[280px] text-xs text-status-gray leading-6">
+          روی هر ردیف از جدول احراز هویت، مالکیت، نقش‌ها یا مهارت‌ها کلیک کنید تا فعالیت مرتبط،
+          مستندات، لینک‌های رسانه و ابزار انطباق و تعیین وضعیت اینجا باز شود.
         </p>
       </div>
     );
@@ -105,11 +128,23 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
   const hasUnsavedChanges =
     draftStatus !== item.status || noteInput.trim() !== (item.latestNote || '').trim();
 
+  const relatedCard = item.evidence.relatedCard;
+  const relatedEnvs = item.evidence.relatedEnvironments || [];
+  const relatedAttachments = item.evidence.relatedAttachments || [];
+  const relatedSamples = item.evidence.relatedSamples || [];
+  const hasAnySupportingMaterial =
+    Boolean(relatedCard) ||
+    relatedEnvs.length > 0 ||
+    relatedAttachments.length > 0 ||
+    relatedSamples.length > 0 ||
+    Boolean(item.evidence.documentName) ||
+    Boolean(item.evidence.url);
+
   const handleCopyCode = async (code: string) => {
     try {
       await navigator.clipboard.writeText(code);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 1800);
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 1800);
     } catch {
       // ignore clipboard restriction
     }
@@ -120,8 +155,30 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
     onSaveDecision(item.id, draftStatus, noteInput.trim());
   };
 
+  const verdictBadge =
+    item.evidence.verdictStatus === 'confirmed_ai'
+      ? {
+          label: 'تأیید اولیه از روی شواهد',
+          cls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+        }
+      : item.evidence.verdictStatus === 'user_claimed_needs_docs'
+      ? {
+          label: 'ادعای کاربر — نیازمند بررسی مدرک',
+          cls: 'bg-amber-50 text-amber-800 border-amber-200',
+        }
+      : item.evidence.verdictStatus === 'rejected_ai'
+      ? {
+          label: 'عدم انطباق اولیه در تحلیل',
+          cls: 'bg-rose-50 text-rose-700 border-rose-200',
+        }
+      : null;
+
   return (
-    <div className="flex h-full flex-col bg-brand-surface">
+    <div
+      data-eshragh-module="AdminInspectorPanel"
+      data-eshragh-section={`inspector-${item.stage}`}
+      className="flex h-full flex-col bg-brand-surface"
+    >
       {/* Inspector Sticky Header */}
       <div className="flex items-center justify-between gap-2 border-b border-ui-border px-4 py-3">
         <div className="flex items-center gap-2 min-w-0">
@@ -136,7 +193,7 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
                 : ''}
             </div>
             <h2 className="text-sm font-bold text-brand-primary truncate">
-              میز بررسی و تعیین وضعیت
+              بررسی مستندات، فعالیت مرتبط و احراز
             </h2>
           </div>
         </div>
@@ -176,9 +233,9 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
       </div>
 
       {/* Scrollable Inspector Body */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
         {/* User Identity Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-ui-border pb-4">
+        <div className="flex items-start justify-between gap-3 border-b border-ui-border pb-3.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-brand-primary text-xs font-bold text-brand-surface">
               {item.userInitials}
@@ -198,199 +255,494 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
           <AdminStatusDisplay status={item.status} compact />
         </div>
 
-        {/* Item Under Review */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-medium text-status-gray">مورد در حال بررسی</div>
-          <div className="text-sm font-bold text-brand-primary leading-snug">
+        {/* Item Under Review + AI Confidence / Verdict */}
+        <div className="rounded-[12px] border border-brand-primary/20 bg-ui-primary-soft/35 p-3.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold text-brand-tertiary">
+              مورد پیشنهادی برای احراز ({getAdminStageLabel(item.stage)})
+            </span>
+            {typeof item.evidence.aiConfidencePercent === 'number' && (
+              <span className="rounded-full bg-brand-surface px-2 py-0.5 text-[10px] font-extrabold text-brand-primary border border-ui-border tabular-nums">
+                اطمینان تحلیل: {toPersianDigits(item.evidence.aiConfidencePercent)}٪
+              </span>
+            )}
+          </div>
+          <div className="text-sm font-extrabold text-brand-primary leading-snug">
             {item.title}
           </div>
-          <p className="text-xs text-status-gray leading-6">{item.subtitle}</p>
+          <p className="text-xs text-status-gray leading-5">{item.subtitle}</p>
+
+          {verdictBadge && (
+            <div
+              className={`inline-flex items-center gap-1 rounded-[8px] border px-2 py-1 text-[11px] font-bold ${verdictBadge.cls}`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>{verdictBadge.label}</span>
+            </div>
+          )}
+
+          {item.evidence.aiReasoning && (
+            <div className="rounded-[8px] bg-brand-surface/90 p-2.5 text-[11px] leading-6 text-brand-text border border-ui-border/70">
+              <span className="font-bold text-brand-primary">مبنای تشخیص/پیشنهاد: </span>
+              {item.evidence.aiReasoning}
+            </div>
+          )}
+
+          {item.evidence.requiredDocumentHint && (
+            <div className="flex items-start gap-1.5 rounded-[8px] border border-amber-200 bg-amber-50/90 p-2.5 text-[11px] text-amber-900">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span>
+                <strong>مدرک مورد نیاز برای احراز: </strong>
+                {item.evidence.requiredDocumentHint}
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Contextual Evidence Details */}
-        <div className="rounded-[12px] border border-ui-border bg-ui-subtle/60 p-3.5 space-y-2.5 text-xs">
-          <div className="flex items-center gap-1.5 font-bold text-brand-primary">
-            <User className="h-3.5 w-3.5 text-brand-tertiary" />
-            <span>شواهد و مستندات ثبت‌شده</span>
+        {/* ===================================================================
+            LINKED ACTIVITY CARD (فعالیت مرتبط برای انطباق توسط کارشناس)
+           =================================================================== */}
+        {relatedCard && (
+          <section className="rounded-[12px] border border-ui-border bg-brand-surface p-3.5 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
+                <Layers className="h-4 w-4 text-brand-tertiary" />
+                <span>فعالیت مرتبط ثبت‌شده توسط کاربر</span>
+              </div>
+              <span className="rounded-full bg-ui-subtle px-2 py-0.5 text-[10px] font-bold text-status-gray">
+                {relatedCard.source === 'ai_approved'
+                  ? 'تاییدشده هوشمند'
+                  : 'تکمیل‌شده توسط کاربر'}
+              </span>
+            </div>
+
+            {relatedCard.coverImageDataUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxImage({
+                    src: relatedCard.coverImageDataUrl!,
+                    title: relatedCard.title,
+                    subtitle: `تصویر کاور فعالیت · ${item.userFullName}`,
+                  })
+                }
+                className="group relative block w-full overflow-hidden rounded-[10px] border border-ui-border"
+              >
+                <img
+                  src={relatedCard.coverImageDataUrl}
+                  alt={relatedCard.title}
+                  className="h-32 w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                />
+                <span className="absolute bottom-2 start-2 rounded-full bg-black/55 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur-xs">
+                  بزرگ‌نمایی تصویر فعالیت
+                </span>
+              </button>
+            )}
+
+            <div className="space-y-1">
+              <div className="text-[13px] font-extrabold text-brand-primary leading-6">
+                {relatedCard.title}
+              </div>
+              {relatedCard.summary && (
+                <p className="text-[11.5px] leading-6 text-brand-text bg-ui-subtle/60 rounded-[8px] p-2.5">
+                  {relatedCard.summary}
+                </p>
+              )}
+              {item.evidence.userActivityDescription &&
+                item.evidence.userActivityDescription.trim() !==
+                  (relatedCard.summary || '').trim() && (
+                  <div className="rounded-[8px] border border-dashed border-ui-border-strong p-2.5 text-[11px] leading-6 text-status-gray">
+                    <span className="font-bold text-brand-primary">شرح خام واردشده کاربر: </span>
+                    {item.evidence.userActivityDescription}
+                  </div>
+                )}
+            </div>
+
+            {/* Roles, Specialty & Skills of the Linked Activity */}
+            {(relatedCard.detectedRoles?.length || relatedCard.detectedRole) && (
+              <div className="space-y-1 pt-1">
+                <div className="text-[10.5px] font-bold text-status-gray">نقش‌ها و تخصص فعالیت:</div>
+                <div className="flex flex-wrap gap-1">
+                  {(relatedCard.detectedRoles?.length
+                    ? relatedCard.detectedRoles
+                    : [relatedCard.detectedRole]
+                  )
+                    .filter(Boolean)
+                    .map((role) => (
+                      <span
+                        key={role}
+                        className={`rounded-[6px] px-2 py-0.5 text-[10.5px] font-bold ${
+                          item.stage === 'roles' && role === item.title
+                            ? 'bg-brand-primary text-white'
+                            : 'bg-ui-primary-soft text-brand-primary'
+                        }`}
+                      >
+                        {role}
+                      </span>
+                    ))}
+                  {relatedCard.detectedSpecialty && (
+                    <span className="rounded-[6px] bg-ui-subtle px-2 py-0.5 text-[10.5px] font-medium text-brand-text">
+                      تخصص: {relatedCard.detectedSpecialty}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {relatedCard.detectedSkills && relatedCard.detectedSkills.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10.5px] font-bold text-status-gray">
+                  مهارت‌های استخراج‌شده از این فعالیت:
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {relatedCard.detectedSkills.map((sk) => (
+                    <span
+                      key={sk}
+                      className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 text-[10.5px] font-bold ${
+                        item.stage === 'skills' && sk === item.title
+                          ? 'bg-brand-primary text-white'
+                          : 'bg-ui-subtle text-brand-text'
+                      }`}
+                    >
+                      <Award className="h-3 w-3 text-brand-gold" />
+                      <span>{sk}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ===================================================================
+            LINKED REAL ENVIRONMENTS & CHANNELS (لینک‌ها و محیط‌های مرتبط)
+           =================================================================== */}
+        {relatedEnvs.length > 0 && (
+          <section className="rounded-[12px] border border-ui-border bg-ui-subtle/55 p-3.5 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
+                <Link2 className="h-4 w-4 text-brand-tertiary" />
+                <span>لینک‌ها و محیط‌های رسانه‌ای مرتبط</span>
+              </span>
+              <span className="text-[10.5px] font-bold text-status-gray tabular-nums">
+                {toPersianDigits(relatedEnvs.length)} محیط
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {relatedEnvs.map((env) => {
+                const isEnvVerified = env.verificationStatus === 'verified';
+                const envMetrics = env.metrics || relatedCard?.channelMetrics;
+                return (
+                  <div
+                    key={env.id}
+                    className="rounded-[10px] border border-ui-border bg-brand-surface p-2.5 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <a
+                        href={env.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex min-w-0 flex-1 items-center gap-2 group"
+                      >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-ui-primary-soft text-brand-primary">
+                          {renderPlatformIcon(env.platform, 'h-4 w-4')}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-brand-primary group-hover:underline truncate">
+                            {env.title || env.platformLabel}
+                          </div>
+                          <div className="text-[10.5px] text-status-gray truncate">
+                            {env.platformLabel} · <bdi dir="ltr">{env.handleOrDomain || env.url}</bdi>
+                          </div>
+                        </div>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
+                      </a>
+
+                      <span
+                        className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          isEnvVerified
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {isEnvVerified && <CheckCircle2 className="h-3 w-3" />}
+                        <span>{isEnvVerified ? 'مالکیت احرازشده' : 'در انتظار احراز'}</span>
+                      </span>
+                    </div>
+
+                    {env.verificationCode && (
+                      <div className="flex items-center justify-between gap-2 rounded-[7px] bg-ui-subtle/80 px-2.5 py-1.5 text-[11px]">
+                        <span className="text-status-gray">کد احراز:</span>
+                        <div className="flex items-center gap-1.5">
+                          <bdi dir="ltr" className="font-bold text-brand-primary tabular-nums">
+                            {env.verificationCode}
+                          </bdi>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyCode(env.verificationCode!)}
+                            className="inline-flex h-6 items-center gap-1 rounded-[5px] border border-ui-border bg-brand-surface px-1.5 text-[10px] font-bold text-brand-primary hover:bg-ui-primary-soft"
+                          >
+                            {copiedCode === env.verificationCode ? (
+                              <>
+                                <Check className="h-3 w-3 text-[#16A34A]" />
+                                <span>کپی شد</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                <span>کپی</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {(envMetrics?.membersCount ||
+                      envMetrics?.avgViewsLast30Posts ||
+                      envMetrics?.avgPostsLastWeek) && (
+                      <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
+                        <div className="rounded-[7px] bg-ui-subtle/60 px-1.5 py-1">
+                          <div className="text-[9.5px] text-status-gray">مخاطب</div>
+                          <div className="text-[11px] font-bold text-brand-primary">
+                            {envMetrics.membersCount ? toPersianDigits(envMetrics.membersCount) : '—'}
+                          </div>
+                        </div>
+                        <div className="rounded-[7px] bg-ui-subtle/60 px-1.5 py-1">
+                          <div className="text-[9.5px] text-status-gray">بازدید میانگین</div>
+                          <div className="text-[11px] font-bold text-brand-primary">
+                            {envMetrics.avgViewsLast30Posts
+                              ? toPersianDigits(envMetrics.avgViewsLast30Posts)
+                              : '—'}
+                          </div>
+                        </div>
+                        <div className="rounded-[7px] bg-ui-subtle/60 px-1.5 py-1">
+                          <div className="text-[9.5px] text-status-gray">پست هفتگی</div>
+                          <div className="text-[11px] font-bold text-brand-primary">
+                            {envMetrics.avgPostsLastWeek
+                              ? toPersianDigits(envMetrics.avgPostsLastWeek)
+                              : '—'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* ===================================================================
+            ATTACHED DOCUMENTS, PORTFOLIO & FILES (مستندات و پیوست‌ها)
+           =================================================================== */}
+        <section className="rounded-[12px] border border-ui-border bg-ui-subtle/55 p-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
+              <Paperclip className="h-4 w-4 text-brand-tertiary" />
+              <span>مستندات، نمونه‌کارها و فایل‌های پیوست</span>
+            </span>
+            <span className="text-[10.5px] font-bold text-status-gray tabular-nums">
+              {toPersianDigits(
+                relatedAttachments.length +
+                  relatedSamples.length +
+                  (item.evidence.documentName &&
+                  !relatedAttachments.some((a) => a.name === item.evidence.documentName)
+                    ? 1
+                    : 0)
+              )}{' '}
+              مورد
+            </span>
           </div>
 
-          <dl className="divide-y divide-ui-border/80">
-            {item.evidence.nationalCode && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">کد ملی / شناسه</dt>
-                <dd className="font-bold text-brand-text tabular-nums">
-                  <bdi dir="ltr">{toPersianDigits(item.evidence.nationalCode)}</bdi>
-                </dd>
-              </div>
-            )}
+          {relatedAttachments.length > 0 ||
+          relatedSamples.length > 0 ||
+          item.evidence.documentName ? (
+            <div className="space-y-2">
+              {relatedAttachments.map((att) => {
+                const isImage =
+                  att.category === 'image' || att.mimeType?.startsWith('image/');
+                const Icon = isImage
+                  ? ImageIcon
+                  : att.category === 'video'
+                  ? FileVideo
+                  : att.category === 'audio'
+                  ? FileAudio
+                  : FileText;
 
-            {item.evidence.education && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">وضعیت تحصیلی</dt>
-                <dd className="font-medium text-brand-text text-end">
-                  {item.evidence.education}
-                </dd>
-              </div>
-            )}
-
-            {typeof item.evidence.shahkarMatched === 'boolean' && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">استعلام شاهکار</dt>
-                <dd
-                  className={`font-bold ${
-                    item.evidence.shahkarMatched ? 'text-[#15803D]' : 'text-[#C2410C]'
-                  }`}
-                >
-                  {item.evidence.shahkarMatched ? 'منطبق و تأییدشده' : 'عدم تطابق / نیاز به بررسی'}
-                </dd>
-              </div>
-            )}
-
-            {item.evidence.shahkarTrackingId && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">کد رهگیری شاهکار</dt>
-                <dd className="font-medium text-brand-primary tabular-nums">
-                  <bdi dir="ltr">{item.evidence.shahkarTrackingId}</bdi>
-                </dd>
-              </div>
-            )}
-
-            {item.evidence.url && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">نشانی رسانه</dt>
-                <dd className="min-w-0">
-                  <a
-                    href={item.evidence.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-bold text-brand-primary hover:underline max-w-[210px]"
+                return (
+                  <div
+                    key={att.id}
+                    className="rounded-[10px] border border-ui-border bg-brand-surface p-2.5 space-y-1.5"
                   >
-                    <bdi dir="ltr" className="truncate">
-                      {item.evidence.handleOrDomain || item.evidence.url}
-                    </bdi>
-                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
-                  </a>
-                </dd>
-              </div>
-            )}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-ui-primary-soft text-brand-primary">
+                          <Icon className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-brand-primary truncate">{att.name}</div>
+                          <div className="text-[10px] text-status-gray">
+                            {att.mimeType || att.category}
+                            {att.sizeKb ? ` · ${formatFileSizeKbFa(att.sizeKb)}` : ''}
+                            {att.dimensionsLabel ? ` · ${att.dimensionsLabel}` : ''}
+                            {att.durationLabel ? ` · ${att.durationLabel}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
 
-            {item.evidence.verificationCode && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">کد احراز مالکیت</dt>
-                <dd className="flex items-center gap-1.5">
-                  <bdi
-                    dir="ltr"
-                    className="font-bold text-brand-primary tabular-nums"
-                  >
-                    {item.evidence.verificationCode}
-                  </bdi>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyCode(item.evidence.verificationCode!)}
-                    className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-ui-border bg-brand-surface px-2 text-[11px] font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors"
-                  >
-                    {copiedCode ? (
-                      <>
-                        <Check className="h-3 w-3 text-[#16A34A]" />
-                        <span>کپی شد</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        <span>کپی</span>
-                      </>
+                    {att.textExcerpt && (
+                      <p className="rounded-[7px] bg-ui-subtle/70 p-2 text-[10.5px] leading-5 text-brand-text line-clamp-4">
+                        {att.textExcerpt}
+                      </p>
                     )}
-                  </button>
-                </dd>
-              </div>
-            )}
-
-            {item.evidence.verificationMethodLabel && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">روش احراز</dt>
-                <dd className="font-medium text-brand-text">
-                  {item.evidence.verificationMethodLabel}
-                </dd>
-              </div>
-            )}
-
-            {(item.evidence.membersCount ||
-              item.evidence.avgViews ||
-              item.evidence.weeklyPosts) && (
-              <div className="grid grid-cols-3 gap-2 pt-2.5 text-center">
-                <div className="rounded-[8px] bg-brand-surface p-2 border border-ui-border/70">
-                  <div className="text-[10px] text-status-gray">مخاطب</div>
-                  <div className="text-xs font-bold text-brand-primary tabular-nums">
-                    {item.evidence.membersCount
-                      ? toPersianDigits(Number(item.evidence.membersCount).toLocaleString('en-US'))
-                      : '—'}
                   </div>
-                </div>
-                <div className="rounded-[8px] bg-brand-surface p-2 border border-ui-border/70">
-                  <div className="text-[10px] text-status-gray">بازدید میانگین</div>
-                  <div className="text-xs font-bold text-brand-primary tabular-nums">
-                    {item.evidence.avgViews
-                      ? toPersianDigits(Number(item.evidence.avgViews).toLocaleString('en-US'))
-                      : '—'}
+                );
+              })}
+
+              {relatedSamples.map((sample) => {
+                const isUrl = /^https?:\/\//i.test(sample.urlOrFileName || '');
+                return (
+                  <div
+                    key={sample.id}
+                    className="flex items-center justify-between gap-2 rounded-[10px] border border-ui-border bg-brand-surface p-2.5"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-ui-primary-soft text-brand-primary">
+                        <FileText className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-brand-primary truncate">{sample.title}</div>
+                        <div className="text-[10px] text-status-gray truncate">
+                          {sample.urlOrFileName}
+                          {sample.fileSizeLabel ? ` · ${sample.fileSizeLabel}` : ''}
+                          {sample.timeframe ? ` · ${sample.timeframe}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    {isUrl && (
+                      <a
+                        href={sample.urlOrFileName}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[7px] border border-ui-border bg-ui-subtle px-2 text-[10.5px] font-bold text-brand-primary hover:bg-ui-primary-soft"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>مشاهده</span>
+                      </a>
+                    )}
                   </div>
-                </div>
-                <div className="rounded-[8px] bg-brand-surface p-2 border border-ui-border/70">
-                  <div className="text-[10px] text-status-gray">پست هفتگی</div>
-                  <div className="text-xs font-bold text-brand-primary tabular-nums">
-                    {item.evidence.weeklyPosts ? toPersianDigits(item.evidence.weeklyPosts) : '—'}
+                );
+              })}
+
+              {item.evidence.documentName &&
+                !relatedAttachments.some((a) => a.name === item.evidence.documentName) && (
+                  <div className="flex items-center justify-between gap-2 rounded-[10px] border border-ui-border bg-brand-surface p-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <FileText className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                      <span className="font-bold text-brand-primary truncate">
+                        {item.evidence.documentName}
+                      </span>
+                    </div>
+                    {item.evidence.documentUrl && (
+                      <a
+                        href={item.evidence.documentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-brand-primary hover:underline"
+                      >
+                        <span>مشاهده</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
                   </div>
+                )}
+            </div>
+          ) : (
+            <div className="rounded-[9px] border border-dashed border-amber-300 bg-amber-50/70 p-2.5 text-[11px] leading-5 text-amber-900">
+              {hasAnySupportingMaterial
+                ? 'فایل پیوست مستقلی بارگذاری نشده است؛ می‌توانید انطباق این مورد را با فعالیت مرتبط و لینک‌های رسانه‌ای بالا بررسی کنید یا وضعیت را روی «عدم احراز» بگذارید تا مدرک ارسال شود.'
+                : 'هیچ فایل پیوست یا لینک مستقیمی برای این مورد ثبت نشده است؛ برای احراز قطعی، درخواست مستندات تکمیلی پیشنهاد می‌شود.'}
+            </div>
+          )}
+        </section>
+
+        {/* Contextual Identity / Technical Metadata */}
+        {(item.evidence.nationalCode ||
+          item.evidence.education ||
+          typeof item.evidence.shahkarMatched === 'boolean' ||
+          item.evidence.roleHierarchy ||
+          (item.evidence.metricsHistory && item.evidence.metricsHistory.length > 0)) && (
+          <div className="rounded-[12px] border border-ui-border bg-ui-subtle/60 p-3.5 space-y-2 text-xs">
+            <div className="flex items-center gap-1.5 font-bold text-brand-primary">
+              <User className="h-3.5 w-3.5 text-brand-tertiary" />
+              <span>مشخصات تکمیلی پرونده</span>
+            </div>
+
+            <dl className="divide-y divide-ui-border/80">
+              {item.evidence.nationalCode && (
+                <div className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
+                  <dt className="text-status-gray">کد ملی / شناسه</dt>
+                  <dd className="font-bold text-brand-text tabular-nums">
+                    <bdi dir="ltr">{toPersianDigits(item.evidence.nationalCode)}</bdi>
+                  </dd>
                 </div>
-              </div>
-            )}
+              )}
 
-            {item.evidence.metricsHistory && item.evidence.metricsHistory.length > 0 && (
-              <div className="pt-2.5">
-                <MetricsGrowthChart
-                  history={item.evidence.metricsHistory}
-                  title="تاریخچه نسخه‌های آمار و روند رشد"
-                  compact
-                />
-              </div>
-            )}
+              {item.evidence.education && (
+                <div className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
+                  <dt className="text-status-gray">وضعیت تحصیلی</dt>
+                  <dd className="font-medium text-brand-text text-end">
+                    {item.evidence.education}
+                  </dd>
+                </div>
+              )}
 
-            {item.evidence.roleHierarchy && (
-              <div className="py-2 first:pt-0 last:pb-0 space-y-0.5">
-                <dt className="text-status-gray">مسیر در بانک رسمی نقش‌ها</dt>
-                <dd className="font-medium text-brand-primary">
-                  {item.evidence.roleHierarchy}
-                </dd>
-              </div>
-            )}
+              {typeof item.evidence.shahkarMatched === 'boolean' && (
+                <div className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
+                  <dt className="text-status-gray">استعلام شاهکار</dt>
+                  <dd
+                    className={`font-bold ${
+                      item.evidence.shahkarMatched ? 'text-[#15803D]' : 'text-[#C2410C]'
+                    }`}
+                  >
+                    {item.evidence.shahkarMatched ? 'منطبق و تأییدشده' : 'عدم تطابق / نیاز به بررسی'}
+                  </dd>
+                </div>
+              )}
 
-            {typeof item.evidence.aiConfidencePercent === 'number' && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">اطمینان تحلیل اولیه</dt>
-                <dd className="font-bold text-brand-primary tabular-nums">
-                  {toPersianDigits(item.evidence.aiConfidencePercent)}٪
-                </dd>
-              </div>
-            )}
+              {item.evidence.shahkarTrackingId && (
+                <div className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
+                  <dt className="text-status-gray">کد رهگیری شاهکار</dt>
+                  <dd className="font-medium text-brand-primary tabular-nums">
+                    <bdi dir="ltr">{item.evidence.shahkarTrackingId}</bdi>
+                  </dd>
+                </div>
+              )}
 
-            {item.evidence.documentName && (
-              <div className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <dt className="text-status-gray">فایل / نمونه‌کار پیوست</dt>
-                <dd className="inline-flex items-center gap-1 font-bold text-brand-primary truncate max-w-[200px]">
-                  <FileText className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
-                  <span className="truncate">{item.evidence.documentName}</span>
-                </dd>
-              </div>
-            )}
+              {item.evidence.roleHierarchy && (
+                <div className="py-1.5 first:pt-0 last:pb-0 space-y-0.5">
+                  <dt className="text-status-gray">مسیر در بانک رسمی نقش‌ها</dt>
+                  <dd className="font-medium text-brand-primary">
+                    {item.evidence.roleHierarchy}
+                  </dd>
+                </div>
+              )}
 
-            {item.evidence.aiReasoning && (
-              <div className="pt-2 space-y-1">
-                <dt className="text-status-gray">خلاصه شواهد فعالیت</dt>
-                <dd className="text-[11px] leading-6 text-brand-text">
-                  {item.evidence.aiReasoning}
-                </dd>
-              </div>
-            )}
-          </dl>
-        </div>
+              {item.evidence.metricsHistory && item.evidence.metricsHistory.length > 0 && (
+                <div className="pt-2">
+                  <MetricsGrowthChart
+                    history={item.evidence.metricsHistory}
+                    title="تاریخچه نسخه‌های آمار و روند رشد"
+                    compact
+                  />
+                </div>
+              )}
+            </dl>
+          </div>
+        )}
 
         {/* Decision & Note Form */}
         <form onSubmit={handleSubmit} className="space-y-4 border-t border-ui-border pt-4">
@@ -422,7 +774,7 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
               rows={3}
               value={noteInput}
               onChange={(e) => setNoteInput(e.target.value)}
-              placeholder="دلیل تأیید، نواقص مدارک، نتیجه تماس یا علت رد را برای ثبت در پرونده بنویسید..."
+              placeholder="دلیل تأیید، نواقص مدارک، نتیجه تطبیق با فعالیت یا علت رد را برای ثبت در پرونده بنویسید..."
               className="w-full rounded-[10px] border border-ui-border-strong bg-brand-surface p-3 text-xs text-brand-text placeholder:text-status-gray/65"
             />
 
@@ -484,7 +836,9 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
                     className="rounded-[10px] border border-ui-border bg-ui-subtle/50 p-3 space-y-1.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className={`inline-flex items-center gap-1 font-bold ${toCfg.textColorClass}`}>
+                      <span
+                        className={`inline-flex items-center gap-1 font-bold ${toCfg.textColorClass}`}
+                      >
                         <ToIcon className={`h-3.5 w-3.5 shrink-0 ${toCfg.iconColorClass}`} />
                         <span>{toCfg.label}</span>
                       </span>
@@ -501,6 +855,14 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
           )}
         </div>
       </div>
+
+      <ImageLightboxModal
+        isOpen={Boolean(lightboxImage)}
+        src={lightboxImage?.src || null}
+        title={lightboxImage?.title || ''}
+        subtitle={lightboxImage?.subtitle}
+        onClose={() => setLightboxImage(null)}
+      />
     </div>
   );
 };

@@ -1411,7 +1411,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                             </span>
                           </td>
 
-                          <td className="px-3 py-3 align-middle max-w-[280px]">
+                          <td className="px-3 py-3 align-middle max-w-[320px]">
                             <div className="font-bold text-brand-primary truncate">
                               {item.title}
                             </div>
@@ -1428,6 +1428,33 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                                 >
                                   <ExternalLink className="h-3.5 w-3.5" />
                                 </a>
+                              )}
+                            </div>
+                            {/* Linked Evidence & Document Summary Pills */}
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+                              {item.evidence.relatedCard && (
+                                <span className="inline-flex items-center rounded-[5px] bg-ui-primary-soft px-1.5 py-0.5 font-bold text-brand-primary">
+                                  متصل به فعالیت
+                                </span>
+                              )}
+                              {(item.evidence.relatedEnvironments?.length || 0) > 0 && (
+                                <span className="inline-flex items-center rounded-[5px] bg-ui-subtle px-1.5 py-0.5 font-medium text-brand-text">
+                                  {toPersianDigits(item.evidence.relatedEnvironments!.length)} لینک محیط
+                                </span>
+                              )}
+                              {(item.evidence.relatedAttachments?.length || 0) > 0 ? (
+                                <span className="inline-flex items-center rounded-[5px] bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-700">
+                                  {toPersianDigits(item.evidence.relatedAttachments!.length)} مستند پیوست
+                                </span>
+                              ) : item.evidence.documentName ? (
+                                <span className="inline-flex items-center rounded-[5px] bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-700">
+                                  ۱ سند ثبت‌شده
+                                </span>
+                              ) : null}
+                              {typeof item.evidence.aiConfidencePercent === 'number' && (
+                                <span className="inline-flex items-center rounded-[5px] bg-ui-subtle px-1.5 py-0.5 font-medium text-status-gray">
+                                  اطمینان {toPersianDigits(item.evidence.aiConfidencePercent)}٪
+                                </span>
                               )}
                             </div>
                           </td>
@@ -1454,17 +1481,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => handleInspectRow(item.id)}
-                              className="inline-flex h-9 max-w-[200px] items-center gap-1.5 rounded-[8px] border border-ui-border bg-brand-surface px-2.5 text-[11px] font-medium text-brand-text hover:border-brand-primary/40 hover:bg-ui-primary-soft/50 transition-colors"
+                              className="inline-flex h-9 max-w-[215px] items-center gap-1.5 rounded-[8px] border border-brand-primary/25 bg-ui-primary-soft/50 px-2.5 text-[11px] font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors"
                             >
                               <MessageSquareText
-                                className={`h-3.5 w-3.5 shrink-0 ${
-                                  item.latestNote
-                                    ? 'text-brand-tertiary'
-                                    : 'text-status-gray/60'
-                                }`}
+                                className="h-3.5 w-3.5 shrink-0 text-brand-tertiary"
                               />
                               <span className="truncate">
-                                {item.latestNote ? item.latestNote : 'ثبت یادداشت'}
+                                مستندات و بررسی
                               </span>
                             </button>
                           </td>
@@ -1645,7 +1668,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
 
       {/* Widescreen Persistent Left Inspector Panel (2xl: >= 1536px) */}
       {adminSection === 'verification' && (
-      <aside className="hidden 2xl:block 2xl:w-[430px] shrink-0 border-s border-ui-border sticky top-0 h-dvh">
+      <aside className="hidden 2xl:block 2xl:w-[490px] shrink-0 border-s border-ui-border sticky top-0 h-dvh">
         <AdminInspectorPanel
           item={effectiveSelectedItem}
           currentIndex={effectiveSelectedIndex}
@@ -1670,7 +1693,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             className="fixed inset-0 bg-brand-primary/45 backdrop-blur-[1px]"
             onClick={() => setMobileInspectorOpen(false)}
           />
-          <div className="relative z-10 h-full w-full sm:w-[440px] max-w-full border-s border-ui-border bg-brand-surface shadow-2xl">
+          <div className="relative z-10 h-full w-full sm:w-[540px] max-w-full border-s border-ui-border bg-brand-surface shadow-2xl">
             <AdminInspectorPanel
               item={effectiveSelectedItem}
               currentIndex={effectiveSelectedIndex}

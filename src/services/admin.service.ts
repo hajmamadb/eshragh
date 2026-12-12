@@ -202,6 +202,15 @@ function buildLiveUserDossier(
 
   const items: AdminVerificationItem[] = [];
 
+  // Aggregate all user-level environments, attachments & samples for full context
+  const allUserEnvironments = cards
+    .flatMap((c) => c.environments || [])
+    .filter((env, idx, arr) => arr.findIndex((other) => other.id === env.id) === idx);
+  const allUserAttachments = cards
+    .flatMap((c) => c.mediaAttachments || [])
+    .filter((att, idx, arr) => arr.findIndex((other) => other.id === att.id) === idx);
+  const allUserSamples = userActivity.samples || [];
+
   // Identity row
   const idStatus: AdminVerificationStatus = user.shahkarVerified
     ? 'verified'
@@ -244,6 +253,11 @@ function buildLiveUserDossier(
       shahkarMatched: Boolean(user.shahkarVerified),
       shahkarTrackingId: user.shahkarTrackingId,
       activityTitle: primaryCardTitle,
+      relatedCard: cards[0],
+      relatedEnvironments: allUserEnvironments,
+      relatedAttachments: allUserAttachments,
+      relatedSamples: allUserSamples,
+      userActivityDescription: userActivity.description || cards[0]?.summary,
     },
   };
   items.push(applyOverride(identityItem, overrides));
@@ -253,6 +267,10 @@ function buildLiveUserDossier(
   const seenSkills = new Set<string>();
 
   for (const card of cards) {
+    const cardAttachments = (card.mediaAttachments || []).filter(
+      (att, idx, arr) => arr.findIndex((other) => other.id === att.id) === idx
+    );
+
     for (const env of card.environments || []) {
       const envStatus: AdminVerificationStatus =
         env.verificationStatus === 'verified' ? 'verified' : 'pending';
@@ -307,6 +325,11 @@ function buildLiveUserDossier(
             env.id
           ),
           activityTitle: card.title,
+          relatedCard: card,
+          relatedEnvironments: card.environments || [],
+          relatedAttachments: cardAttachments,
+          relatedSamples: allUserSamples,
+          userActivityDescription: userActivity.description || card.summary,
         },
       };
       items.push(applyOverride(envItem, overrides));
@@ -367,10 +390,21 @@ function buildLiveUserDossier(
             .filter(Boolean)
             .join(' ← '),
           aiConfidencePercent: verdict?.confidencePercent || card.aiConfidencePercent,
-          aiReasoning: verdict?.reasoning || card.aiReasoning,
-          documentName: verdict?.submittedDocumentName,
-          documentUrl: verdict?.submittedDocumentUrl,
+          aiReasoning: verdict?.reasoning || card.aiReasoning || card.summary,
+          documentName:
+            verdict?.submittedDocumentName || cardAttachments[0]?.name,
+          documentUrl:
+            verdict?.submittedDocumentUrl || card.environments?.[0]?.url,
+          url: card.environments?.[0]?.url,
+          handleOrDomain: card.environments?.[0]?.handleOrDomain,
           activityTitle: card.title,
+          relatedCard: card,
+          relatedEnvironments: card.environments || [],
+          relatedAttachments: cardAttachments,
+          relatedSamples: allUserSamples,
+          userActivityDescription: userActivity.description || card.summary,
+          verdictStatus: verdict?.status,
+          requiredDocumentHint: verdict?.requiredDocumentHint,
         },
       };
       items.push(applyOverride(roleItem, overrides));
@@ -418,11 +452,21 @@ function buildLiveUserDossier(
         isLiveCurrentUser: isCurrentSessionUser,
         evidence: {
           aiConfidencePercent: verdict?.confidencePercent || card.aiConfidencePercent,
-          aiReasoning: verdict?.reasoning || card.summary,
+          aiReasoning: verdict?.reasoning || card.aiReasoning || card.summary,
           documentName:
-            verdict?.submittedDocumentName || card.mediaAttachments?.[0]?.name,
-          documentUrl: verdict?.submittedDocumentUrl || card.environments?.[0]?.url,
+            verdict?.submittedDocumentName || cardAttachments[0]?.name,
+          documentUrl:
+            verdict?.submittedDocumentUrl || card.environments?.[0]?.url,
+          url: card.environments?.[0]?.url,
+          handleOrDomain: card.environments?.[0]?.handleOrDomain,
           activityTitle: card.title,
+          relatedCard: card,
+          relatedEnvironments: card.environments || [],
+          relatedAttachments: cardAttachments,
+          relatedSamples: allUserSamples,
+          userActivityDescription: userActivity.description || card.summary,
+          verdictStatus: verdict?.status,
+          requiredDocumentHint: verdict?.requiredDocumentHint,
         },
       };
       items.push(applyOverride(skillItem, overrides));
