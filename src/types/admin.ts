@@ -117,6 +117,43 @@ export interface AdminReviewOverride {
 
 export type AdminReviewStore = Record<string, AdminReviewOverride>;
 
+export type SkillEvaluationGrade = 'A' | 'B' | 'C' | 'D' | 'pending';
+
+export interface SkillEvaluationCriteriaScores {
+  outputQuality: number; // 0..25 کیفیت محصولات و نمونه‌کارهای تولیدی
+  consistency: number; // 0..25 تداوم و نظم در فعالیت مهارتی
+  audienceImpact: number; // 0..25 اثرگذاری، مخاطب و بازخورد واقعی
+  evidenceDepth: number; // 0..25 کامل‌بودن مستندات، لینک‌ها و پیوست‌ها
+}
+
+export interface SkillEvaluationHistoryEntry {
+  id: string;
+  fromGrade?: SkillEvaluationGrade;
+  toGrade: SkillEvaluationGrade;
+  scorePercent?: number | null;
+  note: string;
+  evaluatedBy: string;
+  createdAt: string;
+}
+
+export interface SkillEvaluationRecord {
+  itemId: string;
+  userId: string;
+  userPhone: string;
+  skillName: string;
+  activityTitle: string;
+  grade: SkillEvaluationGrade;
+  scorePercent: number | null;
+  criteriaScores: SkillEvaluationCriteriaScores;
+  evaluatorNote: string;
+  evaluatedBy: string;
+  history: SkillEvaluationHistoryEntry[];
+  evaluatedAt: string;
+  updatedAt: string;
+}
+
+export type SkillEvaluationStore = Record<string, SkillEvaluationRecord>;
+
 export interface AdminDashboardProps {
   currentUser: UserProfile | null;
   currentUserActivity: ActivityRecord;

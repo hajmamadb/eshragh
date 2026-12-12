@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   Bot,
   Bug,
   CheckSquare,
@@ -33,7 +34,10 @@ import {
   loadAdminReviewStore,
   saveAdminReviewStore,
 } from '../../services/admin.service';
-import { fetchAdminDossiersFromDb } from '../../services/state-sync.service';
+import {
+  fetchAdminDossiersFromDb,
+  fetchSkillEvaluationsFromDb,
+} from '../../services/state-sync.service';
 import {
   emitGamificationEvent,
   getGamificationUserId,
@@ -47,11 +51,14 @@ import {
   AdminVerificationItem,
   AdminVerificationStage,
   AdminVerificationStatus,
+  SkillEvaluationRecord,
+  SkillEvaluationStore,
 } from '../../types/admin';
 import { AdminSectionKey } from '../../lib/routes';
 import { fetchFeedbackReports } from '../../services/feedback.service';
 import { AdminInspectorPanel } from './AdminInspectorPanel';
 import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
+import { EvaluationAdminWorkspace } from './EvaluationAdminWorkspace';
 import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
@@ -110,6 +117,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
     loadAdminReviewStore()
   );
   const [dbUsers, setDbUsers] = useState<DbUserActivityPair[]>([]);
+  const [evaluationStore, setEvaluationStore] = useState<SkillEvaluationStore>({});
   const [adminSection, setAdminSectionState] = useState<AdminSectionKey>(
     initialSection || 'verification'
   );
@@ -130,6 +138,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           return merged;
         });
       }
+    });
+    void fetchSkillEvaluationsFromDb().then((evals) => {
+      setEvaluationStore(evals || {});
     });
   };
 
@@ -182,6 +193,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
     () => dossiers.flatMap((d) => d.items),
     [dossiers]
   );
+
+  const allSkillItems = useMemo(
+    () => allItems.filter((i) => i.stage === 'skills'),
+    [allItems]
+  );
+
+  const verifiedSkillsCount = useMemo(
+    () => allSkillItems.filter((i) => i.status === 'verified').length,
+    [allSkillItems]
+  );
+
+  const pendingEvaluationCount = useMemo(
+    () =>
+      allSkillItems.filter(
+        (i) =>
+          i.status === 'verified' &&
+          (!evaluationStore[i.id] || evaluationStore[i.id].grade === 'pending')
+      ).length,
+    [allSkillItems, evaluationStore]
+  );
+
+  const handleEvaluationUpdated = (itemId: string, record: SkillEvaluationRecord) => {
+    setEvaluationStore((prev) => ({ ...prev, [itemId]: record }));
+  };
 
   const provinces = useMemo(() => {
     const set = new Set<string>();
@@ -344,12 +379,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
     }
 
     if (!silent) {
+      const stage2Hint =
+        target.stage === 'skills' && nextStatus === 'verified'
+          ? ' · به میز ارزیابی و سطح‌بندی (مرحله ۲) منتقل شد'
+          : '';
       onNotify(
         'success',
         `وضعیت «${target.title}» ثبت شد`,
         `وضعیت جدید: ${getAdminStatusLabel(nextStatus)}${
           trimmedNote ? ' · همراه با یادداشت کارشناس' : ''
-        }`
+        }${stage2Hint}`
       );
     }
   };
@@ -499,7 +538,48 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <ShieldCheck className="h-4 w-4 shrink-0" />
-            <span>میز احراز و ارزیابی</span>
+            <span>میز احراز (مرحله ۱)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAdminSection('evaluation');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'evaluation'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Award
+                className={`h-4 w-4 shrink-0 ${
+                  adminSection === 'evaluation' ? 'text-brand-gold-light' : 'text-emerald-600'
+                }`}
+              />
+              <span className="truncate">میز ارزیابی و سطح‌بندی (مرحله ۲)</span>
+            </span>
+            {(pendingEvaluationCount > 0 || verifiedSkillsCount > 0) && (
+              <span
+                title={
+                  pendingEvaluationCount > 0
+                    ? 'مهارت احرازشده در انتظار سطح‌بندی'
+                    : 'تعداد مهارت‌های احرازشده'
+                }
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                  adminSection === 'evaluation'
+                    ? 'bg-white/20 text-white'
+                    : pendingEvaluationCount > 0
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {toPersianDigits(
+                  pendingEvaluationCount > 0 ? pendingEvaluationCount : verifiedSkillsCount
+                )}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -788,7 +868,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 <span className="hidden sm:inline whitespace-nowrap">داشبورد مدیریت</span>
                 <span aria-hidden="true" className="hidden sm:inline">/</span>
                 <h1 className="text-sm sm:text-base font-bold text-brand-primary truncate">
-                  {adminSection === 'users'
+                  {adminSection === 'evaluation'
+                    ? 'میز ارزیابی و سطح‌بندی مهارت‌ها (الف · ب · ج · د)'
+                    : adminSection === 'users'
                     ? 'لیست کاربران ثبت‌شده در دیتابیس'
                     : adminSection === 'gamification'
                     ? 'مدیریت جامع گیمیفیکیشن و موتور قوانین'
@@ -807,6 +889,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Quick Stage 2 Evaluation Desk Toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                setAdminSection(adminSection === 'evaluation' ? 'verification' : 'evaluation')
+              }
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition-colors whitespace-nowrap"
+            >
+              <Award className="h-4 w-4 shrink-0 text-emerald-700" />
+              <span className="hidden sm:inline">
+                {adminSection === 'evaluation' ? 'میز احراز (مرحله ۱)' : 'میز ارزیابی (مرحله ۲)'}
+              </span>
+              {pendingEvaluationCount > 0 && adminSection !== 'evaluation' && (
+                <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] text-white tabular-nums">
+                  {toPersianDigits(pendingEvaluationCount)}
+                </span>
+              )}
+            </button>
+
             {/* Quick Section Toggle */}
             <button
               type="button"
@@ -938,7 +1039,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           data-eshragh-section={`admin-section-${adminSection}`}
           className="flex-1 p-4 sm:p-5 lg:p-6 space-y-5"
         >
-          {adminSection === 'users' ? (
+          {adminSection === 'evaluation' ? (
+            <EvaluationAdminWorkspace
+              allSkillItems={allSkillItems}
+              evaluations={evaluationStore}
+              reviewerName={reviewerName}
+              onEvaluationUpdated={handleEvaluationUpdated}
+              onJumpToVerification={() => {
+                setStageFilter('skills');
+                setStatusFilter('all');
+                setAdminSection('verification');
+              }}
+              onNotify={onNotify}
+            />
+          ) : adminSection === 'users' ? (
             <UsersAdminWorkspace
               onNotify={onNotify}
               onUsersMutated={reloadDbDossiers}

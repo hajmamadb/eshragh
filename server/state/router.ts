@@ -7,15 +7,17 @@ export function createStateRouter(): express.Router {
   const router = express.Router();
   const db = getCoreDatabase();
 
-  // Global state hydration: registered users directory, admin reviews, custom role bank
+  // Global state hydration: registered users directory, admin reviews, skill evaluations, custom role bank
   router.get('/global', (_req, res) => {
     try {
       const registeredUsers = db.listRegisteredUsers();
       const adminReviews = db.getAdminReviews();
+      const skillEvaluations = db.getSkillEvaluations();
       const customRoleBank = db.getGlobalStateKey('custom_role_bank');
       res.json({
         registeredUsers,
         adminReviews,
+        skillEvaluations,
         customRoleBank,
         syncedAt: new Date().toISOString(),
       });
@@ -170,6 +172,56 @@ export function createStateRouter(): express.Router {
           error instanceof Error
             ? error.message
             : 'خطا در دریافت لیست کاربران از دیتابیس.',
+      });
+    }
+  });
+
+  // Stage 2: Skill Evaluations & Grading (A / B / C / D) straight from SQLite
+  router.get('/admin/evaluations', (_req, res) => {
+    try {
+      const evaluations = db.getSkillEvaluations();
+      return res.json({
+        evaluations,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در دریافت سطح‌بندی مهارت‌ها از دیتابیس.',
+      });
+    }
+  });
+
+  router.put('/admin/evaluations/:itemId', (req, res) => {
+    try {
+      const itemId = decodeURIComponent(req.params.itemId || '').trim();
+      const body = (req.body || {}) as {
+        userId?: string;
+        userPhone?: string;
+        skillName?: string;
+        activityTitle?: string;
+        grade?: string;
+        scorePercent?: number | null;
+        criteriaScores?: Record<string, number>;
+        evaluatorNote?: string;
+        evaluatedBy?: string;
+      };
+      if (!itemId || !body.grade) {
+        return res.status(400).json({ error: 'شناسه مهارت و سطح ارزیابی الزامی است.' });
+      }
+      const evaluation = db.upsertSkillEvaluation(itemId, {
+        ...body,
+        grade: body.grade,
+      });
+      return res.json({ ok: true, evaluation });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در ذخیره ارزیابی و سطح‌بندی مهارت در دیتابیس.',
       });
     }
   });

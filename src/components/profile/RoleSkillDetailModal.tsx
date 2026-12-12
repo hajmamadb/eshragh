@@ -1,7 +1,9 @@
-import React from 'react';
-import { Award, BarChart3, ChevronLeft, FileText, Info, Layers, X } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Award, BarChart3, ChevronLeft, FileText, Info, Layers, ShieldCheck, X, XCircle } from 'lucide-react';
 import { D4StatusChip, D4StatusVariant } from '../ui/StatusBadge';
 import { toPersianDigits } from '../../lib/normalization';
+import { getCachedSkillEvaluations } from '../../services/state-sync.service';
+import { SkillEvaluationRecord } from '../../types/admin';
 import {
   ResolvedUserRoleSkill,
   RoleSkillProficiencyTier,
@@ -67,6 +69,60 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
   const { catalogEntry } = roleSkill;
   const chipVariant = VERIFICATION_TO_D4[roleSkill.verificationStatus];
 
+  const officialEvaluation = useMemo<SkillEvaluationRecord | null>(() => {
+    const store = getCachedSkillEvaluations();
+    const targetName = roleSkill.displayName.trim().toLowerCase();
+    const relatedTitles = new Set(
+      roleSkill.relatedActivities.map((a) => a.title.trim().toLowerCase())
+    );
+    const matches = Object.values(store).filter((rec) => {
+      if (!rec || rec.grade === 'pending') return false;
+      const recSkill = (rec.skillName || '').trim().toLowerCase();
+      if (recSkill !== targetName) return false;
+      if (relatedTitles.size > 0 && rec.activityTitle) {
+        return relatedTitles.has(rec.activityTitle.trim().toLowerCase());
+      }
+      return true;
+    });
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''));
+    return matches[0];
+  }, [roleSkill.displayName, roleSkill.relatedActivities]);
+
+  const gradeDisplay = useMemo(() => {
+    if (!officialEvaluation || officialEvaluation.grade === 'pending') return null;
+    const map: Record<
+      'A' | 'B' | 'C' | 'D',
+      { label: string; short: string; cls: string; barLevel: number }
+    > = {
+      A: {
+        label: 'سطح الف (ممتاز)',
+        short: 'الف',
+        cls: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+        barLevel: 4,
+      },
+      B: {
+        label: 'سطح ب (پیشرفته)',
+        short: 'ب',
+        cls: 'border-sky-300 bg-sky-50 text-sky-800',
+        barLevel: 3,
+      },
+      C: {
+        label: 'سطح ج (پایه)',
+        short: 'ج',
+        cls: 'border-amber-300 bg-amber-50 text-amber-900',
+        barLevel: 2,
+      },
+      D: {
+        label: 'سطح د (رد شده در ارزیابی)',
+        short: 'د',
+        cls: 'border-rose-300 bg-rose-50 text-rose-800',
+        barLevel: 1,
+      },
+    };
+    return map[officialEvaluation.grade];
+  }, [officialEvaluation]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-brand-primary/45 p-3 backdrop-blur-xs sm:items-center"
@@ -88,8 +144,20 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
             <h3 className="text-base font-bold text-brand-primary leading-snug">
               {roleSkill.displayName}
             </h3>
-            <div>
+            <div className="flex flex-wrap items-center gap-1.5">
               <D4StatusChip status={chipVariant} label={roleSkill.verificationLabel} compact />
+              {gradeDisplay && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-[8px] border px-2 py-0.5 text-[11px] font-extrabold ${gradeDisplay.cls}`}
+                >
+                  {officialEvaluation?.grade === 'D' ? (
+                    <XCircle className="h-3.5 w-3.5" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  )}
+                  <span>ارزیابی رسمی: {gradeDisplay.label}</span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -178,10 +246,27 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
                   })}
                 </div>
 
-                {currentLevel.isDefaultEstimate && (
-                  <div className="text-[10px] font-normal text-status-gray">
-                    سطح‌بندی پیش‌فرض (پس از فعال‌سازی امتیازدهی رسمی سامانه به‌روزرسانی می‌شود)
+                {officialEvaluation && gradeDisplay ? (
+                  <div className={`rounded-[10px] border p-2.5 text-[11px] space-y-1 ${gradeDisplay.cls}`}>
+                    <div className="flex items-center justify-between gap-2 font-extrabold">
+                      <span>سطح رسمی ثبت‌شده در میز ارزیابی: {gradeDisplay.label}</span>
+                      {officialEvaluation.scorePercent !== null &&
+                        officialEvaluation.scorePercent !== undefined && (
+                          <span className="tabular-nums">
+                            امتیاز: {toPersianDigits(officialEvaluation.scorePercent)} / ۱۰۰
+                          </span>
+                        )}
+                    </div>
+                    {officialEvaluation.evaluatorNote && (
+                      <p className="leading-5 opacity-95">{officialEvaluation.evaluatorNote}</p>
+                    )}
                   </div>
+                ) : (
+                  currentLevel.isDefaultEstimate && (
+                    <div className="text-[10px] font-normal text-status-gray">
+                      سطح‌بندی پیش‌فرض (پس از ارزیابی رسمی در میز ارزیابی، سطح الف/ب/ج ثبت می‌شود)
+                    </div>
+                  )
                 )}
               </div>
             </div>

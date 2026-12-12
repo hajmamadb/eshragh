@@ -285,6 +285,27 @@ export class EshraghCoreDatabase {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS skill_evaluations_store (
+        item_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT '',
+        user_phone TEXT NOT NULL DEFAULT '',
+        skill_name TEXT NOT NULL DEFAULT '',
+        activity_title TEXT NOT NULL DEFAULT '',
+        grade TEXT NOT NULL DEFAULT 'pending',
+        score_percent INTEGER,
+        criteria_scores_json TEXT NOT NULL DEFAULT '{}',
+        evaluator_note TEXT NOT NULL DEFAULT '',
+        evaluated_by TEXT NOT NULL DEFAULT 'ارزیاب سامانه',
+        history_json TEXT NOT NULL DEFAULT '[]',
+        evaluated_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_skill_evaluations_grade
+        ON skill_evaluations_store (grade);
+      CREATE INDEX IF NOT EXISTS idx_skill_evaluations_user
+        ON skill_evaluations_store (user_id);
+
       CREATE TABLE IF NOT EXISTS global_app_state (
         state_key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL DEFAULT '{}',
@@ -1372,6 +1393,174 @@ export class EshraghCoreDatabase {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  public getSkillEvaluations(): Record<string, Record<string, unknown>> {
+    const rows = this.db
+      .prepare('SELECT * FROM skill_evaluations_store ORDER BY updated_at DESC')
+      .all() as Array<Record<string, unknown>>;
+    const store: Record<string, Record<string, unknown>> = {};
+    for (const r of rows) {
+      const itemId = String(r.item_id || '');
+      if (!itemId) continue;
+      store[itemId] = {
+        itemId,
+        userId: String(r.user_id || ''),
+        userPhone: String(r.user_phone || ''),
+        skillName: String(r.skill_name || ''),
+        activityTitle: String(r.activity_title || ''),
+        grade: String(r.grade || 'pending'),
+        scorePercent:
+          r.score_percent !== null && r.score_percent !== undefined
+            ? Number(r.score_percent)
+            : null,
+        criteriaScores:
+          this.safeJsonParse<Record<string, number>>(r.criteria_scores_json) || {
+            outputQuality: 0,
+            consistency: 0,
+            audienceImpact: 0,
+            evidenceDepth: 0,
+          },
+        evaluatorNote: String(r.evaluator_note || ''),
+        evaluatedBy: String(r.evaluated_by || 'ارزیاب سامانه'),
+        history: this.safeJsonParse<unknown[]>(r.history_json) || [],
+        evaluatedAt: String(r.evaluated_at || ''),
+        updatedAt: String(r.updated_at || ''),
+      };
+    }
+    return store;
+  }
+
+  public upsertSkillEvaluation(
+    itemId: string,
+    payload: {
+      userId?: string;
+      userPhone?: string;
+      skillName?: string;
+      activityTitle?: string;
+      grade: string;
+      scorePercent?: number | null;
+      criteriaScores?: Record<string, number>;
+      evaluatorNote?: string;
+      evaluatedBy?: string;
+    }
+  ): Record<string, unknown> {
+    const cleanId = String(itemId || '').trim().slice(0, 220);
+    if (!cleanId) {
+      throw new Error('شناسه مهارت برای ثبت ارزیابی معتبر نیست.');
+    }
+    const validGrades = new Set(['A', 'B', 'C', 'D', 'pending']);
+    const grade = validGrades.has(payload.grade) ? payload.grade : 'pending';
+    const scorePercent =
+      typeof payload.scorePercent === 'number' && Number.isFinite(payload.scorePercent)
+        ? Math.max(0, Math.min(100, Math.round(payload.scorePercent)))
+        : null;
+    const evaluatorNote = String(payload.evaluatorNote || '').trim().slice(0, 2000);
+    const evaluatedBy = String(payload.evaluatedBy || 'ارزیاب سامانه اشراق')
+      .trim()
+      .slice(0, 100);
+    const now = new Date().toISOString();
+
+    const existingRow = this.db
+      .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
+      .get(cleanId) as Record<string, unknown> | undefined;
+
+    const prevGrade = existingRow ? String(existingRow.grade || 'pending') : undefined;
+    const prevHistory = existingRow
+      ? this.safeJsonParse<Array<Record<string, unknown>>>(existingRow.history_json) || []
+      : [];
+
+    const gradeLabelFa =
+      grade === 'A'
+        ? 'سطح الف (ممتاز)'
+        : grade === 'B'
+        ? 'سطح ب (توانمند)'
+        : grade === 'C'
+        ? 'سطح ج (پایه)'
+        : grade === 'D'
+        ? 'سطح د (رد شده)'
+        : 'در انتظار سطح‌بندی';
+
+    const newHistoryEntry = {
+      id: `evh-${crypto.randomUUID().slice(0, 10)}`,
+      fromGrade: prevGrade,
+      toGrade: grade,
+      scorePercent,
+      note: evaluatorNote || `تعیین سطح مهارتی به «${gradeLabelFa}»`,
+      evaluatedBy,
+      createdAt: now,
+    };
+    const nextHistory = [newHistoryEntry, ...prevHistory].slice(0, 25);
+
+    const criteria = payload.criteriaScores || {
+      outputQuality: 0,
+      consistency: 0,
+      audienceImpact: 0,
+      evidenceDepth: 0,
+    };
+
+    const userId = String(payload.userId || existingRow?.user_id || '').slice(0, 100);
+    const userPhone = String(payload.userPhone || existingRow?.user_phone || '').slice(0, 40);
+    const skillName = String(payload.skillName || existingRow?.skill_name || '').slice(0, 160);
+    const activityTitle = String(
+      payload.activityTitle || existingRow?.activity_title || ''
+    ).slice(0, 200);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO skill_evaluations_store (
+            item_id, user_id, user_phone, skill_name, activity_title,
+            grade, score_percent, criteria_scores_json, evaluator_note,
+            evaluated_by, history_json, evaluated_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(item_id) DO UPDATE SET
+            user_id = CASE WHEN excluded.user_id != '' THEN excluded.user_id ELSE skill_evaluations_store.user_id END,
+            user_phone = CASE WHEN excluded.user_phone != '' THEN excluded.user_phone ELSE skill_evaluations_store.user_phone END,
+            skill_name = CASE WHEN excluded.skill_name != '' THEN excluded.skill_name ELSE skill_evaluations_store.skill_name END,
+            activity_title = CASE WHEN excluded.activity_title != '' THEN excluded.activity_title ELSE skill_evaluations_store.activity_title END,
+            grade = excluded.grade,
+            score_percent = excluded.score_percent,
+            criteria_scores_json = excluded.criteria_scores_json,
+            evaluator_note = excluded.evaluator_note,
+            evaluated_by = excluded.evaluated_by,
+            history_json = excluded.history_json,
+            evaluated_at = excluded.evaluated_at,
+            updated_at = excluded.updated_at`
+        )
+        .run(
+          cleanId,
+          userId,
+          userPhone,
+          skillName,
+          activityTitle,
+          grade,
+          scorePercent,
+          JSON.stringify(criteria),
+          evaluatorNote,
+          evaluatedBy,
+          JSON.stringify(nextHistory).slice(0, 64_000),
+          now,
+          now
+        );
+
+      this.logAudit(
+        'skill_evaluation',
+        cleanId,
+        'evaluated',
+        evaluatedBy,
+        `سطح‌بندی مهارت «${skillName || cleanId}» ← ${gradeLabelFa}`,
+        { userId, userPhone, grade, scorePercent }
+      );
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return this.getSkillEvaluations()[cleanId];
   }
 
   public getGlobalStateKey<T = unknown>(stateKey: string): T | null {

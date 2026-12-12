@@ -9,7 +9,13 @@ import {
   writeStorage,
 } from '../lib/storage';
 import { ActivityRecord } from '../types/activity';
-import { AdminReviewStore } from '../types/admin';
+import {
+  AdminReviewStore,
+  SkillEvaluationCriteriaScores,
+  SkillEvaluationGrade,
+  SkillEvaluationRecord,
+  SkillEvaluationStore,
+} from '../types/admin';
 import { AuthSession, UserProfile } from '../types/user';
 
 type ScopedDomainField =
@@ -51,6 +57,11 @@ let pendingCustomRoleBank: unknown = undefined;
 let customRoleBankTimer: number | null = null;
 
 let syncInitialized = false;
+let cachedSkillEvaluations: SkillEvaluationStore = {};
+
+export function getCachedSkillEvaluations(): SkillEvaluationStore {
+  return cachedSkillEvaluations;
+}
 
 function getOrCreatePendingAccount(scopeKey: string): PendingAccountPatch {
   let entry = pendingAccountPatches.get(scopeKey);
@@ -257,6 +268,7 @@ export interface RemoteAccountStateResponse {
 export interface GlobalStateResponse {
   registeredUsers: Array<{ profile: UserProfile; passwordMock: string }>;
   adminReviews: AdminReviewStore;
+  skillEvaluations?: SkillEvaluationStore;
   customRoleBank: unknown;
   syncedAt: string;
 }
@@ -336,6 +348,11 @@ export async function hydrateGlobalStateFromDb(): Promise<GlobalStateResponse | 
           skipRemoteSync: true,
         });
       }
+    }
+
+    // 4. Hydrate in-memory cache of official Stage-2 skill evaluations
+    if (data.skillEvaluations && typeof data.skillEvaluations === 'object') {
+      cachedSkillEvaluations = data.skillEvaluations;
     }
 
     return data;
@@ -651,5 +668,59 @@ export async function deleteAdminUserFromDb(scopeKey: string): Promise<boolean> 
     return response.ok;
   } catch {
     return false;
+  }
+}
+
+export async function fetchSkillEvaluationsFromDb(): Promise<SkillEvaluationStore> {
+  try {
+    const response = await fetch('/api/state/admin/evaluations', { cache: 'no-store' });
+    if (!response.ok) return cachedSkillEvaluations;
+    const data = (await response.json()) as { evaluations?: SkillEvaluationStore };
+    if (data.evaluations && typeof data.evaluations === 'object') {
+      cachedSkillEvaluations = data.evaluations;
+    }
+    return cachedSkillEvaluations;
+  } catch {
+    return cachedSkillEvaluations;
+  }
+}
+
+export interface SaveSkillEvaluationPayload {
+  userId?: string;
+  userPhone?: string;
+  skillName?: string;
+  activityTitle?: string;
+  grade: SkillEvaluationGrade;
+  scorePercent?: number | null;
+  criteriaScores?: SkillEvaluationCriteriaScores;
+  evaluatorNote?: string;
+  evaluatedBy?: string;
+}
+
+export async function saveSkillEvaluationToDb(
+  itemId: string,
+  payload: SaveSkillEvaluationPayload
+): Promise<SkillEvaluationRecord | null> {
+  try {
+    const response = await fetch(
+      `/api/state/admin/evaluations/${encodeURIComponent(itemId)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!response.ok) return null;
+    const data = (await response.json()) as { ok?: boolean; evaluation?: SkillEvaluationRecord };
+    if (data.evaluation) {
+      cachedSkillEvaluations = {
+        ...cachedSkillEvaluations,
+        [itemId]: data.evaluation,
+      };
+      return data.evaluation;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
