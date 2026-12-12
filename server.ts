@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -44,6 +45,34 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.get('/api/app-version', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const infoPath = path.resolve(__dirname, 'dist', 'build-info.json');
+    const info = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
+      buildId?: unknown;
+    };
+    if (
+      typeof info.buildId !== 'string' ||
+      !/^[A-Za-z0-9._-]{1,128}$/.test(info.buildId)
+    ) {
+      throw new Error('Build metadata is invalid.');
+    }
+    res.json({ buildId: info.buildId });
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'production') {
+      res.json({
+        buildId: process.env.GITHUB_SHA || process.env.BUILD_ID || 'development',
+      });
+      return;
+    }
+    console.error(
+      'Application build metadata could not be loaded.',
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    res.status(503).json({ ok: false });
+  }
+});
 app.use(
   '/api/diagnostics',
   express.json({ limit: '4kb' }),

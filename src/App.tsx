@@ -8,6 +8,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
 import {
+  formatPwaBuildId,
+  getPwaState,
+  subscribePwaState,
+} from './lib/pwa';
+import {
   MobileAppShell,
   MobileNavTab,
 } from './components/navigation/MobileAppShell';
@@ -219,6 +224,64 @@ export default function App() {
     },
     []
   );
+
+  useEffect(() => {
+    const noticeStorageKey = 'eshragh_pwa_update_notice_target';
+    let lastNotifiedTarget: string | null = null;
+    const readPendingTarget = (): string | null => {
+      try {
+        return window.sessionStorage.getItem(noticeStorageKey);
+      } catch (error) {
+        reportDiagnosticEvent('pwa.update.notice.storage.failed', {
+          errorName: error instanceof Error ? error.name : 'StorageError',
+        });
+        return null;
+      }
+    };
+    const setPendingTarget = (buildId: string | null): void => {
+      try {
+        if (buildId) window.sessionStorage.setItem(noticeStorageKey, buildId);
+        else window.sessionStorage.removeItem(noticeStorageKey);
+      } catch (error) {
+        reportDiagnosticEvent('pwa.update.notice.storage.failed', {
+          errorName: error instanceof Error ? error.name : 'StorageError',
+        });
+      }
+    };
+    const checkForUpdateNotice = () => {
+      const state = getPwaState();
+      const pendingTarget = readPendingTarget();
+      if (state.versionStatus === 'update-available' && state.serverBuildId) {
+        if (
+          pendingTarget === state.serverBuildId ||
+          lastNotifiedTarget === state.serverBuildId
+        ) {
+          return;
+        }
+        lastNotifiedTarget = state.serverBuildId;
+        setPendingTarget(state.serverBuildId);
+        pushToast(
+          'info',
+          'نسخه جدید اشراق در دسترس است',
+          `نسخه فعلی ${formatPwaBuildId(state.currentBuildId)} است؛ نسخه سرور ${formatPwaBuildId(state.serverBuildId)} دریافت می‌شود.`
+        );
+        return;
+      }
+      if (state.versionStatus === 'current' && pendingTarget) {
+        setPendingTarget(null);
+        if (pendingTarget === state.currentBuildId) {
+          pushToast(
+            'success',
+            'اشراق به‌روزرسانی شد',
+            `نسخه ${formatPwaBuildId(state.currentBuildId)} فعال است.`
+          );
+        }
+      }
+    };
+
+    checkForUpdateNotice();
+    return subscribePwaState(checkForUpdateNotice);
+  }, [pushToast]);
 
   // Sync canonical exact URL for every page and admin section
   useEffect(() => {

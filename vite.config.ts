@@ -4,9 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
   const buildId =
-    process.env.GITHUB_SHA || process.env.BUILD_ID || Date.now().toString(36);
+    process.env.GITHUB_SHA ||
+    process.env.BUILD_ID ||
+    (mode === 'production' ? Date.now().toString(36) : 'development');
 
   return {
     define: {
@@ -21,6 +23,13 @@ export default defineConfig(() => {
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'build-info.json',
+            source: JSON.stringify({ buildId }),
+          });
+        },
         closeBundle(error?: Error): void {
           if (error) {
             return;

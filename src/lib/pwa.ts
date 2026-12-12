@@ -12,6 +12,9 @@ export interface PwaInstallState {
   isInstalled: boolean;
   isIos: boolean;
   isSwReady: boolean;
+  currentBuildId: string;
+  serverBuildId: string | null;
+  versionStatus: 'checking' | 'current' | 'update-available' | 'error';
 }
 
 const DISMISS_STORAGE_KEY = 'eshragh_pwa_banner_dismissed_until';
@@ -19,6 +22,7 @@ const DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let initialized = false;
+let versionCheckPromise: Promise<void> | null = null;
 let currentState: PwaInstallState = computeInitialState();
 const listeners = new Set<() => void>();
 
@@ -48,6 +52,9 @@ function computeInitialState(): PwaInstallState {
     isInstalled: standalone,
     isIos: detectIos(),
     isSwReady: false,
+    currentBuildId: __APP_BUILD_ID__,
+    serverBuildId: null,
+    versionStatus: 'checking',
   };
 }
 
@@ -70,11 +77,64 @@ export function getPwaState(): PwaInstallState {
   return currentState;
 }
 
+export function formatPwaBuildId(buildId: string): string {
+  return buildId.length > 12 ? `${buildId.slice(0, 8)}…` : buildId;
+}
+
 export function subscribePwaState(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
+}
+
+export function checkForServerBuild(): Promise<void> {
+  if (versionCheckPromise) return versionCheckPromise;
+  reportDiagnosticEvent('pwa.version.check.started', {
+    route: '/api/app-version',
+  });
+
+  const check = (async () => {
+    let httpStatus: number | undefined;
+    try {
+      const response = await fetch('/api/app-version', {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      httpStatus = response.status;
+      if (!response.ok) throw new Error('Version endpoint request failed.');
+      const result = (await response.json()) as { buildId?: unknown };
+      if (
+        typeof result.buildId !== 'string' ||
+        !/^[A-Za-z0-9._-]{1,128}$/.test(result.buildId)
+      ) {
+        throw new Error('Version endpoint response is invalid.');
+      }
+
+      updateState({
+        serverBuildId: result.buildId,
+        versionStatus:
+          result.buildId === __APP_BUILD_ID__ ? 'current' : 'update-available',
+      });
+      reportDiagnosticEvent('pwa.version.check.succeeded', {
+        route: '/api/app-version',
+        httpStatus,
+      });
+    } catch (error) {
+      updateState({ serverBuildId: null, versionStatus: 'error' });
+      reportDiagnosticEvent('pwa.version.check.failed', {
+        route: '/api/app-version',
+        httpStatus,
+        errorName: error instanceof Error ? error.name : 'VersionCheckError',
+      });
+    }
+  })();
+
+  versionCheckPromise = check.finally(() => {
+    versionCheckPromise = null;
+  });
+  return versionCheckPromise;
 }
 
 export function isPwaBannerDismissed(): boolean {
@@ -107,6 +167,7 @@ export function initPwaSupport(): void {
     isInstalled: detectStandalone(),
     isIos: detectIos(),
   });
+  void checkForServerBuild();
 
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
@@ -149,48 +210,54 @@ export function initPwaSupport(): void {
     });
 
     window.addEventListener('load', () => {
-      reportDiagnosticEvent('pwa.sw.register.started');
-      void navigator.serviceWorker
-        .register(`/sw.js?build=${encodeURIComponent(__APP_BUILD_ID__)}`, {
-          scope: '/',
-        })
-        .then((reg) => {
-          reportDiagnosticEvent('pwa.sw.register.succeeded');
-          updateState({ isSwReady: true });
-          reg.addEventListener('updatefound', () => {
-            reportDiagnosticEvent('pwa.update.found');
-            const nextWorker = reg.installing;
-            if (!nextWorker) return;
-            nextWorker.addEventListener('statechange', () => {
-              if (nextWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                nextWorker.postMessage({ type: 'SKIP_WAITING' });
-              }
+      void checkForServerBuild().then(() => {
+        reportDiagnosticEvent('pwa.sw.register.started');
+        void navigator.serviceWorker
+          .register(`/sw.js?build=${encodeURIComponent(__APP_BUILD_ID__)}`, {
+            scope: '/',
+          })
+          .then((reg) => {
+            reportDiagnosticEvent('pwa.sw.register.succeeded');
+            updateState({ isSwReady: true });
+            reg.addEventListener('updatefound', () => {
+              reportDiagnosticEvent('pwa.update.found');
+              const nextWorker = reg.installing;
+              if (!nextWorker) return;
+              nextWorker.addEventListener('statechange', () => {
+                if (
+                  nextWorker.state === 'installed' &&
+                  navigator.serviceWorker.controller
+                ) {
+                  nextWorker.postMessage({ type: 'SKIP_WAITING' });
+                }
+              });
+            });
+
+            const checkForUpdate = () => {
+              if (document.visibilityState !== 'visible') return;
+              void checkForServerBuild();
+              reportDiagnosticEvent('pwa.update.check.started');
+              void reg
+                .update()
+                .then(() => reportDiagnosticEvent('pwa.update.check.succeeded'))
+                .catch((error: unknown) => {
+                  console.error('PWA update check failed.', error);
+                  reportDiagnosticEvent('pwa.update.check.failed', {
+                    errorName: error instanceof Error ? error.name : 'UpdateError',
+                  });
+                });
+            };
+            window.addEventListener('focus', checkForUpdate);
+            document.addEventListener('visibilitychange', checkForUpdate);
+            window.setInterval(checkForUpdate, 15 * 60 * 1000);
+          })
+          .catch((error: unknown) => {
+            console.error('PWA service worker registration failed.', error);
+            reportDiagnosticEvent('pwa.sw.register.failed', {
+              errorName: error instanceof Error ? error.name : 'ServiceWorkerError',
             });
           });
-
-          const checkForUpdate = () => {
-            if (document.visibilityState !== 'visible') return;
-            reportDiagnosticEvent('pwa.update.check.started');
-            void reg
-              .update()
-              .then(() => reportDiagnosticEvent('pwa.update.check.succeeded'))
-              .catch((error: unknown) => {
-                console.error('PWA update check failed.', error);
-                reportDiagnosticEvent('pwa.update.check.failed', {
-                  errorName: error instanceof Error ? error.name : 'UpdateError',
-                });
-              });
-          };
-          window.addEventListener('focus', checkForUpdate);
-          document.addEventListener('visibilitychange', checkForUpdate);
-          window.setInterval(checkForUpdate, 15 * 60 * 1000);
-        })
-        .catch((error: unknown) => {
-          console.error('PWA service worker registration failed.', error);
-          reportDiagnosticEvent('pwa.sw.register.failed', {
-            errorName: error instanceof Error ? error.name : 'ServiceWorkerError',
-          });
-        });
+      });
     });
   } else {
     reportDiagnosticEvent('pwa.sw.unsupported');

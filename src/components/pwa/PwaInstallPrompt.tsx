@@ -1,7 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, PlusSquare, Share, Smartphone, X } from 'lucide-react';
 import {
+  CheckCircle2,
+  Download,
+  PlusSquare,
+  RefreshCw,
+  Share,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import {
+  checkForServerBuild,
   dismissPwaBanner,
+  formatPwaBuildId,
   getPwaState,
   isPwaBannerDismissed,
   promptPwaInstall,
@@ -199,6 +209,19 @@ export const PwaSettingsInstallRow: React.FC<{
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
 
   const handleClick = async () => {
+    if (pwa.versionStatus === 'error') {
+      void checkForServerBuild();
+      onNotify?.('info', 'در حال بررسی دوباره نسخه سرور');
+      return;
+    }
+    if (pwa.versionStatus === 'update-available') {
+      onNotify?.(
+        'info',
+        'نسخه جدید در حال دریافت است',
+        'پس از تکمیل دریافت، برنامه به‌صورت خودکار بازآوری می‌شود.'
+      );
+      return;
+    }
     if (pwa.isStandalone || pwa.isInstalled) {
       onNotify?.('info', 'اپلیکیشن اشراق قبلاً نصب شده است');
       return;
@@ -226,6 +249,7 @@ export const PwaSettingsInstallRow: React.FC<{
       <button
         type="button"
         onClick={() => void handleClick()}
+        aria-label="بررسی نسخه و نصب اپلیکیشن اشراق"
         className="flex w-full items-center justify-between gap-3 rounded-[12px] bg-[#F4F4F7] px-3.5 py-3 text-right hover:bg-[#ECEEF6] transition-colors"
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -238,18 +262,46 @@ export const PwaSettingsInstallRow: React.FC<{
           </span>
           <div className="min-w-0">
             <div className="text-xs font-extrabold text-[#111322]">
-              {pwa.isStandalone || pwa.isInstalled
-                ? 'اپلیکیشن اشراق نصب شده است'
-                : 'نصب نسخه اپلیکیشن (PWA)'}
+              نسخه فعلی نرم‌افزار:{' '}
+              <bdi dir="ltr">{formatPwaBuildId(pwa.currentBuildId)}</bdi>
             </div>
             <div className="text-[11px] text-[#6C7182] truncate">
-              {pwa.isStandalone || pwa.isInstalled
-                ? 'در حال اجرا در حالت تمام‌صفحه وب‌اپلیکیشن'
-                : 'افزودن به صفحه اصلی موبایل یا دسکتاپ با یک لمس'}
+              {pwa.serverBuildId ? (
+                <>
+                  {pwa.versionStatus === 'update-available'
+                    ? 'نسخه سرور برای به‌روزرسانی: '
+                    : 'نسخه سرور: '}
+                  <bdi dir="ltr">{formatPwaBuildId(pwa.serverBuildId)}</bdi>
+                </>
+              ) : pwa.versionStatus === 'error' ? (
+                'نسخه سرور دریافت نشد؛ برای تلاش دوباره لمس کنید'
+              ) : (
+                'در حال بررسی نسخه موجود روی سرور…'
+              )}
             </div>
           </div>
         </div>
-        {!(pwa.isStandalone || pwa.isInstalled) && (
+        {pwa.versionStatus === 'update-available' ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-[8px] bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">
+            به‌روزرسانی
+          </span>
+        ) : pwa.versionStatus === 'error' ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-[8px] bg-red-100 px-2.5 py-1 text-[11px] font-bold text-red-900">
+            <RefreshCw className="h-3 w-3" />
+            تلاش دوباره
+          </span>
+        ) : pwa.versionStatus === 'checking' &&
+          (pwa.isStandalone || pwa.isInstalled) ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-[8px] bg-ui-subtle px-2.5 py-1 text-[11px] font-bold text-status-gray">
+            در حال بررسی
+          </span>
+        ) : pwa.versionStatus === 'current' &&
+          (pwa.isStandalone || pwa.isInstalled) ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-[8px] bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-900">
+            <CheckCircle2 className="h-3 w-3" />
+            به‌روز
+          </span>
+        ) : (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-[8px] bg-[#080A4F] px-2.5 py-1 text-[11px] font-bold text-white">
             <Download className="h-3 w-3" />
             <span>نصب</span>
