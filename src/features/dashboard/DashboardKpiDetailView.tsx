@@ -68,7 +68,8 @@ export interface DashboardEnvItem {
   engagementPercent: number | null;
   growthStatus: {
     label: string;
-    variant: D4StatusVariant;
+    detail?: string;
+    d4: D4StatusVariant;
   };
 }
 
@@ -188,7 +189,7 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
         .then((snap) => {
           if (!active || !snap) return;
           const totalXp = (snap.pointLedger || [])
-            .filter((entry) => entry.userId === gamUserId && !entry.reversedAt)
+            .filter((entry) => entry.userId === gamUserId && entry.status === 'active')
             .reduce((acc, entry) => acc + (Number(entry.amount) || 0), 0);
           const badgesCount = (snap.userBadges || []).filter(
             (b) => b.userId === gamUserId && b.status === 'active'
@@ -522,7 +523,7 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                     {/* Growth Status + Engagement + Pulse */}
                     <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                       <D4StatusChip
-                        status={item.growthStatus.variant}
+                        status={item.growthStatus.d4}
                         label={`روند رشد: ${item.growthStatus.label}`}
                         compact
                       />
@@ -533,8 +534,10 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                         </span>
                       )}
                       {pulseLabel && (
-                        <span className="inline-flex items-center gap-1 rounded-[7px] border border-ui-border bg-ui-subtle px-2 py-0.5 font-medium text-status-gray">
-                          نبض فعالیت: {pulseLabel}
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-[7px] border border-ui-border bg-ui-subtle px-2 py-0.5 font-medium ${pulseLabel.toneClass}`}
+                        >
+                          نبض فعالیت: {pulseLabel.label}
                         </span>
                       )}
                     </div>
