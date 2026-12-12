@@ -353,15 +353,24 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
           );
         })()}
 
-        {/* Granting / Attribution Reason */}
+        {/* Granting / Attribution Reason + Official Evaluator Note from Evaluation Desk */}
         <div className="space-y-2">
           <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-primary">
             <Info className="h-4 w-4 text-brand-tertiary" />
             <span>دلیل اعطای این نقش-مهارت به کاربر</span>
           </div>
-          <p className="rounded-[12px] border border-brand-primary/15 bg-ui-primary-soft/55 p-3 text-xs font-normal leading-6 text-brand-text">
-            {roleSkill.reasonText}
-          </p>
+          <div className="rounded-[12px] border border-brand-primary/15 bg-ui-primary-soft/55 p-3 text-xs font-normal leading-6 text-brand-text space-y-2">
+            <p>{roleSkill.reasonText}</p>
+            {officialEvaluation?.evaluatorNote && (
+              <div className="border-t border-brand-primary/15 pt-2 space-y-1">
+                <div className="text-[11px] font-bold text-brand-primary">
+                  نظر ارزیاب (ثبت‌شده در میز ارزیابی)
+                  {officialEvaluation.evaluatedBy ? ` · ${officialEvaluation.evaluatedBy}` : ''}:
+                </div>
+                <p className="text-brand-text leading-6">{officialEvaluation.evaluatorNote}</p>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Related Clickable Activity Cards */}
