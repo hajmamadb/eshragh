@@ -386,6 +386,25 @@ export default function App() {
     scheduleCloudSync(session.user, saved);
   };
 
+  const handleUpdateUserProfile = (
+    patch: Partial<Pick<UserProfile, 'firstName' | 'lastName' | 'province'>>
+  ) => {
+    if (!session.user) return;
+    const updatedUser: UserProfile = {
+      ...session.user,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextSession: AuthSession = {
+      ...session,
+      user: updatedUser,
+    };
+    setSession(nextSession);
+    saveAuthSession(nextSession);
+    setRegisteredUserProfile(updatedUser);
+    scheduleCloudSync(updatedUser, activity);
+  };
+
   const handleSelectMobileTab = (tab: MobileNavTab) => {
     if (tab !== 'direct') {
       setIsInsideDirectChat(false);
@@ -561,6 +580,7 @@ export default function App() {
               user={session.user}
               activity={activity}
               onChangeActivity={handleChangeActivity}
+              onUpdateProfile={handleUpdateUserProfile}
               onNavigateToAddActivity={() => handleSelectMobileTab('activity')}
               onOpenGroupProfile={(groupName) => handleOpenGroupProfile(groupName, 'my-page')}
               onOpenDirect={() => handleOpenDirect()}

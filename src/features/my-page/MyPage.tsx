@@ -26,6 +26,7 @@ import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
 import { RoleSkillDetailModal } from '../../components/profile/RoleSkillDetailModal';
 import { OfficialOrgIcon } from '../../components/ui/EntityAvatar';
+import { IRAN_PROVINCES } from '../../data/activity-catalog';
 import { resolveGroupProfile } from '../../data/groups-catalog';
 import { getNormalizedMetricsHistory } from '../../lib/metrics-history';
 import { toPersianDigits } from '../../lib/normalization';
@@ -50,6 +51,9 @@ interface MyPageProps {
   user: UserProfile | null;
   activity: ActivityRecord;
   onChangeActivity: (next: ActivityRecord) => void;
+  onUpdateProfile?: (
+    patch: Partial<Pick<UserProfile, 'firstName' | 'lastName' | 'province'>>
+  ) => void;
   onNavigateToAddActivity: () => void;
   onOpenGroupProfile?: (groupName: string) => void;
   onOpenDirect?: () => void;
@@ -149,6 +153,7 @@ export const MyPage: React.FC<MyPageProps> = ({
   user,
   activity,
   onChangeActivity,
+  onUpdateProfile,
   onNavigateToAddActivity,
   onOpenGroupProfile,
   onOpenDirect,
@@ -207,6 +212,9 @@ export const MyPage: React.FC<MyPageProps> = ({
   const [reportNote, setReportNote] = useState('');
 
   // Edit profile sheet state
+  const [editFirstName, setEditFirstName] = useState(user?.firstName || '');
+  const [editLastName, setEditLastName] = useState(user?.lastName || '');
+  const [editProvince, setEditProvince] = useState(user?.province || '');
   const [editUsername, setEditUsername] = useState(social.username);
   const [editGroups, setEditGroups] = useState<string[]>(social.groups);
   const [newGroupInput, setNewGroupInput] = useState('');
@@ -359,18 +367,33 @@ export const MyPage: React.FC<MyPageProps> = ({
 
   const handleSaveProfileMeta = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanFirst = editFirstName.trim().slice(0, 60);
+    const cleanLast = editLastName.trim().slice(0, 60);
+    const cleanProvince = editProvince.trim().slice(0, 60);
+    if (!cleanFirst && !cleanLast) {
+      onNotify('error', 'لطفاً حداقل نام یا نام خانوادگی خود را وارد کنید');
+      return;
+    }
+
     const cleanUser = editUsername
       .trim()
       .replace(/^@+/, '')
       .replace(/[^A-Za-z0-9._-]/g, '')
       .slice(0, 32);
+
+    onUpdateProfile?.({
+      firstName: cleanFirst || user?.firstName || 'کاربر',
+      lastName: cleanLast,
+      province: cleanProvince,
+    });
+
     setSocial((prev) => ({
       ...prev,
       username: cleanUser || buildDefaultUsername(user),
       groups: editGroups,
     }));
     setActiveSheet(null);
-    onNotify('success', 'تنظیمات صفحه من ذخیره شد');
+    onNotify('success', 'نام و تنظیمات صفحه من با موفقیت در دیتابیس ذخیره شد');
   };
 
   const handleAddGroup = () => {
@@ -476,22 +499,41 @@ export const MyPage: React.FC<MyPageProps> = ({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-start justify-between gap-1.5">
               <div className="min-w-0">
-                <h2 className="text-base font-bold text-brand-primary truncate">
-                  {fullName}
-                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditFirstName(user?.firstName || '');
+                    setEditLastName(user?.lastName || '');
+                    setEditProvince(user?.province || '');
+                    setEditUsername(social.username);
+                    setEditGroups(social.groups);
+                    setActiveSheet('edit_profile');
+                  }}
+                  title="برای ویرایش نام و مشخصات کلیک کنید"
+                  className="group flex max-w-full items-center gap-1.5 text-start"
+                >
+                  <h2 className="text-base font-bold text-brand-primary truncate group-hover:underline">
+                    {fullName}
+                  </h2>
+                </button>
                 <div className="text-xs font-medium text-status-gray">
                   <bdi dir="ltr">@{social.username}</bdi>
+                  {user?.province ? ` · ${user.province}` : ''}
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={() => {
+                  setEditFirstName(user?.firstName || '');
+                  setEditLastName(user?.lastName || '');
+                  setEditProvince(user?.province || '');
                   setEditUsername(social.username);
                   setEditGroups(social.groups);
                   setActiveSheet('edit_profile');
                 }}
-                aria-label="ویرایش یوزرنیم و تشکل‌ها"
+                aria-label="ویرایش نام، یوزرنیم و تشکل‌ها"
+                title="ویرایش نام و تنظیمات صفحه من"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-ui-border bg-ui-subtle text-brand-primary hover:bg-ui-primary-soft"
               >
                 <Edit3 className="h-4 w-4" />
@@ -1183,6 +1225,63 @@ export const MyPage: React.FC<MyPageProps> = ({
             </div>
 
             <form onSubmit={handleSaveProfileMeta} className="p-4 space-y-4">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="edit-firstname-input"
+                    className="block text-xs font-bold text-brand-primary mb-1.5"
+                  >
+                    نام
+                  </label>
+                  <input
+                    id="edit-firstname-input"
+                    type="text"
+                    value={editFirstName}
+                    onChange={(e) => setEditFirstName(e.target.value)}
+                    placeholder="مثلاً: محمد"
+                    className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-lastname-input"
+                    className="block text-xs font-bold text-brand-primary mb-1.5"
+                  >
+                    نام خانوادگی
+                  </label>
+                  <input
+                    id="edit-lastname-input"
+                    type="text"
+                    value={editLastName}
+                    onChange={(e) => setEditLastName(e.target.value)}
+                    placeholder="مثلاً: بختیاری"
+                    className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-province-select"
+                  className="block text-xs font-bold text-brand-primary mb-1.5"
+                >
+                  استان محل فعالیت
+                </label>
+                <select
+                  id="edit-province-select"
+                  value={editProvince}
+                  onChange={(e) => setEditProvince(e.target.value)}
+                  className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-medium text-brand-text"
+                >
+                  <option value="">انتخاب استان (اختیاری)</option>
+                  {IRAN_PROVINCES.map((prov) => (
+                    <option key={prov} value={prov}>
+                      {prov}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label
                   htmlFor="edit-username-input"
