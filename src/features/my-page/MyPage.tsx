@@ -31,6 +31,7 @@ import {
   Send,
   Settings,
   Shield,
+  ShieldCheck,
   Sparkles,
   User,
   UserCheck,
@@ -121,7 +122,7 @@ interface StoredSocialProfile {
   collaboratedCardIds: string[];
 }
 
-type ProfileScreenView = 'profile' | 'edit_profile' | 'settings';
+type ProfileScreenView = 'profile' | 'edit_profile' | 'settings' | 'security';
 type ProfileTabKey = 'grid' | 'details';
 
 const SYNERGY_TOPICS = [
@@ -273,7 +274,7 @@ export const MyPage: React.FC<MyPageProps> = ({
     loadSocialForAccount(user, accountScopeKey)
   );
 
-  // Figma 3-screen state: main Profile, Edit Profile, and Settings
+  // Profile, Edit Profile, Settings, and Security screens
   const [screenView, setScreenView] = useState<ProfileScreenView>('profile');
   const [activeTab, setActiveTab] = useState<ProfileTabKey>('grid');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -1069,7 +1070,175 @@ export const MyPage: React.FC<MyPageProps> = ({
   }
 
   // =========================================================================
-  // VIEW 3: FIGMA-MODELED SETTINGS SCREEN (تنظیمات)
+  // VIEW 3: SECURITY SETTINGS
+  // =========================================================================
+  if (screenView === 'security') {
+    return (
+      <div
+        data-eshragh-module="MyPage"
+        data-eshragh-section="SecuritySettingsScreen"
+        className="-mx-4 -mt-4 min-h-[calc(100dvh-140px)] bg-white px-5 pb-8 pt-4"
+      >
+        <div className="relative flex items-center justify-center pb-5">
+          <button
+            type="button"
+            onClick={() => {
+              setScreenView('settings');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            aria-label="بازگشت به تنظیمات"
+            className="absolute start-0 flex h-10 w-10 items-center justify-center rounded-full text-[#181A2A] hover:bg-[#F4F4F7] transition-colors"
+          >
+            <ChevronRight className="h-6 w-6" />
+          </button>
+          <h2 className="text-[17px] font-extrabold text-[#111322]">تنظیمات امنیتی</h2>
+        </div>
+
+        {user ? (
+          <div className="space-y-5 rounded-[12px] bg-[#F4F4F7] p-4">
+            <form onSubmit={handleChangePassword} className="space-y-3">
+              <div className="flex items-center gap-2.5">
+                <LockKeyhole className="h-5 w-5 shrink-0 text-[#2E3142]" />
+                <div>
+                  <h4 className="text-[13px] font-extrabold text-[#111322]">
+                    {hasConfiguredPassword(user) && authMethod !== 'otp'
+                      ? 'تغییر رمز عبور'
+                      : 'تنظیم رمز عبور'}
+                  </h4>
+                  <p className="text-[11px] text-[#6C7182]">
+                    {hasConfiguredPassword(user) && authMethod !== 'otp'
+                      ? 'برای تغییر، رمز فعلی را هم وارد کنید.'
+                      : authMethod === 'otp'
+                        ? 'ورود شما با کد یک‌بارمصرف تأیید شده است؛ رمز جدید را ثبت کنید.'
+                        : 'برای این حساب هنوز رمزی ثبت نشده است.'}{' '}
+                    رمز جدید باید حداقل ۸ نویسه داشته باشد.
+                  </p>
+                </div>
+              </div>
+
+              {hasConfiguredPassword(user) && authMethod !== 'otp' && (
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-[#2E3142]">
+                    رمز عبور فعلی
+                  </span>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                    className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
+                  />
+                </label>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#2E3142]">رمز جدید</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  maxLength={128}
+                  required
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#2E3142]">
+                  تکرار رمز جدید
+                </span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  maxLength={128}
+                  required
+                  value={passwordConfirmation}
+                  onChange={(event) => setPasswordConfirmation(event.target.value)}
+                  className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
+                />
+              </label>
+
+              <button
+                type="submit"
+                disabled={isChangingPassword}
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[9px] bg-[#242760] px-4 text-xs font-bold text-white disabled:opacity-60"
+              >
+                {isChangingPassword && (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                )}
+                {hasConfiguredPassword(user) && authMethod !== 'otp'
+                  ? 'ثبت رمز جدید'
+                  : 'ثبت رمز عبور'}
+              </button>
+            </form>
+
+            <div className="space-y-3 border-t border-[#D8D9E1] pt-4">
+              <div className="flex items-center gap-2.5">
+                <Fingerprint className="h-5 w-5 shrink-0 text-[#2E3142]" />
+                <div>
+                  <h4 className="text-[13px] font-extrabold text-[#111322]">
+                    ورود سریع بیومتریک
+                  </h4>
+                  <p className="text-[11px] leading-5 text-[#6C7182]">
+                    در موبایل، مرورگر از حسگر داخلی دستگاه استفاده می‌کند؛ خود گوشی
+                    اثر انگشت، تشخیص چهره یا قفل صفحه را انتخاب می‌کند.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={
+                  isUpdatingQuickLogin ||
+                  (!isQuickLoginEnabled &&
+                    (platformAuthenticatorState === 'checking' ||
+                      platformAuthenticatorState === 'unavailable'))
+                }
+                onClick={() => void handleToggleQuickLogin()}
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[9px] border border-[#242760]/20 bg-white px-4 text-xs font-bold text-[#242760] disabled:opacity-60"
+              >
+                {isUpdatingQuickLogin ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Fingerprint className="h-4 w-4" aria-hidden="true" />
+                )}
+                {isQuickLoginEnabled
+                  ? 'غیرفعال‌سازی ورود سریع'
+                  : 'فعال‌سازی ورود سریع با بیومتریک'}
+              </button>
+              <p className="text-[10px] text-[#6C7182]">
+                وضعیت:{' '}
+                <span className="font-bold">
+                  {isQuickLoginEnabled ? 'فعال در این دستگاه' : 'غیرفعال'}
+                </span>
+              </p>
+              {!isQuickLoginEnabled && (
+                <p className="text-[10px] leading-5 text-[#6C7182]" role="status">
+                  {platformAuthenticatorState === 'checking'
+                    ? 'در حال بررسی سازگاری حسگر امنیتی دستگاه...'
+                    : platformAuthenticatorState === 'unavailable'
+                      ? 'برای فعال‌سازی، قفل صفحه یا اثر انگشت گوشی را فعال و از مرورگر امن و به‌روز استفاده کنید.'
+                      : platformAuthenticatorState === 'unknown'
+                        ? 'بررسی خودکار ممکن نشد؛ می‌توانید فعال‌سازی را امتحان کنید.'
+                        : 'تأیید نهایی را گوشی با اثر انگشت، تشخیص چهره یا قفل صفحه انجام می‌دهد.'}
+                </p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <p className="rounded-[12px] bg-[#F4F4F7] p-4 text-sm text-[#6C7182]">
+            برای مشاهدهٔ تنظیمات امنیتی ابتدا وارد حساب کاربری شوید.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 4: FIGMA-MODELED SETTINGS SCREEN (تنظیمات)
   // =========================================================================
   if (screenView === 'settings') {
     return (
@@ -1109,6 +1278,23 @@ export const MyPage: React.FC<MyPageProps> = ({
                 <User className="h-[19px] w-[19px] shrink-0 text-[#2E3142]" strokeWidth={1.8} />
                 <span>ویرایش پروفایل و نام نمایشی</span>
               </button>
+
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScreenView('security');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+                >
+                  <ShieldCheck
+                    className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                    strokeWidth={1.8}
+                  />
+                  <span>تنظیمات امنیتی</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1157,142 +1343,6 @@ export const MyPage: React.FC<MyPageProps> = ({
                 <span>مدیریت عضویت در گروه‌ها و تشکل‌ها</span>
               </button>
             </div>
-
-            {user && (
-              <div className="space-y-5 rounded-[12px] bg-[#F4F4F7] p-4">
-                <form onSubmit={handleChangePassword} className="space-y-3">
-                  <div className="flex items-center gap-2.5">
-                    <LockKeyhole className="h-5 w-5 shrink-0 text-[#2E3142]" />
-                    <div>
-                      <h4 className="text-[13px] font-extrabold text-[#111322]">
-                        {hasConfiguredPassword(user) && authMethod !== 'otp'
-                          ? 'تغییر رمز عبور'
-                          : 'تنظیم رمز عبور'}
-                      </h4>
-                      <p className="text-[11px] text-[#6C7182]">
-                        {hasConfiguredPassword(user) && authMethod !== 'otp'
-                          ? 'برای تغییر، رمز فعلی را هم وارد کنید.'
-                          : authMethod === 'otp'
-                          ? 'ورود شما با کد یک‌بارمصرف تأیید شده است؛ رمز جدید را ثبت کنید.'
-                          : 'برای این حساب هنوز رمزی ثبت نشده است.'}{' '}
-                        رمز جدید باید حداقل ۸ نویسه داشته باشد.
-                      </p>
-                    </div>
-                  </div>
-
-                  {hasConfiguredPassword(user) && authMethod !== 'otp' && (
-                    <label className="block space-y-1">
-                      <span className="text-xs font-semibold text-[#2E3142]">
-                        رمز عبور فعلی
-                      </span>
-                      <input
-                        type="password"
-                        autoComplete="current-password"
-                        required
-                        value={currentPassword}
-                        onChange={(event) => setCurrentPassword(event.target.value)}
-                        className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
-                      />
-                    </label>
-                  )}
-
-                  <label className="block space-y-1">
-                    <span className="text-xs font-semibold text-[#2E3142]">رمز جدید</span>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      minLength={8}
-                      maxLength={128}
-                      required
-                      value={newPassword}
-                      onChange={(event) => setNewPassword(event.target.value)}
-                      className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="text-xs font-semibold text-[#2E3142]">
-                      تکرار رمز جدید
-                    </span>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      minLength={8}
-                      maxLength={128}
-                      required
-                      value={passwordConfirmation}
-                      onChange={(event) => setPasswordConfirmation(event.target.value)}
-                      className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
-                    />
-                  </label>
-
-                  <button
-                    type="submit"
-                    disabled={isChangingPassword}
-                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[9px] bg-[#242760] px-4 text-xs font-bold text-white disabled:opacity-60"
-                  >
-                    {isChangingPassword && (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    )}
-                    {hasConfiguredPassword(user) && authMethod !== 'otp'
-                      ? 'ثبت رمز جدید'
-                      : 'ثبت رمز عبور'}
-                  </button>
-                </form>
-
-                <div className="space-y-3 border-t border-[#D8D9E1] pt-4">
-                  <div className="flex items-center gap-2.5">
-                    <Fingerprint className="h-5 w-5 shrink-0 text-[#2E3142]" />
-                    <div>
-                      <h4 className="text-[13px] font-extrabold text-[#111322]">
-                        ورود سریع بیومتریک
-                      </h4>
-                      <p className="text-[11px] leading-5 text-[#6C7182]">
-                        در موبایل، مرورگر از حسگر داخلی دستگاه استفاده می‌کند؛ خود گوشی
-                        اثر انگشت، تشخیص چهره یا قفل صفحه را انتخاب می‌کند.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={
-                      isUpdatingQuickLogin ||
-                      (!isQuickLoginEnabled &&
-                        (platformAuthenticatorState === 'checking' ||
-                          platformAuthenticatorState === 'unavailable'))
-                    }
-                    onClick={() => void handleToggleQuickLogin()}
-                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[9px] border border-[#242760]/20 bg-white px-4 text-xs font-bold text-[#242760] disabled:opacity-60"
-                  >
-                    {isUpdatingQuickLogin ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Fingerprint className="h-4 w-4" aria-hidden="true" />
-                    )}
-                    {isQuickLoginEnabled
-                      ? 'غیرفعال‌سازی ورود سریع'
-                      : 'فعال‌سازی ورود سریع با بیومتریک'}
-                  </button>
-                  <p className="text-[10px] text-[#6C7182]">
-                    وضعیت:{' '}
-                    <span className="font-bold">
-                      {isQuickLoginEnabled ? 'فعال در این دستگاه' : 'غیرفعال'}
-                    </span>
-                  </p>
-                  {!isQuickLoginEnabled && (
-                    <p className="text-[10px] leading-5 text-[#6C7182]" role="status">
-                      {platformAuthenticatorState === 'checking'
-                        ? 'در حال بررسی سازگاری حسگر امنیتی دستگاه...'
-                        : platformAuthenticatorState === 'unavailable'
-                          ? 'برای فعال‌سازی، قفل صفحه یا اثر انگشت گوشی را فعال و از مرورگر امن و به‌روز استفاده کنید.'
-                          : platformAuthenticatorState === 'unknown'
-                            ? 'بررسی خودکار ممکن نشد؛ می‌توانید فعال‌سازی را امتحان کنید.'
-                            : 'تأیید نهایی را گوشی با اثر انگشت، تشخیص چهره یا قفل صفحه انجام می‌دهد.'}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
           </section>
 
           {/* Section 2: Network & Communication (ارتباط و شبکه) */}
