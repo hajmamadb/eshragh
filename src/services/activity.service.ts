@@ -67,7 +67,8 @@ export async function analyzeLinksWithAi(payload: {
   description: string;
   attachments?: ActivityMediaAttachmentPayload[];
   clarificationAnswers?: ClarificationAnswer[];
-  provider?: 'auto' | 'ismc_qwen38' | 'gemini';
+  provider?: 'auto' | 'ismc_qwen38' | 'gemini' | 'gapgpt';
+  modelId?: string;
 }): Promise<
   | { ok: true; preview: LinkAnalysisPreview }
   | { ok: false; error: string; code?: string }
@@ -76,7 +77,7 @@ export async function analyzeLinksWithAi(payload: {
     const response = await fetch('/api/activity/analyze-links', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...payload, provider: 'ismc_qwen38' }),
+      body: JSON.stringify({ ...payload, provider: payload.provider || 'auto' }),
     });
 
     const data = (await response.json().catch(() => ({}))) as {
@@ -168,7 +169,8 @@ export async function detectChannelMetricsWithAi(payload: {
   links: string[];
   description?: string;
   screenshot?: { mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; data: string };
-  provider?: 'auto' | 'ismc_qwen38' | 'gemini';
+  provider?: 'auto' | 'ismc_qwen38' | 'gemini' | 'gapgpt';
+  modelId?: string;
 }): Promise<
   | { ok: true; metrics: ChannelMetrics; model: string }
   | { ok: false; error: string; code?: string }
@@ -177,7 +179,7 @@ export async function detectChannelMetricsWithAi(payload: {
     const response = await fetch('/api/activity/detect-metrics', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...payload, provider: 'ismc_qwen38' }),
+      body: JSON.stringify({ ...payload, provider: payload.provider || 'auto' }),
     });
 
     const data = (await response.json().catch(() => ({}))) as {
@@ -200,7 +202,7 @@ export async function detectChannelMetricsWithAi(payload: {
     return {
       ok: true,
       metrics: data.metrics,
-      model: data.model || 'qwen38',
+      model: data.model || 'active-ai',
     };
   } catch {
     return {

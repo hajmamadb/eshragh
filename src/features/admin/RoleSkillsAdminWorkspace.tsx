@@ -244,7 +244,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-eshragh-module="RoleSkillsAdminWorkspace" data-eshragh-section="role-skills-table">
       {/* Header Banner */}
       <div className="rounded-[16px] border border-ui-border bg-brand-surface p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">

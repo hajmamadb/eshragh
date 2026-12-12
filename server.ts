@@ -4,6 +4,20 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  callActiveAiChatJson,
+  isAiRateLimitError,
+  isNoActiveAiModelError,
+} from './server/ai-models/client';
+import { getAiModelsRepository } from './server/ai-models/database';
+import {
+  buildDeterministicInteractiveQaTurn,
+  buildDeterministicLinkAnalysis,
+  buildDeterministicMetricsResult,
+  buildDeterministicRoleDiagnosis,
+} from './server/ai-models/fallback-engine';
+import { createAiModelsRouter } from './server/ai-models/router';
+import { createFeedbackRouter } from './server/feedback/router';
 import { createGamificationRouter } from './server/gamification/router';
 import { getRoleSkillsRepository } from './server/role-skills/database';
 import { createRoleSkillsRouter } from './server/role-skills/router';
@@ -12,7 +26,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-app.use(express.json({ limit: '8mb' }));
+app.use(express.json({ limit: '16mb' }));
+app.use('/api/ai-models', createAiModelsRouter());
+app.use('/api/feedback', createFeedbackRouter());
 app.use('/api/gamification', createGamificationRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());
 
@@ -47,190 +63,8 @@ function getAiClient(): GoogleGenAI | null {
   });
 }
 
-interface IsmcAiConfig {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
-
-const DEFAULT_ISMC_AI_BASE_URL = 'https://ai.ismc.ir/api';
-const DEFAULT_ISMC_AI_API_KEY = 'sk-5K6TXne1qfnoiUWXvbQ0lg';
-const DEFAULT_ISMC_AI_MODEL = 'qwen38';
-
-let ismcRateLimitResetAtMs = 0;
-
-function getIsmcAiConfig(): IsmcAiConfig | null {
-  const envKey = process.env.ISMC_AI_API_KEY?.trim();
-  const apiKey =
-    envKey && envKey !== 'MY_ISMC_AI_API_KEY' ? envKey : DEFAULT_ISMC_AI_API_KEY;
-  if (!apiKey) {
-    return null;
-  }
-  const rawBase = (process.env.ISMC_AI_BASE_URL?.trim() || DEFAULT_ISMC_AI_BASE_URL).replace(
-    /\/+$/,
-    ''
-  );
-  if (!/^https:\/\//i.test(rawBase)) {
-    return null;
-  }
-  const model = process.env.ISMC_AI_MODEL?.trim() || DEFAULT_ISMC_AI_MODEL;
-  return { baseUrl: rawBase, apiKey, model };
-}
-
-function isIsmcRateLimitError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    msg.includes('ISMC_RATE_LIMIT') ||
-    msg.includes('throttling_error') ||
-    msg.includes('Rate limit exceeded') ||
-    msg.includes('کد وضعیت 429')
-  );
-}
-
-function parseIsmcRateLimitWaitMs(textBody: string, headers: Headers): number {
-  const retryAfterRaw = headers.get('retry-after')?.trim();
-  if (retryAfterRaw && /^\d+(?:\.\d+)?$/.test(retryAfterRaw)) {
-    const sec = Number(retryAfterRaw);
-    if (Number.isFinite(sec) && sec > 0) {
-      return Math.min(65000, Math.max(2500, Math.ceil(sec * 1000) + 500));
-    }
-  }
-  const resetMatch = textBody.match(
-    /Limit resets at:\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s*UTC/i
-  );
-  if (resetMatch) {
-    const resetMs = Date.parse(`${resetMatch[1]}T${resetMatch[2]}Z`);
-    if (Number.isFinite(resetMs)) {
-      const diff = resetMs - Date.now() + 1200;
-      return Math.min(65000, Math.max(2500, diff));
-    }
-  }
-  return 8000;
-}
-
-async function callIsmcChatJson(
-  config: IsmcAiConfig,
-  systemInstruction: string,
-  userPrompt: string,
-  screenshot?: { mimeType: string; data: string } | null,
-  options?: { maxTokens?: number; timeoutMs?: number }
-): Promise<Record<string, unknown>> {
-  const candidateUrls = config.baseUrl.endsWith('/v1')
-    ? [`${config.baseUrl}/chat/completions`]
-    : [`${config.baseUrl}/chat/completions`, `${config.baseUrl}/v1/chat/completions`];
-
-  const maxTokens = options?.maxTokens ?? 900;
-  const timeoutMs = options?.timeoutMs ?? 45000;
-  let activePrompt = userPrompt;
-  let activeScreenshot = screenshot ?? null;
-  let endpointIndex = 0;
-  let lastError = 'پاسخی از سرویس مدل qwen38 دریافت نشد.';
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const waitForWindow = ismcRateLimitResetAtMs - Date.now();
-    if (waitForWindow > 0) {
-      await new Promise((resolve) => setTimeout(resolve, Math.min(waitForWindow, 65000)));
-    }
-
-    const endpoint = candidateUrls[Math.min(endpointIndex, candidateUrls.length - 1)];
-    const userContent:
-      | string
-      | Array<
-          | { type: 'text'; text: string }
-          | { type: 'image_url'; image_url: { url: string } }
-        > = activeScreenshot
-      ? [
-          { type: 'text', text: activePrompt },
-          {
-            type: 'image_url',
-            image_url: { url: `data:${activeScreenshot.mimeType};base64,${activeScreenshot.data}` },
-          },
-        ]
-      : activePrompt;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: config.model,
-          messages: [
-            { role: 'system', content: systemInstruction },
-            { role: 'user', content: userContent },
-          ],
-          temperature: 0.2,
-          max_tokens: maxTokens,
-          stream: false,
-          chat_template_kwargs: { enable_thinking: false },
-        }),
-        signal: controller.signal,
-      });
-
-      if (response.status === 404 && endpointIndex < candidateUrls.length - 1) {
-        endpointIndex += 1;
-        continue;
-      }
-
-      const textBody = await response.text();
-      if (response.status === 429) {
-        const waitMs = parseIsmcRateLimitWaitMs(textBody, response.headers);
-        ismcRateLimitResetAtMs = Date.now() + waitMs;
-        if (activeScreenshot) {
-          activeScreenshot = null;
-          activePrompt = `${activePrompt}\n[توجه: تصویر برای کاهش مصرف توکن حذف شد؛ تحلیل را فقط بر اساس متن انجام بده.]`;
-        }
-        lastError =
-          'ISMC_RATE_LIMIT: سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید و مجدداً تلاش نمایید.';
-        if (attempt < 2) {
-          console.warn(`[ISMC AI] 429 rate-limited; waiting ${waitMs}ms before retry #${attempt + 1}`);
-          await new Promise((resolve) => setTimeout(resolve, waitMs));
-          continue;
-        }
-        throw new Error(lastError);
-      }
-
-      if (!response.ok) {
-        // If model doesn't support multimodal image_url, retry text-only cleanly
-        if (activeScreenshot && (response.status === 400 || response.status === 422)) {
-          activeScreenshot = null;
-          activePrompt = `${activePrompt}\n\n[توجه: مدل فعلی درگاه قابلیت پردازش مستقیم فایل تصویر را فعال نکرده است؛ تحلیل را بر اساس متن صفحه و توضیحات انجام بده و اگر عددی موجود نبود صادقانه اطلاع بده.]`;
-          continue;
-        }
-        lastError = `کد وضعیت ${response.status}: ${textBody.slice(0, 240)}`;
-        throw new Error(lastError);
-      }
-
-      const jsonBody = JSON.parse(textBody) as {
-        choices?: Array<{ finish_reason?: string; message?: { content?: string } }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-      };
-      console.log(
-        `[ISMC AI] model=${config.model} finish=${jsonBody?.choices?.[0]?.finish_reason ?? '?'} prompt=${jsonBody.usage?.prompt_tokens ?? '?'} completion=${jsonBody.usage?.completion_tokens ?? '?'} total=${jsonBody.usage?.total_tokens ?? '?'} remaining=${response.headers.get('x-ratelimit-team-remaining-tokens') ?? '?'}`
-      );
-      const content = jsonBody?.choices?.[0]?.message?.content || '';
-      const withoutThink = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-      const parsed = extractJsonObject(withoutThink);
-      if (!parsed) {
-        throw new Error('خروجی مدل qwen38 در قالب JSON معتبر نبود.');
-      }
-      return parsed;
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
-      if (attempt === 2 || !isIsmcRateLimitError(err)) {
-        throw new Error(lastError);
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  throw new Error(lastError);
-}
+// Legacy hardcoded ISMC qwen38 client removed; AI models are managed dynamically via
+// server/ai-models/database.ts & server/ai-models/client.ts (with qwen38 disabled by default).
 
 const SAFE_HANDLE_REGEX = /^[A-Za-z0-9._-]{2,64}$/;
 
@@ -519,17 +353,24 @@ function isValidIranianMobileServer(raw: string): boolean {
 app.get('/api/health', (_req, res) => {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   const geminiConfigured = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
-  const ismcConfig = getIsmcAiConfig();
-  const ismcConfigured = Boolean(ismcConfig);
+  const aiSummary = getAiModelsRepository().getSummary();
+  const hasManagedAi = aiSummary.readyCount > 0;
   const shahkarConfigured = Boolean(
     process.env.SHAHKAR_API_URL?.trim() && process.env.SHAHKAR_API_TOKEN?.trim()
   );
   res.json({
     ok: true,
-    aiConfigured: geminiConfigured || ismcConfigured,
+    aiConfigured: geminiConfigured || hasManagedAi,
+    fallbackEngineReady: true,
     geminiConfigured,
-    ismcConfigured,
-    ismcModel: ismcConfig?.model || DEFAULT_ISMC_AI_MODEL,
+    ismcConfigured: hasManagedAi,
+    ismcModel: aiSummary.defaultModelId || '',
+    activeModel: aiSummary.defaultModelId,
+    activeModelName: aiSummary.defaultModelName,
+    activeProvider: aiSummary.defaultProvider,
+    enabledModelsCount: aiSummary.enabledCount,
+    readyModelsCount: aiSummary.readyCount,
+    qwen38Enabled: aiSummary.qwen38Enabled,
     shahkarConfigured,
   });
 });
@@ -1340,38 +1181,25 @@ function buildDefinitionClarificationQuestionServer(
 
 app.post('/api/activity/analyze-links', async (req, res) => {
   try {
-    const { links, description, attachments, clarificationAnswers, provider } = req.body as {
+    const { links, description, attachments, clarificationAnswers, provider, modelId } = req.body as {
       links?: unknown;
       description?: unknown;
       attachments?: unknown;
       clarificationAnswers?: unknown;
-      provider?: 'auto' | 'ismc_qwen38' | 'gemini';
+      provider?: 'auto' | 'ismc_qwen38' | 'gemini' | 'gapgpt';
+      modelId?: string;
     };
 
     const requestedProvider = provider || 'auto';
-    const ismcConfig = getIsmcAiConfig();
+    const preferredModelId = typeof modelId === 'string' && modelId.trim() ? modelId.trim() : undefined;
+    const activeManagedModels = getAiModelsRepository().getActiveModels(preferredModelId);
     const geminiClient = getAiClient();
 
-    const useIsmc =
-      requestedProvider === 'ismc_qwen38' ||
-      (requestedProvider === 'auto' && Boolean(ismcConfig));
+    const useManagedAi =
+      requestedProvider !== 'gemini' && activeManagedModels.length > 0;
 
-    if (useIsmc && !ismcConfig) {
-      res.status(503).json({
-        code: 'ISMC_NOT_CONFIGURED',
-        message:
-          'کلید دسترسی مدل qwen38 (متغیر ISMC_AI_API_KEY) در بخش Settings > Secrets ثبت نشده است. پس از افزودن کلید یا انتخاب مدل Gemini دوباره تلاش کنید.',
-      });
-      return;
-    }
-
-    if (!useIsmc && !geminiClient) {
-      res.status(503).json({
-        code: 'GEMINI_NOT_CONFIGURED',
-        message: 'سرویس هوش مصنوعی روی سرور فعال نیست. لطفاً تنظیمات کلید سرویس را بررسی کنید.',
-      });
-      return;
-    }
+    // Resilient mode: if no external AI model is configured, we proceed to crawl
+    // and execute the built-in deterministic analysis & Q&A engine so activity registration never blocks.
 
     const rawLinks = Array.isArray(links) ? links : [];
     if (rawLinks.length > 10) {
@@ -1677,11 +1505,10 @@ title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detect
 
     let parsed: Record<string, unknown> | null = null;
     let urlContextUsed = Boolean(livePreviewBlock);
-    let usedModelName = ismcConfig?.model || 'qwen38';
+    let usedModelName = activeManagedModels[0]?.modelId || 'gapgpt';
     let groundingSources: Array<{ title: string; url: string }> = [];
 
-    if (useIsmc && ismcConfig) {
-      usedModelName = ismcConfig.model;
+    if (useManagedAi) {
       const compactRolesGuide =
         'آفرینشگر (تولید اثر)، توزیعگر (انتشار/کانال)، متفکر رسانه (تحلیل/راهبرد)، پیشران (مدیریت/تیم)، تعاملگر (گفت‌وگو/مخاطب)، سفیر (شبکه‌سازی)، مرجع پاسخ (پاسخ شبهات)، فناور (فنی/دیجیتال)';
 
@@ -1736,13 +1563,25 @@ ${compactPreviews ? `پیش‌نمایش کرالر:\n${compactPreviews}\n` : ''
 خروجی JSON فشرده تک‌خطی با کلیدهای دقیق:
 title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detectedTendency, detectedSkills, contentTopics, startDate, endDate, roleSkillVerdicts ([{id,itemType,name,definition,confidencePercent,status,reasoning,requiredDocumentHint}]), demographicInsights ({primaryAudience,ageRange,geographyScope,genderBalance,activityPulseLabel,summaryNote}), categories, experience, experienceBasis, participationTypes, participationBasis, audiences, outputs, channelMetrics ({membersCount,avgViewsLast30Posts,avgPostsLastWeek,metricsNote}), environmentTitles ([{url,title}]), environmentMetrics ([{url,membersCount,avgViewsLast30Posts,avgPostsLastWeek,metricsNote}]), needsClarification, ambiguitySummary, clarificationQuestions ([{id,question,reason,targetField,itemType,itemName,itemDefinition,currentConfidencePercent,multiSelect,options:[{id,label,hint,claimAction}]}]), aiConfidencePercent, aiConfidence, aiReasoning.`;
 
-      parsed = await callIsmcChatJson(
-        ismcConfig,
-        ismcSystemInstruction,
-        ismcUserPrompt,
-        null,
-        { maxTokens: 1500 }
-      );
+      try {
+        const aiResult = await callActiveAiChatJson({
+          systemInstruction: `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون توضیح اضافه باشد.`,
+          userPrompt,
+          compactSystemInstruction: ismcSystemInstruction,
+          compactUserPrompt: ismcUserPrompt,
+          screenshot: firstInlineImage,
+          preferredModelId,
+          maxTokens: 2500,
+          compactMaxTokens: 1500,
+        });
+        parsed = aiResult.parsed;
+        usedModelName = aiResult.modelId;
+      } catch (managedErr) {
+        console.warn(
+          '[API /api/activity/analyze-links] External AI unavailable, switching to deterministic system engine:',
+          managedErr instanceof Error ? managedErr.message : managedErr
+        );
+      }
     } else if (geminiClient) {
       usedModelName = 'gemini-4-hydrogen';
       const geminiContents:
@@ -1795,26 +1634,46 @@ title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detect
       }
 
       if (!parsed) {
-        const structuredResponse = await callWithTransientRetry(
-          () =>
-            geminiClient.models.generateContent({
-              model: 'gemini-4-hydrogen',
-              contents: geminiContents,
-              config: {
-                systemInstruction: `${systemInstruction}\nخروجی را صرفاً در قالب یک شیء JSON معتبر بدون متن اضافه برگردان.`,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                responseMimeType: 'application/json',
-              },
-            }),
-          2
-        );
-        const rawText = (structuredResponse.text ?? '').trim();
-        const maybeJson = extractJsonObject(rawText);
-        if (!maybeJson) {
-          throw new Error('پاسخ معتبر JSON از سرویس هوش مصنوعی دریافت نشد.');
+        try {
+          const structuredResponse = await callWithTransientRetry(
+            () =>
+              geminiClient.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: geminiContents,
+                config: {
+                  systemInstruction: `${systemInstruction}\nخروجی را صرفاً در قالب یک شیء JSON معتبر بدون متن اضافه برگردان.`,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                },
+              }),
+            2
+          );
+          const rawText = (structuredResponse.text ?? '').trim();
+          const maybeJson = extractJsonObject(rawText);
+          if (maybeJson) {
+            parsed = maybeJson;
+          }
+        } catch (geminiErr) {
+          console.warn(
+            '[API /api/activity/analyze-links] Gemini failed, switching to deterministic system engine:',
+            geminiErr instanceof Error ? geminiErr.message : geminiErr
+          );
         }
-        parsed = maybeJson;
       }
+    }
+
+    if (!parsed) {
+      usedModelName = 'system-rules-engine';
+      parsed = buildDeterministicLinkAnalysis({
+        normalizedLinks,
+        sanitizedAttachments,
+        cleanDescription,
+        fetchedPreviews,
+        crawlerTitleMap,
+        crawlerMetricsMap,
+        sanitizedClarificationAnswers,
+        isClarificationFinalPass,
+      });
     }
 
     if (!parsed) {
@@ -2712,11 +2571,18 @@ title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detect
     });
   } catch (err) {
     console.error('[API /api/activity/analyze-links] Error:', err);
-    if (isIsmcRateLimitError(err)) {
+    if (isNoActiveAiModelError(err)) {
+      res.status(503).json({
+        code: 'NO_ACTIVE_AI_MODEL',
+        message: err instanceof Error ? err.message : 'هیچ مدل هوش مصنوعی فعالی تنظیم نشده است.',
+      });
+      return;
+    }
+    if (isAiRateLimitError(err)) {
       res.status(429).json({
-        code: 'ISMC_RATE_LIMIT',
+        code: 'AI_RATE_LIMIT',
         message:
-          'سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید و دوباره روی تحلیل هوشمند کلیک کنید.',
+          'سقف موقت درخواست یا توکن مدل هوش مصنوعی فعال پر شده است. لطفاً چند ثانیه صبر کنید و دوباره تلاش کنید.',
       });
       return;
     }
@@ -2738,15 +2604,17 @@ title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detect
 
 app.post('/api/activity/detect-metrics', async (req, res) => {
   try {
-    const { links, description, screenshot, provider } = req.body as {
+    const { links, description, screenshot, provider, modelId } = req.body as {
       links?: unknown;
       description?: unknown;
       screenshot?: { mimeType?: unknown; data?: unknown };
-      provider?: 'auto' | 'ismc_qwen38' | 'gemini';
+      provider?: 'auto' | 'ismc_qwen38' | 'gemini' | 'gapgpt';
+      modelId?: string;
     };
 
     const geminiClient = getAiClient();
-    const ismcConfig = getIsmcAiConfig();
+    const preferredModelId = typeof modelId === 'string' && modelId.trim() ? modelId.trim() : undefined;
+    const activeManagedModels = getAiModelsRepository().getActiveModels(preferredModelId);
 
     const normalizedLinks: Array<{
       url: string;
@@ -2899,24 +2767,13 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
       title: `صفحه عمومی ${s.label}`,
       url: s.url,
     }));
-    let usedModel = ismcConfig?.model || 'qwen38';
+    let usedModel = activeManagedModels[0]?.modelId || 'gapgpt';
 
     const requestedProvider = provider || 'auto';
-    const useIsmc =
-      (requestedProvider === 'ismc_qwen38' && Boolean(ismcConfig)) ||
-      (requestedProvider === 'auto' && Boolean(ismcConfig));
+    const useManagedAi =
+      requestedProvider !== 'gemini' && activeManagedModels.length > 0;
 
-    if (requestedProvider === 'ismc_qwen38' && !ismcConfig && !firstCrawlerMetrics) {
-      res.status(503).json({
-        code: 'ISMC_NOT_CONFIGURED',
-        message:
-          'کلید دسترسی مدل اختصاصی qwen38 (متغیر ISMC_AI_API_KEY) در تنظیمات سرور ثبت نشده است.',
-      });
-      return;
-    }
-
-    if (useIsmc && ismcConfig) {
-      usedModel = ismcConfig.model;
+    if (useManagedAi) {
       const compactSnippet = validSnippets
         .map((s) => s.snippet.replace(/\s+/g, ' ').trim())
         .join('\n')
@@ -2928,24 +2785,23 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
           : ''
       }\nاسکرین‌شات: ${validScreenshot ? 'پیوست شده' : 'ندارد'}\nتوضیح: ${(cleanDescription || 'ندارد').slice(0, 500)}\nJSON با کلیدهای: membersCount, avgViewsLast30Posts, avgPostsLastWeek, activityPulse (very_active|active|moderate|low|unknown), detectionSource, confidence, metricsNote.`;
       try {
-        parsed = await callIsmcChatJson(
-          ismcConfig,
-          compactMetricsSystem,
-          compactMetricsUser,
-          validScreenshot,
-          { maxTokens: 700 }
+        const aiResult = await callActiveAiChatJson({
+          systemInstruction: `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون متن اضافه باشد.`,
+          userPrompt,
+          compactSystemInstruction: compactMetricsSystem,
+          compactUserPrompt: compactMetricsUser,
+          screenshot: validScreenshot,
+          preferredModelId,
+          maxTokens: 1200,
+          compactMaxTokens: 700,
+        });
+        parsed = aiResult.parsed;
+        usedModel = aiResult.modelId;
+      } catch (aiErr) {
+        console.warn(
+          '[API /api/activity/detect-metrics] External AI unavailable, using crawler/deterministic fallback:',
+          aiErr instanceof Error ? aiErr.message : aiErr
         );
-      } catch (ismcErr) {
-        if (firstCrawlerMetrics) {
-          usedModel = 'public-crawler';
-          parsed = {
-            ...firstCrawlerMetrics,
-            detectionSource: 'web_and_url',
-            confidence: 'high',
-          };
-        } else {
-          throw ismcErr;
-        }
       }
     } else if (geminiClient) {
       usedModel = 'gemini-4-hydrogen';
@@ -2993,33 +2849,37 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
 
       // Pass 2: Structured JSON schema pass
       if (!parsed) {
-        const structuredResponse = await callWithTransientRetry(
-          () =>
-            geminiClient.models.generateContent({
-              model: 'gemini-4-hydrogen',
-              contents: [{ role: 'user', parts: contentParts }],
-              config: {
-                systemInstruction,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                responseMimeType: 'application/json',
-                responseSchema: METRICS_DETECTION_RESPONSE_SCHEMA,
-              },
-            }),
-          2
-        );
-        const rawText = (structuredResponse.text ?? '').trim();
-        if (!rawText) {
-          throw new Error('پاسخ خالی از سرویس هوش مصنوعی دریافت شد.');
+        try {
+          const structuredResponse = await callWithTransientRetry(
+            () =>
+              geminiClient.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: [{ role: 'user', parts: contentParts }],
+                config: {
+                  systemInstruction,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                  responseSchema: METRICS_DETECTION_RESPONSE_SCHEMA,
+                },
+              }),
+            2
+          );
+          const rawText = (structuredResponse.text ?? '').trim();
+          if (rawText) {
+            parsed = JSON.parse(rawText) as Record<string, unknown>;
+          }
+        } catch (geminiErr) {
+          console.warn('[API /api/activity/detect-metrics] Gemini failed, using fallback:', geminiErr);
         }
-        parsed = JSON.parse(rawText) as Record<string, unknown>;
       }
-    } else if (firstCrawlerMetrics) {
-      usedModel = 'public-crawler';
-      parsed = {
-        ...firstCrawlerMetrics,
-        detectionSource: 'web_and_url',
-        confidence: 'high',
-      };
+    }
+
+    if (!parsed) {
+      usedModel = firstCrawlerMetrics ? 'public-crawler' : 'system-rules-engine';
+      parsed = buildDeterministicMetricsResult({
+        firstCrawlerMetrics,
+        cleanDescription,
+      });
     } else {
       usedModel = 'public-crawler';
       parsed = {
@@ -3111,11 +2971,18 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
     });
   } catch (err) {
     console.error('[API /api/activity/detect-metrics] Error:', err);
-    if (isIsmcRateLimitError(err)) {
+    if (isNoActiveAiModelError(err)) {
+      res.status(503).json({
+        code: 'NO_ACTIVE_AI_MODEL',
+        message: err instanceof Error ? err.message : 'هیچ مدل هوش مصنوعی فعالی تنظیم نشده است.',
+      });
+      return;
+    }
+    if (isAiRateLimitError(err)) {
       res.status(429).json({
-        code: 'ISMC_RATE_LIMIT',
+        code: 'AI_RATE_LIMIT',
         message:
-          'سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید یا آمار را دستی وارد نمایید.',
+          'سقف موقت درخواست یا توکن مدل هوش مصنوعی فعال پر شده است. لطفاً چند ثانیه صبر کنید یا آمار را دستی وارد نمایید.',
       });
       return;
     }
@@ -3195,11 +3062,12 @@ app.post('/api/activity/verify-environment', (req, res) => {
 
 app.post('/api/diagnose', async (req, res) => {
   try {
-    const { activity, roleCatalog: clientRoleCatalog, followUpAnswers, provider } = req.body as {
+    const { activity, roleCatalog: clientRoleCatalog, followUpAnswers, provider, modelId } = req.body as {
       activity?: Record<string, unknown>;
       roleCatalog?: RoleCatalogItem[];
       followUpAnswers?: Array<{ question: string; answer: string }>;
-      provider?: 'auto' | 'ismc_qwen38' | 'gemini';
+      provider?: 'auto' | 'ismc_qwen38' | 'gemini' | 'gapgpt';
+      modelId?: string;
     };
 
     const dbRoleCatalog = getRoleSkillsRepository().toRoleBankDataset().roles as RoleCatalogItem[];
@@ -3211,30 +3079,12 @@ app.post('/api/diagnose', async (req, res) => {
         : [];
 
     const requestedProvider = provider || 'auto';
-    const ismcConfig = getIsmcAiConfig();
+    const preferredModelId = typeof modelId === 'string' && modelId.trim() ? modelId.trim() : undefined;
+    const activeManagedModels = getAiModelsRepository().getActiveModels(preferredModelId);
     const geminiClient = getAiClient();
 
-    const useIsmc =
-      requestedProvider === 'ismc_qwen38' ||
-      (requestedProvider === 'auto' && Boolean(ismcConfig));
-
-    if (useIsmc && !ismcConfig) {
-      res.status(503).json({
-        error: 'ISMC_NOT_CONFIGURED',
-        message:
-          'کلید دسترسی مدل qwen38 (متغیر ISMC_AI_API_KEY) در بخش Settings > Secrets ثبت نشده است. لطفاً آن را تنظیم کنید یا از مدل Gemini یا حالت آزمایشی استفاده نمایید.',
-      });
-      return;
-    }
-
-    if (!useIsmc && !geminiClient) {
-      res.status(503).json({
-        error: 'GEMINI_NOT_CONFIGURED',
-        message:
-          'سرویس تحلیل هوشمند روی سرور فعال نیست. می‌توانید از حالت آزمایشی (موتور قواعد محلی) استفاده کنید.',
-      });
-      return;
-    }
+    const useManagedAi =
+      requestedProvider !== 'gemini' && activeManagedModels.length > 0;
 
     if (!activity || !Array.isArray(roleCatalog) || roleCatalog.length === 0) {
       res.status(400).json({
@@ -3292,13 +3142,11 @@ app.post('/api/diagnose', async (req, res) => {
       officialRoleBank: compactCatalog,
     };
 
-    let parsed: Record<string, unknown>;
+    let parsed: Record<string, unknown> | null = null;
     let usedMode: 'ismc_qwen38' | 'ai' = 'ai';
-    let usedModel = 'gemini-4-hydrogen';
+    let usedModel = 'system-rules-engine';
 
-    if (useIsmc && ismcConfig) {
-      usedMode = 'ismc_qwen38';
-      usedModel = ismcConfig.model;
+    if (useManagedAi) {
       const sanitizeSummaryValue = (val: unknown): unknown => {
         if (typeof val === 'string') {
           if (val.startsWith('data:')) return '[media]';
@@ -3348,19 +3196,38 @@ app.post('/api/diagnose', async (req, res) => {
         .slice(0, 2200);
 
       const compactDiagnoseSystem = `موتور تشخیص نقش، تخصص و گرایش سامانه «اشراق». فقط JSON فشرده تک‌خطی معتبر با شناسه‌های موجود در بانک رسمی برگردانید. ۲ تا ۴ نقش مرتبط، جملات کوتاه فارسی رسمی با نیم‌فاصله، سطوح مهارت: familiar|beginner|intermediate|advanced|professional، سطح اطمینان: strong|medium|needs_more_info.`;
-      const ismcPrompt = `فعالیت:\n${JSON.stringify(compactActivity).slice(0, 1400)}${
+      const compactPrompt = `فعالیت:\n${JSON.stringify(compactActivity).slice(0, 1400)}${
         compactFollowUps.length > 0 ? `\nپاسخ‌های تکمیلی:\n${JSON.stringify(compactFollowUps)}` : ''
       }\nبانک نقش‌ها (id:title):\n${compactCatalogLines}\nکلیدهای JSON: activity_summary, extracted_topics, confidence_level, suggested_roles ([{role_id,match_percentage,confidence_level,domain_ids,specialty_ids,tendency_ids,matching_reasons}]), detected_skills ([{name,role_id,specialty_id,suggested_level,reason,evidence_source}]), matching_reasons, missing_information, follow_up_questions ([{id,question,hint,quick_options}]).`;
 
-      parsed = await callIsmcChatJson(
-        ismcConfig,
-        compactDiagnoseSystem,
-        ismcPrompt,
-        null,
-        { maxTokens: 1300 }
-      );
-    } else {
-      const response = await geminiClient!.models.generateContent({
+      const fullPrompt = `اطلاعات فعالیت کنشگر و بانک رسمی نقش‌ها را تحلیل کن و فقط یک شیء JSON معتبر با کلیدهای زیر برگردان:
+activity_summary (string), extracted_topics (string[]), confidence_level ("strong"|"medium"|"needs_more_info"),
+suggested_roles ([{role_id, match_percentage, confidence_level, domain_ids, specialty_ids, tendency_ids, matching_reasons}]),
+detected_skills ([{name, role_id, specialty_id, suggested_level, reason, evidence_source}]),
+matching_reasons (string[]), missing_information (string[]),
+follow_up_questions ([{id, question, hint, quick_options}]).
+داده‌های ورودی:\n${JSON.stringify({ activity: compactActivity, followUpAnswers: followUpAnswers || [], officialRoleBank: compactCatalog })}`;
+
+      try {
+        const aiResult = await callActiveAiChatJson({
+          systemInstruction: `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون متن اضافه باشد.`,
+          userPrompt: fullPrompt,
+          compactSystemInstruction: compactDiagnoseSystem,
+          compactUserPrompt: compactPrompt,
+          preferredModelId,
+          maxTokens: 2500,
+          compactMaxTokens: 1300,
+        });
+        parsed = aiResult.parsed;
+        usedModel = aiResult.modelId;
+        usedMode = aiResult.provider === 'ismc' ? 'ismc_qwen38' : 'ai';
+      } catch (aiErr) {
+        console.warn('[API /api/diagnose] External AI failed, switching to deterministic diagnosis:', aiErr);
+      }
+    } else if (geminiClient) {
+      usedModel = 'gemini-4-hydrogen';
+      try {
+        const response = await geminiClient.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: `اطلاعات فعالیت کنشگر و بانک رسمی نقش‌ها را تحلیل کن و خروجی ساختاریافته برگردان:\n${JSON.stringify(
           promptPayload
@@ -3482,11 +3349,22 @@ app.post('/api/diagnose', async (req, res) => {
       });
 
       const rawText = (response.text ?? '').trim();
-      if (!rawText) {
-        throw new Error('پاسخ خالی از سرویس تحلیل هوشمند دریافت شد.');
+        if (rawText) {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        }
+      } catch (geminiErr) {
+        console.warn('[API /api/diagnose] Gemini failed, switching to deterministic diagnosis:', geminiErr);
       }
+    }
 
-      parsed = JSON.parse(rawText) as Record<string, unknown>;
+    if (!parsed) {
+      usedMode = 'ai';
+      usedModel = 'system-rules-engine';
+      parsed = buildDeterministicRoleDiagnosis({
+        activity,
+        roleCatalog,
+        followUpAnswers,
+      });
     }
 
     // Strictly filter IDs against the official role bank
@@ -3590,11 +3468,18 @@ app.post('/api/diagnose', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'خطای نامشخص در تحلیل هوشمند';
     console.error('[API /api/diagnose] Error:', err);
-    if (isIsmcRateLimitError(err)) {
+    if (isNoActiveAiModelError(err)) {
+      res.status(503).json({
+        error: 'NO_ACTIVE_AI_MODEL',
+        message,
+      });
+      return;
+    }
+    if (isAiRateLimitError(err)) {
       res.status(429).json({
-        error: 'ISMC_RATE_LIMIT',
+        error: 'AI_RATE_LIMIT',
         message:
-          'سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید و دوباره تلاش نمایید.',
+          'سقف موقت درخواست یا توکن مدل هوش مصنوعی فعال پر شده است. لطفاً چند ثانیه صبر کنید و دوباره تلاش نمایید.',
       });
       return;
     }
@@ -3647,17 +3532,8 @@ app.post('/api/activity/interactive-qa', async (req, res) => {
       turnNumber?: number;
     };
 
-    const ismcConfig = getIsmcAiConfig();
+    const activeManagedModels = getAiModelsRepository().getActiveModels();
     const geminiClient = getAiClient();
-
-    if (!ismcConfig && !geminiClient) {
-      res.status(503).json({
-        code: 'AI_NOT_CONFIGURED',
-        message:
-          'سرویس هوش مصنوعی (مدل qwen38) روی سرور پیکربندی نشده است. لطفاً متغیر ISMC_AI_API_KEY را در تنظیمات ثبت کنید.',
-      });
-      return;
-    }
 
     const cleanTurn = Math.max(0, Math.min(6, Number(turnNumber) || 0));
     const cleanTargetRole = typeof targetRole === 'string' ? targetRole.trim().slice(0, 80) : '';
@@ -3826,9 +3702,9 @@ ${historyText}
 لطفاً خروجی JSON دقیق این نوبت را تولید کن.`;
 
     let parsed: Record<string, unknown> | null = null;
-    let usedModel = ismcConfig?.model || 'qwen38';
+    let usedModel = activeManagedModels[0]?.modelId || 'gapgpt';
 
-    if (ismcConfig) {
+    if (activeManagedModels.length > 0) {
       const compactQaRoles =
         'آفرینشگر (تولید اثر)، توزیعگر (انتشار/کانال)، متفکر رسانه (تحلیل/راهبرد)، پیشران (مدیریت/تیم)، تعاملگر (گفت‌وگو/مخاطب)، سفیر (شبکه‌سازی)، مرجع پاسخ (پاسخ شبهات)، فناور (فنی/دیجیتال)';
       const compactQaSystem = `مصاحبه‌گر هوشمند احراز نقش و تخصص اشراق. فقط یک JSON فشرده تک‌خطی معتبر برگردانید.
@@ -3868,31 +3744,63 @@ ${historyText}
 اطمینان اولیه: ${initialConfidence}٪ | نوبت: ${cleanTurn}
 تاریخچه:\n${compactQaHistory}`;
 
-      parsed = await callIsmcChatJson(ismcConfig, compactQaSystem, compactQaUser, null, {
-        maxTokens: 1000,
-      });
+      try {
+        const aiResult = await callActiveAiChatJson({
+          systemInstruction,
+          userPrompt,
+          compactSystemInstruction: compactQaSystem,
+          compactUserPrompt: compactQaUser,
+          maxTokens: 1600,
+          compactMaxTokens: 1000,
+        });
+        parsed = aiResult.parsed;
+        usedModel = aiResult.modelId;
+      } catch (qaErr) {
+        console.warn(
+          '[API /api/activity/interactive-qa] External AI unavailable, using deterministic Q&A engine:',
+          qaErr instanceof Error ? qaErr.message : qaErr
+        );
+      }
     } else if (geminiClient) {
       usedModel = 'gemini-2.5-flash';
-      const geminiRes = await callWithTransientRetry(() =>
-        geminiClient.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            temperature: 0.2,
-          },
-        })
-      );
-      parsed = extractJsonObject(geminiRes.text || '');
+      try {
+        const geminiRes = await callWithTransientRetry(() =>
+          geminiClient.models.generateContent({
+            model: 'gemini-2.5-flash',
+            contents: userPrompt,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              temperature: 0.2,
+            },
+          })
+        );
+        parsed = extractJsonObject(geminiRes.text || '');
+      } catch (geminiQaErr) {
+        console.warn('[API /api/activity/interactive-qa] Gemini failed, using fallback:', geminiQaErr);
+      }
     }
 
     if (!parsed) {
-      res.status(502).json({
-        code: 'QA_PARSE_ERROR',
-        message: 'پاسخ هوش مصنوعی برای پرسش و پاسخ تعاملی قابل پردازش نبود. لطفاً دوباره تلاش کنید.',
+      usedModel = 'system-rules-engine';
+      parsed = buildDeterministicInteractiveQaTurn({
+        focusRoleName,
+        focusRoleDef,
+        ctxRoles,
+        ctxSpecialty,
+        ctxTendency,
+        ctxSkills,
+        initialConfidence,
+        cleanTurn,
+        mustForceResolve,
+        sanitizedHistory: sanitizedHistory as Array<{
+          sender: 'ai' | 'user';
+          text: string;
+          selectedOptionLabel?: string;
+          claimAction?: string;
+          extraNote?: string;
+        }>,
       });
-      return;
     }
 
     const rawStatus = String(parsed.sessionStatus || '').trim();
@@ -4164,11 +4072,18 @@ ${historyText}
   } catch (err) {
     const message = err instanceof Error ? err.message : 'خطای نامشخص در پرسش و پاسخ تعاملی';
     console.error('[API /api/activity/interactive-qa] Error:', err);
-    if (isIsmcRateLimitError(err)) {
+    if (isNoActiveAiModelError(err)) {
+      res.status(503).json({
+        code: 'NO_ACTIVE_AI_MODEL',
+        message,
+      });
+      return;
+    }
+    if (isAiRateLimitError(err)) {
       res.status(429).json({
-        code: 'ISMC_RATE_LIMIT',
+        code: 'AI_RATE_LIMIT',
         message:
-          'سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید و دوباره ادامه دهید.',
+          'سقف موقت درخواست یا توکن مدل هوش مصنوعی فعال پر شده است. لطفاً چند ثانیه صبر کنید و دوباره ادامه دهید.',
       });
       return;
     }

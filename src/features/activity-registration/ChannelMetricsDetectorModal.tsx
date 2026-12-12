@@ -209,7 +209,7 @@ export const ChannelMetricsDetectorModal: React.FC<ChannelMetricsDetectorModalPr
             data: screenshotFile.dataBase64,
           }
         : undefined,
-      provider: 'ismc_qwen38',
+      provider: 'auto',
     });
     setIsDetecting(false);
 

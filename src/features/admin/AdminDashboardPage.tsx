@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Bot,
+  Bug,
   CheckSquare,
   ChevronDown,
   ChevronUp,
@@ -44,7 +46,11 @@ import {
   AdminVerificationStage,
   AdminVerificationStatus,
 } from '../../types/admin';
+import { AdminSectionKey } from '../../lib/routes';
+import { fetchFeedbackReports } from '../../services/feedback.service';
 import { AdminInspectorPanel } from './AdminInspectorPanel';
+import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
+import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
 import {
@@ -92,13 +98,40 @@ function summarizeStageStatus(
 export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   currentUser,
   currentUserActivity,
+  initialSection,
+  onSectionChange,
   onExitAdmin,
   onNotify,
 }) => {
   const [reviewStore, setReviewStore] = useState<AdminReviewStore>(() =>
     loadAdminReviewStore()
   );
-  const [adminSection, setAdminSection] = useState<'verification' | 'gamification' | 'role-skills'>('verification');
+  const [adminSection, setAdminSectionState] = useState<AdminSectionKey>(
+    initialSection || 'verification'
+  );
+  const [newFeedbackCount, setNewFeedbackCount] = useState<number>(0);
+
+  const setAdminSection = (next: AdminSectionKey) => {
+    setAdminSectionState(next);
+    onSectionChange?.(next);
+  };
+
+  useEffect(() => {
+    if (initialSection && initialSection !== adminSection) {
+      setAdminSectionState(initialSection);
+    }
+  }, [initialSection, adminSection]);
+
+  useEffect(() => {
+    const refreshBadge = () => {
+      void fetchFeedbackReports()
+        .then((res) => setNewFeedbackCount(res.stats.newCount))
+        .catch(() => {});
+    };
+    refreshBadge();
+    window.addEventListener('eshragh:feedback-created', refreshBadge);
+    return () => window.removeEventListener('eshragh:feedback-created', refreshBadge);
+  }, []);
   const [stageFilter, setStageFilter] = useState<StageFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [provinceFilter, setProvinceFilter] = useState<string>('all');
@@ -472,6 +505,43 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             <Table2 className="h-4 w-4 shrink-0 text-brand-tertiary" />
             <span>جدول نقش-مهارت</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAdminSection('ai-models');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'ai-models'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <Bot className="h-4 w-4 shrink-0 text-brand-tertiary" />
+            <span>مدل‌های هوش مصنوعی</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAdminSection('feedback');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'feedback'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Bug className="h-4 w-4 shrink-0 text-rose-500" />
+              <span className="truncate">گزارش اشکال و پیشنهادها</span>
+            </span>
+            {newFeedbackCount > 0 && (
+              <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white tabular-nums">
+                {toPersianDigits(newFeedbackCount)}
+              </span>
+            )}
+          </button>
         </div>
 
         {adminSection === 'verification' && (
@@ -613,9 +683,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   );
 
   return (
-    <div className="min-h-dvh w-full bg-brand-bg text-brand-text flex flex-col lg:flex-row">
+    <div
+      data-eshragh-page={`admin-${adminSection}`}
+      data-eshragh-module="AdminDashboardPage"
+      className="min-h-dvh w-full bg-brand-bg text-brand-text flex flex-col lg:flex-row"
+    >
       {/* Desktop / Laptop Persistent Right Sidebar (lg+) */}
-      <aside className="hidden lg:block lg:w-[252px] xl:w-[264px] shrink-0 border-e border-ui-border sticky top-0 h-dvh">
+      <aside
+        data-eshragh-section="admin-sidebar"
+        className="hidden lg:block lg:w-[252px] xl:w-[264px] shrink-0 border-e border-ui-border sticky top-0 h-dvh"
+      >
         {renderSidebarContent()}
       </aside>
 
@@ -640,7 +717,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
       {/* Center Main Operations Workspace */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Sticky Top Command Bar */}
-        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-3 border-b border-ui-border bg-brand-surface/95 px-4 sm:px-6 backdrop-blur-md">
+        <header
+          data-eshragh-section="admin-header"
+          className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-3 border-b border-ui-border bg-brand-surface/95 px-4 sm:px-6 backdrop-blur-md"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -660,6 +740,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                     ? 'مدیریت جامع گیمیفیکیشن و موتور قوانین'
                     : adminSection === 'role-skills'
                     ? 'جدول مرجع نقش-مهارت (دیتابیس)'
+                    : adminSection === 'ai-models'
+                    ? 'تنظیمات مدل‌های هوش مصنوعی (گپ‌جی‌پی‌تی و OpenAI)'
+                    : adminSection === 'feedback'
+                    ? 'گزارش اشکال، پیشنهادها و دیتابیس یکپارچه'
                     : stageFilter === 'all'
                     ? 'احراز هویت، مالکیت، نقش‌ها و مهارت‌ها'
                     : getAdminStageLabel(stageFilter)}
@@ -670,6 +754,37 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             {/* Quick Section Toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                setAdminSection(adminSection === 'feedback' ? 'verification' : 'feedback')
+              }
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-rose-200 bg-rose-50/80 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors whitespace-nowrap"
+            >
+              <Bug className="h-4 w-4 shrink-0 text-rose-600" />
+              <span className="hidden sm:inline">
+                {adminSection === 'feedback' ? 'صف‌های احراز' : 'گزارش اشکال'}
+              </span>
+              {newFeedbackCount > 0 && (
+                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] text-white tabular-nums">
+                  {toPersianDigits(newFeedbackCount)}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setAdminSection(adminSection === 'ai-models' ? 'verification' : 'ai-models')
+              }
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-brand-tertiary/40 bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors whitespace-nowrap"
+            >
+              <Bot className="h-4 w-4 shrink-0 text-brand-tertiary" />
+              <span className="hidden sm:inline">
+                {adminSection === 'ai-models' ? 'صف‌های احراز' : 'مدل‌های هوش مصنوعی'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() =>
@@ -749,11 +864,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
         </header>
 
         {/* Main Scrollable Content Area */}
-        <main className="flex-1 p-4 sm:p-5 lg:p-6 space-y-5">
+        <main
+          data-eshragh-section={`admin-section-${adminSection}`}
+          className="flex-1 p-4 sm:p-5 lg:p-6 space-y-5"
+        >
           {adminSection === 'gamification' ? (
             <GamificationAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'role-skills' ? (
             <RoleSkillsAdminWorkspace onNotify={onNotify} />
+          ) : adminSection === 'ai-models' ? (
+            <AiModelsAdminWorkspace onNotify={onNotify} />
+          ) : adminSection === 'feedback' ? (
+            <FeedbackAdminWorkspace
+              onNotify={onNotify}
+              onUnreadCountChange={setNewFeedbackCount}
+            />
           ) : (
             <>
           {/* 4-Status Summary Strip (Interactive Filters with 4 Distinct Colored Icons) */}

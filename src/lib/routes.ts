@@ -1,0 +1,278 @@
+export type AppPageKey =
+  | 'auth'
+  | 'dashboard'
+  | 'my-page'
+  | 'explore'
+  | 'activity'
+  | 'direct'
+  | 'role-qa'
+  | 'group-profile'
+  | 'admin';
+
+export type AdminSectionKey =
+  | 'verification'
+  | 'gamification'
+  | 'role-skills'
+  | 'ai-models'
+  | 'feedback';
+
+export interface AppPageDefinition {
+  pageKey: string;
+  code: string;
+  routePath: string;
+  titleFa: string;
+  moduleGroup: 'auth' | 'portal' | 'admin';
+  requiresAuth: boolean;
+}
+
+export const APP_PAGES_CATALOG: AppPageDefinition[] = [
+  {
+    pageKey: 'auth',
+    code: 'AUTH',
+    routePath: '/auth',
+    titleFa: 'ورود و ثبت‌نام',
+    moduleGroup: 'auth',
+    requiresAuth: false,
+  },
+  {
+    pageKey: 'dashboard',
+    code: 'DASH',
+    routePath: '/dashboard',
+    titleFa: 'داشبورد کاربری',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'my-page',
+    code: 'MYPG',
+    routePath: '/my-page',
+    titleFa: 'صفحه من',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'explore',
+    code: 'EXPL',
+    routePath: '/explore',
+    titleFa: 'اکسپلور فعالیت‌ها',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'activity',
+    code: 'ACTV',
+    routePath: '/activity',
+    titleFa: 'ثبت فعالیت',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'direct',
+    code: 'DIRC',
+    routePath: '/direct',
+    titleFa: 'پیام‌های دایرکت',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'role-qa',
+    code: 'RLQA',
+    routePath: '/role-qa',
+    titleFa: 'پرسش و پاسخ نقش و تخصص',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'group-profile',
+    code: 'GRPP',
+    routePath: '/group',
+    titleFa: 'پروفایل گروه و تشکل',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'admin-verification',
+    code: 'ADM_VER',
+    routePath: '/admin/verification',
+    titleFa: 'داشبورد مدیریت — میز احراز و ارزیابی',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+  {
+    pageKey: 'admin-gamification',
+    code: 'ADM_GAM',
+    routePath: '/admin/gamification',
+    titleFa: 'داشبورد مدیریت — مدیریت گیمیفیکیشن',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+  {
+    pageKey: 'admin-role-skills',
+    code: 'ADM_RLS',
+    routePath: '/admin/role-skills',
+    titleFa: 'داشبورد مدیریت — جدول نقش-مهارت',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+  {
+    pageKey: 'admin-ai-models',
+    code: 'ADM_AIM',
+    routePath: '/admin/ai-models',
+    titleFa: 'داشبورد مدیریت — مدل‌های هوش مصنوعی',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+  {
+    pageKey: 'admin-feedback',
+    code: 'ADM_FBK',
+    routePath: '/admin/feedback',
+    titleFa: 'داشبورد مدیریت — گزارش اشکال و پیشنهادها',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+];
+
+export interface ParsedAppRoute {
+  page: AppPageKey | null;
+  adminSection?: AdminSectionKey;
+  groupName?: string;
+  exploreUsername?: string;
+  directThreadId?: string;
+}
+
+const VALID_ADMIN_SECTIONS = new Set<AdminSectionKey>([
+  'verification',
+  'gamification',
+  'role-skills',
+  'ai-models',
+  'feedback',
+]);
+
+export function parseAppLocation(loc: {
+  pathname: string;
+  search: string;
+  hash: string;
+}): ParsedAppRoute {
+  const cleanPath = (loc.pathname || '/').replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(loc.search || '');
+  const hash = (loc.hash || '').trim().toLowerCase();
+
+  // Backward-compatible hash support (#admin, #admin/feedback, etc.)
+  if (hash === '#admin' || hash.startsWith('#admin/')) {
+    const sub = hash.slice('#admin/'.length) as AdminSectionKey;
+    return {
+      page: 'admin',
+      adminSection: VALID_ADMIN_SECTIONS.has(sub) ? sub : 'verification',
+    };
+  }
+
+  if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
+    const seg = cleanPath.replace(/^\/admin\/?/, '') as AdminSectionKey;
+    return {
+      page: 'admin',
+      adminSection: VALID_ADMIN_SECTIONS.has(seg) ? seg : 'verification',
+    };
+  }
+
+  if (cleanPath === '/auth' || cleanPath === '/login') {
+    return { page: 'auth' };
+  }
+  if (cleanPath === '/dashboard') {
+    return { page: 'dashboard' };
+  }
+  if (cleanPath === '/my-page') {
+    return { page: 'my-page' };
+  }
+  if (cleanPath === '/explore') {
+    return {
+      page: 'explore',
+      exploreUsername: params.get('user') || undefined,
+    };
+  }
+  if (cleanPath === '/activity') {
+    return { page: 'activity' };
+  }
+  if (cleanPath === '/direct') {
+    return {
+      page: 'direct',
+      directThreadId: params.get('thread') || undefined,
+    };
+  }
+  if (cleanPath === '/role-qa') {
+    return { page: 'role-qa' };
+  }
+  if (cleanPath.startsWith('/group/')) {
+    const encoded = cleanPath.slice('/group/'.length);
+    try {
+      return {
+        page: 'group-profile',
+        groupName: decodeURIComponent(encoded),
+      };
+    } catch {
+      return { page: 'group-profile', groupName: encoded };
+    }
+  }
+
+  return { page: null };
+}
+
+export function buildAppRouteUrl(params: {
+  page: AppPageKey;
+  adminSection?: AdminSectionKey;
+  groupName?: string | null;
+  exploreUsername?: string | null;
+  directThreadId?: string | null;
+}): string {
+  switch (params.page) {
+    case 'auth':
+      return '/auth';
+    case 'dashboard':
+      return '/dashboard';
+    case 'my-page':
+      return '/my-page';
+    case 'explore':
+      return params.exploreUsername
+        ? `/explore?user=${encodeURIComponent(params.exploreUsername)}`
+        : '/explore';
+    case 'activity':
+      return '/activity';
+    case 'direct':
+      return params.directThreadId
+        ? `/direct?thread=${encodeURIComponent(params.directThreadId)}`
+        : '/direct';
+    case 'role-qa':
+      return '/role-qa';
+    case 'group-profile':
+      return params.groupName
+        ? `/group/${encodeURIComponent(params.groupName)}`
+        : '/group';
+    case 'admin': {
+      const sec = params.adminSection && VALID_ADMIN_SECTIONS.has(params.adminSection)
+        ? params.adminSection
+        : 'verification';
+      return `/admin/${sec}`;
+    }
+    default:
+      return '/dashboard';
+  }
+}
+
+export function getPageMetaForContext(
+  page: AppPageKey,
+  adminSection?: AdminSectionKey
+): AppPageDefinition {
+  const key =
+    page === 'admin'
+      ? `admin-${adminSection || 'verification'}`
+      : page;
+  return (
+    APP_PAGES_CATALOG.find((p) => p.pageKey === key) || {
+      pageKey: key,
+      code: key.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 12),
+      routePath: buildAppRouteUrl({ page, adminSection }),
+      titleFa: 'سامانه اشراق',
+      moduleGroup: page === 'admin' ? 'admin' : page === 'auth' ? 'auth' : 'portal',
+      requiresAuth: page !== 'auth' && page !== 'admin',
+    }
+  );
+}

@@ -5,6 +5,7 @@
 
 import './lib/firebase';
 import { useCallback, useEffect, useState } from 'react';
+import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import {
   MobileAppShell,
   MobileNavTab,
@@ -19,6 +20,13 @@ import { DirectMessagesPage } from './features/direct/DirectMessagesPage';
 import { ExplorePage } from './features/explore/ExplorePage';
 import { GroupProfilePage } from './features/groups/GroupProfilePage';
 import { MyPage } from './features/my-page/MyPage';
+import {
+  AdminSectionKey,
+  AppPageKey,
+  buildAppRouteUrl,
+  getPageMetaForContext,
+  parseAppLocation,
+} from './lib/routes';
 import {
   getAccountScopeKey,
   readScopedStorage,
@@ -47,6 +55,7 @@ import {
   openOrCreateDirectThread,
   PeerDescriptor,
 } from './services/direct.service';
+import { syncUserProfileToCoreDb } from './services/feedback.service';
 import {
   emitGamificationEvent,
   fetchGamificationState,
@@ -57,29 +66,28 @@ import { fetchRoleSkillsCatalog } from './services/role-skills.service';
 import { ActivityRecord, QuickActivityDraft } from './types/activity';
 import { AuthSession, UserProfile } from './types/user';
 
-type AppPage =
-  | 'auth'
-  | 'my-page'
-  | 'explore'
-  | 'direct'
-  | 'dashboard'
-  | 'activity'
-  | 'role-qa'
-  | 'group-profile'
-  | 'admin';
+type AppPage = AppPageKey;
 
-function isAdminUrlRequested(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    window.location.hash === '#admin' ||
-    window.location.pathname === '/admin' ||
-    window.location.pathname.startsWith('/admin/')
-  );
+interface ToastMessage {
+  id: string;
+  type: 'success' | 'info' | 'error';
+  title: string;
+  description?: string;
 }
 
 export default function App() {
   const [session, setSession] = useState<AuthSession>(() => getAuthSession());
   const accountScopeKey = getAccountScopeKey(session.user);
+
+  const initialRoute =
+    typeof window !== 'undefined'
+      ? parseAppLocation(window.location)
+      : { page: null };
+
+  const [adminSection, setAdminSection] = useState<AdminSectionKey>(
+    initialRoute.adminSection || 'verification'
+  );
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const [activity, setActivity] = useState<ActivityRecord>(() => {
     const initialAuth = getAuthSession();
@@ -99,22 +107,34 @@ export default function App() {
     if (!initialAuth.isAuthenticated || !initialAuth.user) return 0;
     return getUnreadDirectCount(getAccountScopeKey(initialAuth.user));
   });
-  const [directTargetThreadId, setDirectTargetThreadId] = useState<string | null>(null);
-  const [isInsideDirectChat, setIsInsideDirectChat] = useState(false);
-  const [exploreTargetUsername, setExploreTargetUsername] = useState<string | null>(null);
+  const [directTargetThreadId, setDirectTargetThreadId] = useState<string | null>(
+    initialRoute.directThreadId || null
+  );
+  const [isInsideDirectChat, setIsInsideDirectChat] = useState(
+    Boolean(initialRoute.directThreadId)
+  );
+  const [exploreTargetUsername, setExploreTargetUsername] = useState<string | null>(
+    initialRoute.exploreUsername || null
+  );
   const [pendingActivityDraft, setPendingActivityDraft] = useState<QuickActivityDraft | null>(
     null
   );
   const [qaFocusRequest, setQaFocusRequest] = useState<InteractiveQaFocusRequest | null>(null);
-  const [selectedGroupName, setSelectedGroupName] = useState<string | null>(null);
+  const [selectedGroupName, setSelectedGroupName] = useState<string | null>(
+    initialRoute.groupName || null
+  );
   const [groupReturnPage, setGroupReturnPage] = useState<'my-page' | 'explore'>('my-page');
   const [groupMembershipVersion, setGroupMembershipVersion] = useState(0);
 
   const [currentPage, setCurrentPage] = useState<AppPage>(() => {
-    if (isAdminUrlRequested()) return 'admin';
+    if (initialRoute.page === 'admin') return 'admin';
+    if (initialRoute.page === 'auth') return 'auth';
+    const savedAuth = getAuthSession();
+    if (initialRoute.page) {
+      return savedAuth.isAuthenticated ? initialRoute.page : 'auth';
+    }
     const savedPage = readStorage<string>(STORAGE_KEYS.CURRENT_PAGE, 'dashboard');
     if (savedPage === 'admin') return 'admin';
-    const savedAuth = getAuthSession();
     if (!savedAuth.isAuthenticated) return 'auth';
     if (savedPage === 'my-page') return 'my-page';
     if (savedPage === 'explore') return 'explore';
@@ -125,25 +145,74 @@ export default function App() {
   });
 
   const pushToast = useCallback(
-    (_type: 'success' | 'info' | 'error', _title: string, _description?: string) => {},
+    (type: 'success' | 'info' | 'error', title: string, description?: string) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-2), { id, type, title, description }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4600);
+    },
     []
   );
 
+  // Sync canonical exact URL for every page and admin section
   useEffect(() => {
     if (currentPage !== 'group-profile') {
       writeStorage(STORAGE_KEYS.CURRENT_PAGE, currentPage);
     }
-  }, [currentPage]);
+    if (typeof window === 'undefined') return;
+    const targetUrl = buildAppRouteUrl({
+      page: currentPage,
+      adminSection,
+      groupName: selectedGroupName,
+      exploreUsername: exploreTargetUsername,
+      directThreadId: directTargetThreadId,
+    });
+    const currentUrl = window.location.pathname + window.location.search;
+    if (currentUrl !== targetUrl) {
+      window.history.pushState({ page: currentPage, adminSection }, '', targetUrl);
+    }
+    const meta = getPageMetaForContext(currentPage, adminSection);
+    document.title = `${meta.titleFa} — سامانه اشراق`;
+  }, [
+    currentPage,
+    adminSection,
+    selectedGroupName,
+    exploreTargetUsername,
+    directTargetThreadId,
+  ]);
 
+  // Listen to browser Back/Forward (popstate) and hashchange
   useEffect(() => {
-    const onHashChange = () => {
-      if (isAdminUrlRequested()) {
+    const syncFromBrowserLocation = () => {
+      const parsed = parseAppLocation(window.location);
+      if (!parsed.page) return;
+      if (parsed.page === 'admin') {
+        setAdminSection(parsed.adminSection || 'verification');
         setCurrentPage('admin');
+        return;
       }
+      if (parsed.page === 'auth') {
+        setCurrentPage('auth');
+        return;
+      }
+      if (!session.isAuthenticated) {
+        setCurrentPage('auth');
+        return;
+      }
+      if (parsed.groupName) setSelectedGroupName(parsed.groupName);
+      setExploreTargetUsername(parsed.exploreUsername || null);
+      setDirectTargetThreadId(parsed.directThreadId || null);
+      setCurrentPage(parsed.page);
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+
+    window.addEventListener('popstate', syncFromBrowserLocation);
+    window.addEventListener('hashchange', syncFromBrowserLocation);
+    return () => {
+      window.removeEventListener('popstate', syncFromBrowserLocation);
+      window.removeEventListener('hashchange', syncFromBrowserLocation);
+    };
+  }, [session.isAuthenticated]);
 
   useEffect(() => {
     void fetchRoleSkillsCatalog();
@@ -155,6 +224,9 @@ export default function App() {
         void syncLiveUserToGamification(session.user, activity);
       }
     });
+    if (session.isAuthenticated && session.user) {
+      void syncUserProfileToCoreDb(session.user, activity);
+    }
   }, [session.isAuthenticated, session.user, activity]);
 
   const hydrateFromCloudIfPresent = useCallback(async (user: UserProfile, scopeKey: string) => {
@@ -400,17 +472,23 @@ export default function App() {
       ? 'پروفایل گروه و تشکل'
       : 'ثبت فعالیت';
 
+  const currentPageMeta = getPageMetaForContext(currentPage, adminSection);
+
   return (
-    <>
+    <div data-eshragh-page={currentPageMeta.pageKey}>
       {currentPage === 'admin' ? (
         <AdminDashboardPage
           currentUser={session.user}
           currentUserActivity={activity}
+          initialSection={adminSection}
+          onSectionChange={setAdminSection}
           onExitAdmin={handleExitAdmin}
           onNotify={pushToast}
         />
       ) : currentPage === 'auth' ? (
-        <AuthPage onAuthSuccess={handleAuthSuccess} />
+        <div data-eshragh-module="AuthPage">
+          <AuthPage onAuthSuccess={handleAuthSuccess} />
+        </div>
       ) : (
         <MobileAppShell
           activeTab={
@@ -530,6 +608,39 @@ export default function App() {
           )}
         </MobileAppShell>
       )}
-    </>
+
+      {/* Global Right-Click & 7-Second Touch-Hold Feedback / Bug Report System */}
+      <GlobalFeedbackOverlay
+        pageMeta={currentPageMeta}
+        currentUser={session.user}
+        onNotify={pushToast}
+      />
+
+      {/* Global Toast Notifications */}
+      {toasts.length > 0 && (
+        <div
+          data-feedback-ignore="true"
+          className="fixed bottom-4 start-4 z-[220] flex flex-col gap-2 max-w-sm pointer-events-none"
+        >
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`pointer-events-auto rounded-[12px] border px-3.5 py-2.5 shadow-lg text-xs backdrop-blur-sm ${
+                t.type === 'error'
+                  ? 'border-red-300 bg-red-50/95 text-red-900'
+                  : t.type === 'success'
+                  ? 'border-emerald-300 bg-emerald-50/95 text-emerald-950'
+                  : 'border-ui-border-strong bg-brand-surface/95 text-brand-primary'
+              }`}
+            >
+              <div className="font-extrabold">{t.title}</div>
+              {t.description && (
+                <div className="mt-0.5 text-[11px] opacity-85 leading-5">{t.description}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

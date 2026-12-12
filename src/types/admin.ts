@@ -1,3 +1,4 @@
+import { AdminSectionKey } from '../lib/routes';
 import { ActivityRecord, ChannelMetricsSnapshot, PlatformChannelType } from './activity';
 import { UserProfile } from './user';
 
@@ -97,6 +98,8 @@ export type AdminReviewStore = Record<string, AdminReviewOverride>;
 export interface AdminDashboardProps {
   currentUser: UserProfile | null;
   currentUserActivity: ActivityRecord;
+  initialSection?: AdminSectionKey;
+  onSectionChange?: (section: AdminSectionKey) => void;
   onExitAdmin: () => void;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }

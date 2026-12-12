@@ -932,7 +932,7 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
       links: validatedLinks,
       description: descText.trim(),
       attachments: buildAttachmentsPayload(attachmentsToAnalyze, coverUrlToAnalyze),
-      provider: 'ismc_qwen38',
+      provider: 'auto',
     });
     setIsAnalyzing(false);
 
@@ -1083,7 +1083,7 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
       description: noteDescription.trim(),
       attachments: buildAttachmentsPayload(),
       clarificationAnswers: answers,
-      provider: 'ismc_qwen38',
+      provider: 'auto',
     });
     setIsAnalyzing(false);
 

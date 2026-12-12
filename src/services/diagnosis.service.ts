@@ -61,27 +61,45 @@ export interface AiProvidersStatus {
   geminiConfigured: boolean;
   ismcConfigured: boolean;
   ismcModel: string;
+  activeModel: string | null;
+  activeProvider: string | null;
 }
 
 export async function checkAiProviders(): Promise<AiProvidersStatus> {
   try {
     const res = await fetch('/api/health');
     if (!res.ok) {
-      return { geminiConfigured: false, ismcConfigured: false, ismcModel: 'qwen38' };
+      return {
+        geminiConfigured: false,
+        ismcConfigured: false,
+        ismcModel: '',
+        activeModel: null,
+        activeProvider: null,
+      };
     }
     const data = (await res.json()) as {
       aiConfigured?: boolean;
       geminiConfigured?: boolean;
       ismcConfigured?: boolean;
       ismcModel?: string;
+      activeModel?: string | null;
+      activeProvider?: string | null;
     };
     return {
-      geminiConfigured: Boolean(data.geminiConfigured ?? data.aiConfigured),
-      ismcConfigured: Boolean(data.ismcConfigured),
-      ismcModel: data.ismcModel || 'qwen38',
+      geminiConfigured: Boolean(data.geminiConfigured),
+      ismcConfigured: Boolean(data.ismcConfigured ?? data.aiConfigured),
+      ismcModel: data.activeModel || data.ismcModel || '',
+      activeModel: data.activeModel || null,
+      activeProvider: data.activeProvider || null,
     };
   } catch {
-    return { geminiConfigured: false, ismcConfigured: false, ismcModel: 'qwen38' };
+    return {
+      geminiConfigured: false,
+      ismcConfigured: false,
+      ismcModel: '',
+      activeModel: null,
+      activeProvider: null,
+    };
   }
 }
 
@@ -931,12 +949,12 @@ export async function runRoleDiagnosis(
     return result;
   }
 
-  // AI Mode: invoke secure server-side endpoint (ISMC qwen38 or Gemini)
+  // AI Mode: invoke secure server-side endpoint using the active configured AI model (e.g. GapGPT)
   const response = await fetch('/api/diagnose', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      provider: 'ismc_qwen38',
+      provider: 'auto',
       activity: request.activity,
       followUpAnswers: request.followUpAnswers || [],
       roleCatalog: request.roleBank.roles.map((r) => ({

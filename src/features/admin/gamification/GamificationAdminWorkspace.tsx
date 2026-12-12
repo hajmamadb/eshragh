@@ -122,7 +122,11 @@ export const GamificationAdminWorkspace: React.FC<GamificationAdminWorkspaceProp
   const analytics = useMemo(() => getAnalyticsSummary(snapshot), [snapshot]);
 
   return (
-    <div className="space-y-5">
+    <div
+      className="space-y-5"
+      data-eshragh-module="GamificationAdminWorkspace"
+      data-eshragh-section={`gamification-${activeTab}`}
+    >
       {/* Top Engine Selector + Zero-Code Banner */}
       <div className="rounded-[16px] border border-ui-border bg-brand-surface p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
