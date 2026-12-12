@@ -85,6 +85,8 @@ interface MyPageProps {
   onUpdateProfile?: (
     patch: Partial<Pick<UserProfile, 'firstName' | 'lastName' | 'province'>>
   ) => void;
+  onVerifyIdentity?: () => void;
+  isVerifyingIdentity?: boolean;
   onNavigateToAddActivity: () => void;
   onOpenGroupProfile?: (groupName: string) => void;
   onOpenDirect?: () => void;
@@ -213,6 +215,8 @@ export const MyPage: React.FC<MyPageProps> = ({
   activity,
   onChangeActivity,
   onUpdateProfile,
+  onVerifyIdentity,
+  isVerifyingIdentity = false,
   onNavigateToAddActivity,
   onOpenGroupProfile,
   onOpenDirect,
@@ -994,19 +998,28 @@ export const MyPage: React.FC<MyPageProps> = ({
 
               <button
                 type="button"
+                disabled={isVerifyingIdentity}
                 onClick={() => {
-                  onNotify(
-                    user?.shahkarVerified ? 'success' : 'info',
-                    user?.shahkarVerified
-                      ? 'احراز هویت شاهکار شما تأیید شده است'
-                      : 'احراز هویت در انتظار بررسی کارشناس',
-                    user?.phone ? `شماره ثبت‌شده: ${toPersianDigits(user.phone)}` : undefined
-                  );
+                  if (user?.shahkarVerified) {
+                    onNotify(
+                      'success',
+                      'احراز هویت شاهکار شما تأیید شده است',
+                      user.phone ? `شماره ثبت‌شده: ${toPersianDigits(user.phone)}` : undefined
+                    );
+                    return;
+                  }
+                  onVerifyIdentity?.();
                 }}
                 className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
               >
                 <Shield className="h-[19px] w-[19px] shrink-0 text-[#2E3142]" strokeWidth={1.8} />
-                <span>امنیت و وضعیت احراز هویت</span>
+                <span>
+                  {isVerifyingIdentity
+                    ? 'در حال تطبیق شاهکار...'
+                    : user?.shahkarVerified
+                    ? 'امنیت و وضعیت احراز هویت'
+                    : 'شروع احراز هویت شاهکار'}
+                </span>
               </button>
 
               <button

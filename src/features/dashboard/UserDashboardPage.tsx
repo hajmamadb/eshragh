@@ -72,14 +72,17 @@ import {
   DashboardKpiDetailView,
 } from './DashboardKpiDetailView';
 import { UserGamificationDashboard } from '../gamification/UserGamificationDashboard';
+import { RoleQaPage } from '../activity-registration/RoleQaPage';
+import { InteractiveQaFocusRequest } from '../activity-registration/InteractiveRoleQaSection';
 
 interface UserDashboardPageProps {
   user: UserProfile | null;
   activity: ActivityRecord;
   onChangeActivity: (next: ActivityRecord) => void;
+  onVerifyIdentity: () => void;
+  isVerifyingIdentity: boolean;
   onNavigateToAddActivity: () => void;
   onStartActivityFromDraft: (draft: QuickActivityDraft) => void;
-  onOpenRoleQa: (focus?: { cardId?: string; roleName?: string; specialty?: string }) => void;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }
 
@@ -177,9 +180,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   user,
   activity,
   onChangeActivity,
+  onVerifyIdentity,
+  isVerifyingIdentity,
   onNavigateToAddActivity,
   onStartActivityFromDraft,
-  onOpenRoleQa,
   onNotify,
 }) => {
   const [verifyTarget, setVerifyTarget] = useState<{
@@ -208,8 +212,18 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [docUrl, setDocUrl] = useState('');
   const [docNote, setDocNote] = useState('');
   const docFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [dashboardView, setDashboardView] = useState<'overview' | 'gamification'>('overview');
+  const [dashboardView, setDashboardView] = useState<
+    'overview' | 'gamification' | 'role-qa'
+  >('overview');
+  const [qaFocusRequest, setQaFocusRequest] = useState<InteractiveQaFocusRequest | null>(null);
   const [activeKpiDetailTab, setActiveKpiDetailTab] = useState<DashboardKpiDetailTab | null>(null);
+
+  const openRoleQaTool = (focus?: Omit<InteractiveQaFocusRequest, 'triggerKey'>) => {
+    setActiveKpiDetailTab(null);
+    setQaFocusRequest(focus ? { ...focus, triggerKey: Date.now() } : null);
+    setDashboardView('role-qa');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const flattenedEnvironments = useMemo<FlattenedEnvironment[]>(() => {
     const list: FlattenedEnvironment[] = [];
@@ -633,38 +647,61 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Top Switcher: Existing Dashboard Overview vs Comprehensive 7-Section Gamification Hub */}
-      <div className="grid grid-cols-2 gap-1.5 rounded-[12px] border border-ui-border bg-brand-surface p-1 shadow-xs">
+      {/* Dashboard overview, role verification tool, and gamification hub */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-[12px] border border-ui-border bg-brand-surface p-1 shadow-xs">
         <button
           type="button"
           onClick={() => {
             setDashboardView('overview');
             setActiveKpiDetailTab(null);
           }}
-          className={`flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-xs font-bold transition-colors ${
+          className={`flex h-10 items-center justify-center gap-1 rounded-[9px] px-1 text-[10px] font-bold transition-colors ${
             dashboardView === 'overview'
               ? 'bg-brand-primary text-brand-surface'
               : 'text-status-gray hover:text-brand-primary'
           }`}
         >
           <Activity className="h-4 w-4" />
-          <span>داشبورد فعالیت‌ها</span>
+          <span>فعالیت‌ها</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => openRoleQaTool()}
+          className={`flex h-10 items-center justify-center gap-1 rounded-[9px] px-1 text-[10px] font-bold transition-colors ${
+            dashboardView === 'role-qa'
+              ? 'bg-brand-primary text-brand-surface'
+              : 'text-status-gray hover:text-brand-primary'
+          }`}
+        >
+          <MessageSquareText className="h-4 w-4" />
+          <span>ابزار نقش</span>
         </button>
         <button
           type="button"
           onClick={() => setDashboardView('gamification')}
-          className={`flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-xs font-bold transition-colors ${
+          className={`flex h-10 items-center justify-center gap-1 rounded-[9px] px-1 text-[10px] font-bold transition-colors ${
             dashboardView === 'gamification'
               ? 'bg-brand-primary text-brand-surface'
               : 'text-status-gray hover:text-brand-primary'
           }`}
         >
           <Award className="h-4 w-4 text-brand-gold-light" />
-          <span>مسیر رشد و گیمیفیکیشن</span>
+          <span>مسیر رشد</span>
         </button>
       </div>
 
-      {dashboardView === 'gamification' ? (
+      {dashboardView === 'role-qa' ? (
+        <RoleQaPage
+          activity={activity}
+          focusedRequest={qaFocusRequest}
+          onChangeActivity={onChangeActivity}
+          onBackToDashboard={() => {
+            setDashboardView('overview');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onNotify={onNotify}
+        />
+      ) : dashboardView === 'gamification' ? (
         <UserGamificationDashboard user={user} onNotify={onNotify} />
       ) : activeKpiDetailTab ? (
         <DashboardKpiDetailView
@@ -679,6 +716,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           }}
           user={user}
           activity={activity}
+          onVerifyIdentity={onVerifyIdentity}
+          isVerifyingIdentity={isVerifyingIdentity}
           flattenedEnvironments={flattenedEnvironments}
           roles={rolesAndSkills.roles}
           allSkills={rolesAndSkills.allSkills}
@@ -687,7 +726,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           onOpenMetrics={(cardId, envId) => setMetricsTarget({ cardId, environmentId: envId })}
           onOpenDocSubmit={(cardId, verdict) => openDocumentSubmitModal(cardId, verdict)}
           onNavigateToAddActivity={onNavigateToAddActivity}
-          onOpenRoleQa={onOpenRoleQa}
+          onOpenRoleQa={openRoleQaTool}
           reviewStore={synced.reviewStore}
           getStatus={synced.getStatus}
         />
@@ -796,7 +835,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       {/* Quick Tool Access: Interactive Role & Specialty Q&A */}
       <button
         type="button"
-        onClick={() => onOpenRoleQa()}
+        onClick={() => openRoleQaTool()}
         aria-label="ورود به ابزار پرسش و پاسخ تعاملی احراز نقش و تخصص"
         className="flex w-full items-center justify-between gap-3 rounded-[16px] border border-ui-border-strong bg-brand-surface p-3.5 text-start shadow-xs hover:border-brand-primary/50 hover:bg-ui-primary-soft/35 active:scale-[0.99] transition-all duration-200"
       >
@@ -1267,7 +1306,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => onOpenRoleQa()}
+              onClick={() => openRoleQaTool()}
               title="پرسش و پاسخ تعاملی احراز نقش و تخصص"
               aria-label="ابزار پرسش و پاسخ تعاملی احراز نقش و تخصص"
               className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-ui-border bg-ui-primary-soft text-brand-primary hover:bg-ui-tertiary-soft transition-colors duration-200"
@@ -1301,7 +1340,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
               {rolesAndSkills.roles.map((item) => {
                 const roleStatus = synced.getStatus('roles', item.role, item.cardId);
                 const roleChip = getVerificationChipMeta(roleStatus, 'role');
-                const isVerifiedRole = roleStatus === 'verified';
+                const needsRoleAction =
+                  roleStatus === null ||
+                  roleStatus === 'unverified' ||
+                  roleStatus === 'rejected';
 
                 return (
                   <div key={item.role} className="py-3 first:pt-0 last:pb-0 space-y-2">
@@ -1314,7 +1356,25 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                           </div>
                         )}
                       </div>
-                      <D4StatusChip status={roleChip.d4} label={roleChip.label} compact />
+                      <div className="flex shrink-0 items-center gap-1">
+                        <D4StatusChip status={roleChip.d4} label={roleChip.label} compact />
+                        {needsRoleAction && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openRoleQaTool({
+                                cardId: item.cardId,
+                                roleName: item.role,
+                                specialty: item.specialties[0] || '',
+                              })
+                            }
+                            aria-label={`اقدام برای احراز نقش ${item.role}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-ui-border bg-brand-surface text-brand-primary hover:bg-ui-primary-soft"
+                          >
+                            <MessageSquareText className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {item.specialties.length > 0 && (
@@ -1361,8 +1421,9 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                         const ownerCard = activity.profileCards.find((c) =>
                           (c.detectedSkills || []).includes(sk)
                         );
+                        const skillStatus = synced.getStatus('skills', sk, ownerCard?.id);
                         const skChip = getVerificationChipMeta(
-                          synced.getStatus('skills', sk, ownerCard?.id),
+                          skillStatus,
                           'skill'
                         );
                         return (
@@ -1372,6 +1433,24 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                           >
                             <span>{sk}</span>
                             <D4StatusChip status={skChip.d4} label={skChip.label} compact />
+                            {(skillStatus === null ||
+                              skillStatus === 'unverified' ||
+                              skillStatus === 'rejected') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openRoleQaTool({
+                                    cardId: ownerCard?.id,
+                                    roleName: ownerCard?.detectedRole,
+                                    specialty: sk,
+                                  })
+                                }
+                                aria-label={`اقدام برای احراز مهارت ${sk}`}
+                                className="ms-1 inline-flex h-7 w-7 items-center justify-center rounded-[7px] border border-ui-border text-brand-primary hover:bg-ui-primary-soft"
+                              >
+                                <MessageSquareText className="h-3 w-3" />
+                              </button>
+                            )}
                           </span>
                         );
                       })}
@@ -1434,13 +1513,47 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           </div>
           {(() => {
             const idStatus = synced.getStatus('identity', '');
-            if (idStatus === 'verified' || (!idStatus && (user?.shahkarVerified || user?.isPhoneVerifiedMock))) {
-              return <D4StatusChip status="green" label="تأیید شده" compact />;
-            }
-            if (idStatus === 'rejected') {
-              return <D4StatusChip status="red" label="رد شده توسط کارشناس" compact />;
-            }
-            return <D4StatusChip status="blue" label="نیازمند تکمیل" compact />;
+            const isVerified = idStatus === 'verified' || user?.shahkarVerified;
+            return (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <D4StatusChip
+                  status={
+                    isVerified
+                      ? 'green'
+                      : idStatus === 'rejected'
+                      ? 'red'
+                      : idStatus === 'pending'
+                      ? 'yellow'
+                      : 'blue'
+                  }
+                  label={
+                    isVerified
+                      ? 'تأیید شده'
+                      : idStatus === 'rejected'
+                      ? 'نیازمند بررسی مجدد'
+                      : idStatus === 'pending'
+                      ? 'در انتظار بررسی'
+                      : 'نیازمند احراز'
+                  }
+                  compact
+                />
+                {user && !isVerified && (
+                  <button
+                    type="button"
+                    onClick={onVerifyIdentity}
+                    disabled={isVerifyingIdentity}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-[8px] bg-brand-primary px-2.5 text-[10px] font-bold text-brand-surface disabled:opacity-60"
+                  >
+                    {isVerifyingIdentity ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    )}
+                    <span>{isVerifyingIdentity ? 'در حال بررسی' : 'احراز هویت'}</span>
+                  </button>
+                )}
+              </div>
+            );
           })()}
         </div>
 
@@ -1539,9 +1652,11 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             <div className="divide-y divide-ui-border rounded-[12px] border border-ui-border px-3">
               {rolesAndSkills.roles.map((r) => {
                 const roleStatus2 = synced.getStatus('roles', r.role, r.cardId);
-                const isVerified = roleStatus2 === 'verified';
-                const partial = false;
                 const roleChip2 = getVerificationChipMeta(roleStatus2, 'role');
+                const needsRoleAction =
+                  roleStatus2 === null ||
+                  roleStatus2 === 'unverified' ||
+                  roleStatus2 === 'rejected';
 
                 return (
                   <div
@@ -1562,11 +1677,11 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                       <D4StatusChip status={roleChip2.d4} label={roleChip2.label} compact />
                     </div>
 
-                    {!isVerified && (
+                    {needsRoleAction && (
                       <button
                         type="button"
                         onClick={() =>
-                          onOpenRoleQa({
+                          openRoleQaTool({
                             cardId: r.cardId,
                             roleName: r.role,
                             specialty: r.specialties[0] || '',

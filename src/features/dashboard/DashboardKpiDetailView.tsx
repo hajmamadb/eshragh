@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileUp,
   Layers,
+  Loader2,
   MessageSquareText,
   Plus,
   RefreshCw,
@@ -104,6 +105,8 @@ interface DashboardKpiDetailViewProps {
   onOpenVerify: (cardId: string, envId: string) => void;
   onOpenMetrics: (cardId: string, envId: string) => void;
   onOpenDocSubmit: (cardId: string, verdict: RoleSkillVerdict) => void;
+  onVerifyIdentity: () => void;
+  isVerifyingIdentity: boolean;
   onNavigateToAddActivity: () => void;
   onOpenRoleQa: (focus?: { cardId?: string; roleName?: string; specialty?: string }) => void;
   /** Official Stage-1 decisions synced from SQLite admin verification desk */
@@ -172,6 +175,8 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
   onOpenVerify,
   onOpenMetrics,
   onOpenDocSubmit,
+  onVerifyIdentity,
+  isVerifyingIdentity,
   onNavigateToAddActivity,
   onOpenRoleQa,
   reviewStore,
@@ -313,6 +318,18 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
       percent: Math.round((completedStages / 4) * 100),
     };
   }, [user, flattenedEnvironments.length, verifiedEnvsCount, activity.profileCards, reviewStore, userEvaluations]);
+
+  const actionableSkillCount = allSkills.filter((skill) => {
+    const ownerCard = activity.profileCards.find((card) =>
+      (card.detectedSkills || []).includes(skill)
+    );
+    const status = getStatus('skills', skill, ownerCard?.id);
+    return status === null || status === 'unverified' || status === 'rejected';
+  }).length;
+  const identityReviewStatus = getStatus('identity', '');
+  const identityChip = verificationSteps.identityDone
+    ? { d4: 'green' as const, label: 'احرازشده' }
+    : getVerificationChipMeta(identityReviewStatus, 'identity');
 
   return (
     <div
@@ -773,6 +790,19 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                 {roles.map((r) => {
                   const roleSynced = getStatus('roles', r.role, r.cardId);
                   const roleChip = getVerificationChipMeta(roleSynced, 'role');
+                  const roleDocument = docRequests.find(
+                    (request) =>
+                      request.cardId === r.cardId &&
+                      request.verdict.itemType === 'role' &&
+                      request.verdict.name === r.role
+                  );
+                  const pendingRoleDocument =
+                    roleDocument &&
+                    (!roleDocument.verdict.documentSubmitted ||
+                      roleSynced === 'rejected' ||
+                      roleSynced === 'unverified')
+                      ? roleDocument
+                      : undefined;
                   return (
                     <div
                       key={r.role}
@@ -782,6 +812,40 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                         <span className="text-xs font-extrabold text-brand-primary">{r.role}</span>
                         <D4StatusChip status={roleChip.d4} label={roleChip.label} compact />
                       </div>
+                      {(pendingRoleDocument ||
+                        roleSynced === null ||
+                        roleSynced === 'unverified' ||
+                        roleSynced === 'rejected') && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            pendingRoleDocument
+                              ? onOpenDocSubmit(
+                                  pendingRoleDocument.cardId,
+                                  pendingRoleDocument.verdict
+                                )
+                              : onOpenRoleQa({
+                                  cardId: r.cardId,
+                                  roleName: r.role,
+                                  specialty: r.specialties[0] || '',
+                                })
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-ui-border-strong bg-brand-surface px-2.5 text-[10px] font-bold text-brand-primary hover:bg-ui-primary-soft"
+                        >
+                          {pendingRoleDocument ? (
+                            <FileUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <MessageSquareText className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {pendingRoleDocument
+                              ? pendingRoleDocument.verdict.documentSubmitted
+                                ? 'ارسال مجدد مدرک'
+                                : 'ارسال مدرک'
+                              : 'شروع احراز نقش'}
+                          </span>
+                        </button>
+                      )}
                       {r.specialties.length > 0 && (
                         <div className="text-[11px] text-status-gray">
                           تخصص: {r.specialties.join(' · ')}
@@ -821,6 +885,21 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                   );
                   const skillSynced = getStatus('skills', skill, relatedCard?.id);
                   const skillChip = getVerificationChipMeta(skillSynced, 'skill');
+                  const skillDocument = relatedCard
+                    ? docRequests.find(
+                        (request) =>
+                          request.cardId === relatedCard.id &&
+                          request.verdict.itemType === 'skill' &&
+                          request.verdict.name === skill
+                      )
+                    : undefined;
+                  const pendingSkillDocument =
+                    skillDocument &&
+                    (!skillDocument.verdict.documentSubmitted ||
+                      skillSynced === 'rejected' ||
+                      skillSynced === 'unverified')
+                      ? skillDocument
+                      : undefined;
                   const lc = matchedEval ? computeEvaluationLifecycle(matchedEval) : null;
                   const crit = matchedEval
                     ? normalizeSkillCriteria(
@@ -851,6 +930,40 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                           )}
                         </div>
                       </div>
+                      {(pendingSkillDocument ||
+                        skillSynced === null ||
+                        skillSynced === 'unverified' ||
+                        skillSynced === 'rejected') && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            pendingSkillDocument
+                              ? onOpenDocSubmit(
+                                  pendingSkillDocument.cardId,
+                                  pendingSkillDocument.verdict
+                                )
+                              : onOpenRoleQa({
+                                  cardId: relatedCard?.id,
+                                  roleName: relatedCard?.detectedRole,
+                                  specialty: skill,
+                                })
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-ui-border-strong bg-brand-surface px-2.5 text-[10px] font-bold text-brand-primary hover:bg-ui-primary-soft"
+                        >
+                          {pendingSkillDocument ? (
+                            <FileUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <MessageSquareText className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {pendingSkillDocument
+                              ? pendingSkillDocument.verdict.documentSubmitted
+                                ? 'ارسال مجدد مدرک'
+                                : 'ارسال مدرک'
+                              : 'ارزیابی این مهارت'}
+                          </span>
+                        </button>
+                      )}
 
                       {matchedEval && crit && (
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -935,11 +1048,28 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                   : 'احراز هویت فردی در انتظار تکمیل است.'}
               </div>
             </div>
-            <D4StatusChip
-              status={verificationSteps.identityDone ? 'green' : 'yellow'}
-              label={verificationSteps.identityDone ? 'احرازشده' : 'در انتظار'}
-              compact
-            />
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!verificationSteps.identityDone && (
+                <button
+                  type="button"
+                  onClick={onVerifyIdentity}
+                  disabled={isVerifyingIdentity}
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-[8px] bg-brand-primary px-2.5 text-[10px] font-bold text-brand-surface disabled:opacity-60"
+                >
+                  {isVerifyingIdentity ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isVerifyingIdentity ? 'در حال بررسی' : 'احراز هویت'}</span>
+                </button>
+              )}
+              <D4StatusChip
+                status={identityChip.d4}
+                label={identityChip.label}
+                compact
+              />
+            </div>
           </div>
 
           {/* Stage 2: Environments Ownership */}
@@ -1004,11 +1134,38 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                 ۳- احراز نقش‌ها و مهارت‌ها ({toPersianDigits(verificationSteps.skillsVerifiedCount)}{' '}
                 از {toPersianDigits(verificationSteps.totalSkillsAcrossCards)} مهارت)
               </div>
-              <D4StatusChip
-                status={verificationSteps.skillsVerifiedCount > 0 ? 'green' : 'yellow'}
-                label={verificationSteps.skillsVerifiedCount > 0 ? 'دارای احراز' : 'در بررسی'}
-                compact
-              />
+              <div className="flex shrink-0 items-center gap-1.5">
+                {actionableSkillCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeTab('roles_skills')}
+                    className="min-h-[34px] rounded-[8px] border border-ui-border-strong bg-brand-surface px-2.5 text-[10px] font-bold text-brand-primary hover:bg-ui-primary-soft"
+                  >
+                    اقدام
+                  </button>
+                )}
+                <D4StatusChip
+                  status={
+                    verificationSteps.totalSkillsAcrossCards === 0
+                      ? 'gray'
+                      : actionableSkillCount > 0
+                      ? 'blue'
+                      : verificationSteps.skillsVerifiedCount > 0
+                      ? 'green'
+                      : 'yellow'
+                  }
+                  label={
+                    verificationSteps.totalSkillsAcrossCards === 0
+                      ? 'ثبت نشده'
+                      : actionableSkillCount > 0
+                      ? 'نیازمند اقدام'
+                      : verificationSteps.skillsVerifiedCount > 0
+                      ? 'دارای احراز'
+                      : 'در انتظار کارشناس'
+                  }
+                  compact
+                />
+              </div>
             </div>
 
             {docRequests.filter((d) => !d.verdict.documentSubmitted).length > 0 && (
@@ -1048,7 +1205,9 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                 label={
                   verificationSteps.gradedPassingCount > 0
                     ? `${toPersianDigits(verificationSteps.gradedPassingCount)} سطح فعال`
-                    : 'در انتظار ارزیابی'
+                    : verificationSteps.skillsVerifiedCount > 0
+                    ? 'در انتظار ارزیابی کارشناس'
+                    : 'پس از احراز مهارت‌ها'
                 }
                 compact
               />

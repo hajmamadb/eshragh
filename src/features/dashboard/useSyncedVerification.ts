@@ -129,7 +129,19 @@ export function getVerificationChipMeta(
       return { d4: 'red', label: 'رد شده توسط کارشناس' };
     case 'unverified':
       return { d4: 'blue', label: 'نیازمند مستندات / عدم احراز' };
-    default:
-      return { d4: 'yellow', label: 'در نوبت تأیید' };
+    case 'pending':
+      return { d4: 'yellow', label: 'در انتظار بررسی کارشناس' };
+    case null:
+      return {
+        d4: 'blue',
+        label:
+          kind === 'role'
+            ? 'نیازمند احراز نقش'
+            : kind === 'skill'
+            ? 'نیازمند بررسی مهارت'
+            : kind === 'env'
+            ? 'نیازمند احراز مالکیت'
+            : 'نیازمند احراز هویت',
+      };
   }
 }

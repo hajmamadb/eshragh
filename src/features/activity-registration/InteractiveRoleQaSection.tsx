@@ -40,6 +40,8 @@ export interface InteractiveQaFocusRequest {
 interface InteractiveRoleQaSectionProps {
   cards: ProfileActivityCard[];
   focusedRequest?: InteractiveQaFocusRequest | null;
+  showManualSelector?: boolean;
+  onReturnToDashboard: () => void;
   onApplyResolution: (payload: {
     cardId: string | null;
     resolution: InteractiveQaResolution;
@@ -74,6 +76,8 @@ interface UncertainQueueItem {
 export const InteractiveRoleQaSection: React.FC<InteractiveRoleQaSectionProps> = ({
   cards,
   focusedRequest,
+  showManualSelector = true,
+  onReturnToDashboard,
   onApplyResolution,
   onNotify,
 }) => {
@@ -438,10 +442,17 @@ export const InteractiveRoleQaSection: React.FC<InteractiveRoleQaSectionProps> =
         )}
       </div>
 
+      {sessionState === 'idle' && !showManualSelector && uncertainQueue.length === 0 && (
+        <div className="rounded-[12px] bg-ui-subtle p-3 text-xs text-status-gray">
+          موردی برای رفع ابهام در پرونده وجود ندارد. برای ارزیابی نقش جدید، ابزار نقش را از داشبورد
+          باز کنید.
+        </div>
+      )}
+
       {/* =====================================================================
           STATE 1: IDLE — Select Uncertain Case or Target Role/Specialty
          ===================================================================== */}
-      {sessionState === 'idle' && (
+      {sessionState === 'idle' && (uncertainQueue.length > 0 || showManualSelector) && (
         <div className="space-y-4">
           {/* Discovered Uncertain Roles/Activities Queue */}
           {uncertainQueue.length > 0 && (
@@ -505,6 +516,7 @@ export const InteractiveRoleQaSection: React.FC<InteractiveRoleQaSectionProps> =
           )}
 
           {/* Custom / Direct Role & Specialty Selector */}
+          {showManualSelector && (
           <div className="rounded-[12px] border border-ui-border bg-ui-subtle p-3.5 space-y-3.5">
             <div className="text-xs font-bold text-brand-primary">
               {uncertainQueue.length > 0
@@ -644,6 +656,7 @@ export const InteractiveRoleQaSection: React.FC<InteractiveRoleQaSectionProps> =
               )}
             </button>
           </div>
+          )}
         </div>
       )}
 
@@ -1002,18 +1015,19 @@ export const InteractiveRoleQaSection: React.FC<InteractiveRoleQaSectionProps> =
               {/* Commit Action */}
               <button
                 type="button"
-                disabled={appliedOnce}
-                onClick={handleCommitResolution}
+                onClick={() =>
+                  appliedOnce ? onReturnToDashboard() : handleCommitResolution()
+                }
                 className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] px-4 text-sm font-bold transition-opacity duration-200 ${
                   appliedOnce
-                    ? 'bg-status-green text-brand-surface opacity-90'
+                    ? 'bg-status-green text-brand-surface hover:opacity-90'
                     : 'bg-brand-gradient text-brand-surface hover:opacity-95'
                 }`}
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>
                   {appliedOnce
-                    ? 'نتیجه قطعی در پرونده و داشبورد ذخیره شد'
+                    ? 'نتیجه ذخیره شد؛ بازگشت به داشبورد اصلی'
                     : 'ثبت نتیجه قطعی در پرونده و داشبورد'}
                 </span>
               </button>

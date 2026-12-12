@@ -12,7 +12,6 @@ import {
   MobileNavTab,
 } from './components/navigation/MobileAppShell';
 import { ActivityRegistrationPage } from './features/activity-registration/ActivityRegistrationPage';
-import { InteractiveQaFocusRequest } from './features/activity-registration/InteractiveRoleQaSection';
 import { RoleQaPage } from './features/activity-registration/RoleQaPage';
 import { AdminDashboardPage } from './features/admin/AdminDashboardPage';
 import { AuthPage } from './features/authentication/AuthPage';
@@ -47,6 +46,7 @@ import {
   saveAuthSession,
   setRegisteredUserProfile,
   updateUserLifecycleStatus,
+  verifyShahkarBackend,
 } from './services/auth.service';
 import {
   pullPhoneAccountFromCloud,
@@ -99,6 +99,7 @@ export default function App() {
     initialRoute.adminSection || 'verification'
   );
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [isVerifyingIdentity, setIsVerifyingIdentity] = useState(false);
 
   const [activity, setActivity] = useState<ActivityRecord>(() => {
     const initialAuth = getAuthSession();
@@ -130,7 +131,6 @@ export default function App() {
   const [pendingActivityDraft, setPendingActivityDraft] = useState<QuickActivityDraft | null>(
     null
   );
-  const [qaFocusRequest, setQaFocusRequest] = useState<InteractiveQaFocusRequest | null>(null);
   const [selectedGroupName, setSelectedGroupName] = useState<string | null>(
     initialRoute.groupName || null
   );
@@ -340,7 +340,6 @@ export default function App() {
     setIsInsideDirectChat(false);
     setExploreTargetUsername(null);
     setPendingActivityDraft(null);
-    setQaFocusRequest(null);
     setCurrentPage('dashboard');
     pushToast('success', message);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -377,7 +376,6 @@ export default function App() {
     setIsInsideDirectChat(false);
     setExploreTargetUsername(null);
     setPendingActivityDraft(null);
-    setQaFocusRequest(null);
     setCurrentPage('auth');
     pushToast('info', 'از حساب کاربری خارج شدید', 'اطلاعات این شماره به‌صورت مجزا ذخیره شد.');
   };
@@ -390,7 +388,17 @@ export default function App() {
   };
 
   const handleUpdateUserProfile = (
-    patch: Partial<Pick<UserProfile, 'firstName' | 'lastName' | 'province'>>
+    patch: Partial<
+      Pick<
+        UserProfile,
+        | 'firstName'
+        | 'lastName'
+        | 'province'
+        | 'shahkarVerified'
+        | 'shahkarTrackingId'
+        | 'shahkarMode'
+      >
+    >
   ) => {
     if (!session.user) return;
     const updatedUser: UserProfile = {
@@ -406,6 +414,43 @@ export default function App() {
     saveAuthSession(nextSession);
     setRegisteredUserProfile(updatedUser);
     scheduleCloudSync(updatedUser, activity);
+  };
+
+  const handleVerifyIdentity = async () => {
+    const user = session.user;
+    if (!user || isVerifyingIdentity) return;
+
+    setIsVerifyingIdentity(true);
+    try {
+      const result = await verifyShahkarBackend({
+        nationality: user.nationality,
+        identifier: user.identifierValue,
+        phone: user.phone,
+      });
+
+      const currentSession = getAuthSession();
+      if (
+        !currentSession.isAuthenticated ||
+        !currentSession.user ||
+        getAccountScopeKey(currentSession.user) !== getAccountScopeKey(user)
+      ) {
+        return;
+      }
+
+      if (!result.matched) {
+        pushToast('error', 'احراز هویت انجام نشد', result.message);
+        return;
+      }
+
+      handleUpdateUserProfile({
+        shahkarVerified: true,
+        shahkarTrackingId: result.trackingId,
+        shahkarMode: result.mode,
+      });
+      pushToast('success', 'احراز هویت تأیید شد', 'تطبیق شاهکار با موفقیت انجام شد.');
+    } finally {
+      setIsVerifyingIdentity(false);
+    }
   };
 
   const handleSelectMobileTab = (tab: MobileNavTab) => {
@@ -494,24 +539,6 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleOpenRoleQa = (focus?: {
-    cardId?: string;
-    roleName?: string;
-    specialty?: string;
-  }) => {
-    setIsInsideDirectChat(false);
-    if (focus) {
-      setQaFocusRequest({
-        ...focus,
-        triggerKey: Date.now(),
-      });
-    } else {
-      setQaFocusRequest(null);
-    }
-    setCurrentPage('role-qa');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
   const handleOpenAdmin = () => {
     setIsInsideDirectChat(false);
     setCurrentPage('admin');
@@ -586,6 +613,8 @@ export default function App() {
               activity={activity}
               onChangeActivity={handleChangeActivity}
               onUpdateProfile={handleUpdateUserProfile}
+              onVerifyIdentity={handleVerifyIdentity}
+              isVerifyingIdentity={isVerifyingIdentity}
               onNavigateToAddActivity={() => handleSelectMobileTab('activity')}
               onOpenGroupProfile={(groupName) => handleOpenGroupProfile(groupName, 'my-page')}
               onOpenDirect={() => handleOpenDirect()}
@@ -647,7 +676,8 @@ export default function App() {
               onChangeActivity={handleChangeActivity}
               onNavigateToAddActivity={() => handleSelectMobileTab('activity')}
               onStartActivityFromDraft={handleStartActivityFromDraft}
-              onOpenRoleQa={handleOpenRoleQa}
+              onVerifyIdentity={handleVerifyIdentity}
+              isVerifyingIdentity={isVerifyingIdentity}
               onNotify={pushToast}
             />
           )}
@@ -674,7 +704,7 @@ export default function App() {
             <RoleQaPage
               key={accountScopeKey}
               activity={activity}
-              focusedRequest={qaFocusRequest}
+              showManualSelector={false}
               onChangeActivity={handleChangeActivity}
               onBackToDashboard={() => handleSelectMobileTab('dashboard')}
               onNotify={pushToast}

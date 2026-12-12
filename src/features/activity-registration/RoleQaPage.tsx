@@ -11,6 +11,7 @@ import {
 interface RoleQaPageProps {
   activity: ActivityRecord;
   focusedRequest?: InteractiveQaFocusRequest | null;
+  showManualSelector?: boolean;
   onChangeActivity: (next: ActivityRecord) => void;
   onBackToDashboard: () => void;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
@@ -19,6 +20,7 @@ interface RoleQaPageProps {
 export const RoleQaPage: React.FC<RoleQaPageProps> = ({
   activity,
   focusedRequest,
+  showManualSelector = true,
   onChangeActivity,
   onBackToDashboard,
   onNotify,
@@ -165,6 +167,8 @@ export const RoleQaPage: React.FC<RoleQaPageProps> = ({
       <InteractiveRoleQaSection
         cards={activity.profileCards}
         focusedRequest={focusedRequest}
+        showManualSelector={showManualSelector}
+        onReturnToDashboard={onBackToDashboard}
         onApplyResolution={handleApplyInteractiveQaResolution}
         onNotify={onNotify}
       />
