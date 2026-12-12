@@ -1,0 +1,152 @@
+name: ساخت و استقرار production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: بررسی و ساخت
+    runs-on: ubuntu-latest
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@v4
+
+      - name: راه‌اندازی pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
+      - name: راه‌اندازی Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+
+      - name: نصب وابستگی‌ها
+        run: pnpm install --frozen-lockfile
+
+      - name: بررسی نوع‌ها
+        run: pnpm lint
+
+      - name: ساخت برنامه
+        run: pnpm build
+
+  deploy:
+    name: استقرار روی masalname.ir
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: آماده‌سازی اتصال امن SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_SSH_KEY" || { echo "::error::DEPLOY_SSH_KEY تنظیم نشده است."; exit 1; }
+          test -n "$DEPLOY_KNOWN_HOSTS" || { echo "::error::DEPLOY_KNOWN_HOSTS تنظیم نشده است."; exit 1; }
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
+
+      - name: استقرار فقط روی فرایند PM2 متعلق به این مخزن
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::DEPLOY_HOST نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::DEPLOY_PORT نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo "::error::DEPLOY_USER نامعتبر است."; exit 1; }
+
+          remote_command="bash -s"
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -p "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$remote_command" <<'REMOTE'
+          set -euo pipefail
+          expected_remote='https://github.com/hajmamadb/eshragh'
+
+          target="$(pm2 jlist | EXPECTED_REMOTE="$expected_remote" node -e '
+          const { execFileSync } = require("node:child_process");
+          let raw = "";
+          process.stdin.setEncoding("utf8");
+          process.stdin.on("data", (chunk) => raw += chunk);
+          process.stdin.on("end", () => {
+            const normalize = (url) => url.trim().toLowerCase()
+              .replace(/^git@github\.com:/, "https://github.com/")
+              .replace(/^ssh:\/\/git@github\.com\//, "https://github.com/")
+              .replace(/\.git$/, "")
+              .replace(/\/+$/, "");
+            const matches = new Map();
+            for (const app of JSON.parse(raw)) {
+              const cwd = app.pm2_env?.pm_cwd;
+              if (!cwd || !app.name) continue;
+              try {
+                const remote = execFileSync("git", ["-C", cwd, "remote", "get-url", "origin"], {
+                  encoding: "utf8",
+                  stdio: ["ignore", "pipe", "ignore"],
+                });
+                if (normalize(remote) === process.env.EXPECTED_REMOTE) {
+                  matches.set(`${app.name}\t${cwd}`, { name: app.name, cwd });
+                }
+              } catch (error) {
+                if (![2, 128].includes(error.status)) throw error;
+              }
+            }
+            if (matches.size !== 1) {
+              console.error(`Expected exactly one PM2 app for this repository; found ${matches.size}. Refusing deployment.`);
+              process.exit(1);
+            }
+            const [match] = matches.values();
+            process.stdout.write(`${match.name}\t${match.cwd}\n`);
+          });
+          ')"
+          IFS=$'\t' read -r app_name project_path <<< "$target"
+          [[ -n "$app_name" && "$project_path" == /* ]] || { echo "::error::مسیر برنامه از PM2 معتبر نیست."; exit 1; }
+          printf 'مخزن منطبق پیدا شد؛ فقط فرایند PM2 «%s» به‌روزرسانی می‌شود.\n' "$app_name"
+
+          if [[ -n "$(git -C "$project_path" status --porcelain)" ]]; then
+            echo "::error::دایرکتوری استقرار تغییر محلی دارد؛ برای جلوگیری از حذف داده‌ها deploy متوقف شد."
+            exit 1
+          fi
+          [[ "$(git -C "$project_path" branch --show-current)" == "main" ]] || {
+            echo "::error::دایرکتوری مخزن روی شاخه main نیست؛ deploy متوقف شد."
+            exit 1
+          }
+
+          git -C "$project_path" pull --ff-only origin main
+          cd "$project_path"
+          pnpm install --frozen-lockfile
+          pnpm build
+          pm2 reload "$app_name" --update-env
+          REMOTE
+
+      - name: بررسی سلامت سایت
+        env:
+          HEALTHCHECK_URL: ${{ vars.DEPLOY_HEALTHCHECK_URL || 'https://masalname.ir/' }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            if curl --fail --silent --max-time 10 "$HEALTHCHECK_URL" >/dev/null; then
+              echo "سایت پس از استقرار پاسخ‌گو است."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::سایت پس از استقرار در دسترس نشد."
+          exit 1
