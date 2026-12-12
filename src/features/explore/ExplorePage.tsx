@@ -38,6 +38,7 @@ import {
 } from '../../lib/storage';
 import {
   fetchPublicExploreFeedFromDb,
+  getCachedExploreSavesByCardId,
   PublicExploreFeedEntry,
 } from '../../services/state-sync.service';
 import { getReferenceCatalogList } from '../../services/catalog.service';
@@ -248,11 +249,17 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     loadInteractionsForAccount(accountScopeKey)
   );
   const [dbCommunityEntries, setDbCommunityEntries] = useState<PublicExploreFeedEntry[]>([]);
+  const [savesByCardId, setSavesByCardId] = useState<Record<string, string[]>>(() =>
+    getCachedExploreSavesByCardId()
+  );
 
   useEffect(() => {
     let active = true;
     void fetchPublicExploreFeedFromDb().then((entries) => {
-      if (active) setDbCommunityEntries(entries);
+      if (active) {
+        setDbCommunityEntries(entries);
+        setSavesByCardId(getCachedExploreSavesByCardId());
+      }
     });
     return () => {
       active = false;
@@ -1171,60 +1178,80 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                       )}
                     </div>
 
-                    {/* Left Side (End in RTL): Save + Comment + Evaluate Icons */}
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleSave(item.id, card.title)}
-                        aria-pressed={isSaved}
-                        aria-label={isSaved ? 'حذف از ذخیره‌شده‌ها' : 'ذخیره فعالیت'}
-                        title={isSaved ? 'ذخیره شده' : 'ذخیره'}
-                        className={`flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-200 ${
-                          isSaved
-                            ? 'bg-ui-primary-soft text-brand-primary'
-                            : 'text-status-gray hover:bg-ui-subtle hover:text-brand-primary'
-                        }`}
-                      >
-                        <Bookmark className={`h-4 w-4 ${isSaved ? 'fill-brand-primary' : ''}`} />
-                      </button>
+                    {/* Left Side (End in RTL): Save + Comment + Evaluate Icons (number centered under each icon) */}
+                    {(() => {
+                      const otherSaversCount = (
+                        savesByCardId[card.id] ||
+                        savesByCardId[item.id] ||
+                        []
+                      ).filter((sk) => sk !== accountScopeKey).length;
+                      const totalSavesCount = otherSaversCount + (isSaved ? 1 : 0);
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCommentInput('');
-                          setCommentItemId(item.id);
-                        }}
-                        aria-label={`نظردهی (${toPersianDigits(itemComments.length)} نظر)`}
-                        title="نظردهی"
-                        className="relative flex h-10 w-10 items-center justify-center rounded-[10px] text-status-gray hover:bg-ui-subtle hover:text-brand-primary transition-colors duration-200"
-                      >
-                        <MessageCircle className="h-4 w-4" />
-                        {itemComments.length > 0 && (
-                          <span className="absolute top-1 end-1 text-[9px] font-bold text-brand-primary tabular-nums leading-none">
-                            {toPersianDigits(itemComments.length)}
-                          </span>
-                        )}
-                      </button>
+                      return (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => toggleSave(item.id, card.title)}
+                            aria-pressed={isSaved}
+                            aria-label={
+                              isSaved
+                                ? `حذف از ذخیره‌شده‌ها (${toPersianDigits(totalSavesCount)} ذخیره)`
+                                : `ذخیره فعالیت (${toPersianDigits(totalSavesCount)} ذخیره)`
+                            }
+                            title={isSaved ? 'ذخیره شده' : 'ذخیره'}
+                            className={`flex h-11 min-w-[38px] flex-col items-center justify-center gap-0.5 rounded-[10px] px-1.5 transition-colors duration-200 ${
+                              isSaved
+                                ? 'bg-ui-primary-soft text-brand-primary'
+                                : 'text-status-gray hover:bg-ui-subtle hover:text-brand-primary'
+                            }`}
+                          >
+                            <Bookmark
+                              className={`h-4 w-4 shrink-0 ${isSaved ? 'fill-brand-primary' : ''}`}
+                            />
+                            <span className="text-[10px] font-bold tabular-nums leading-none">
+                              {toPersianDigits(totalSavesCount)}
+                            </span>
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEvaluateSheet(item.id)}
-                        aria-label={`ارزیابی فعالیت (امتیاز ${toPersianDigits(displayedRating)})`}
-                        title="ارزیابی"
-                        className={`relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-200 ${
-                          userRating
-                            ? 'bg-ui-gold-soft text-brand-gold'
-                            : 'text-status-gray hover:bg-ui-subtle hover:text-brand-gold'
-                        }`}
-                      >
-                        <Star
-                          className={`h-4 w-4 ${userRating ? 'fill-brand-gold text-brand-gold' : ''}`}
-                        />
-                        <span className="absolute bottom-0.5 text-[9px] font-bold tabular-nums leading-none">
-                          {toPersianDigits(displayedRating)}
-                        </span>
-                      </button>
-                    </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCommentInput('');
+                              setCommentItemId(item.id);
+                            }}
+                            aria-label={`نظردهی (${toPersianDigits(itemComments.length)} نظر)`}
+                            title="نظردهی"
+                            className="flex h-11 min-w-[38px] flex-col items-center justify-center gap-0.5 rounded-[10px] px-1.5 text-status-gray hover:bg-ui-subtle hover:text-brand-primary transition-colors duration-200"
+                          >
+                            <MessageCircle className="h-4 w-4 shrink-0" />
+                            <span className="text-[10px] font-bold text-brand-primary tabular-nums leading-none">
+                              {toPersianDigits(itemComments.length)}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEvaluateSheet(item.id)}
+                            aria-label={`ارزیابی فعالیت (امتیاز ${toPersianDigits(displayedRating)})`}
+                            title="ارزیابی"
+                            className={`flex h-11 min-w-[38px] flex-col items-center justify-center gap-0.5 rounded-[10px] px-1.5 transition-colors duration-200 ${
+                              userRating
+                                ? 'bg-ui-gold-soft text-brand-gold'
+                                : 'text-status-gray hover:bg-ui-subtle hover:text-brand-gold'
+                            }`}
+                          >
+                            <Star
+                              className={`h-4 w-4 shrink-0 ${
+                                userRating ? 'fill-brand-gold text-brand-gold' : ''
+                              }`}
+                            />
+                            <span className="text-[10px] font-bold tabular-nums leading-none">
+                              {toPersianDigits(displayedRating)}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </article>

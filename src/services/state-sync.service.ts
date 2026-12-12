@@ -591,11 +591,23 @@ export interface PublicExploreFeedEntry {
   profileCards: ActivityRecord['profileCards'];
 }
 
+let cachedExploreSavesByCardId: Record<string, string[]> = {};
+
+export function getCachedExploreSavesByCardId(): Record<string, string[]> {
+  return cachedExploreSavesByCardId;
+}
+
 export async function fetchPublicExploreFeedFromDb(): Promise<PublicExploreFeedEntry[]> {
   try {
     const response = await fetch('/api/state/explore-feed', { cache: 'no-store' });
     if (!response.ok) return [];
-    const data = (await response.json()) as { entries?: PublicExploreFeedEntry[] };
+    const data = (await response.json()) as {
+      entries?: PublicExploreFeedEntry[];
+      savesByCardId?: Record<string, string[]>;
+    };
+    if (data.savesByCardId && typeof data.savesByCardId === 'object') {
+      cachedExploreSavesByCardId = data.savesByCardId;
+    }
     return Array.isArray(data.entries) ? data.entries : [];
   } catch {
     return [];

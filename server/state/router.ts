@@ -330,8 +330,10 @@ export function createStateRouter(): express.Router {
   router.get('/explore-feed', (_req, res) => {
     try {
       const entries = db.listPublicExploreFeed();
+      const savesByCardId = db.getExploreSavesByCardId();
       return res.json({
         entries,
+        savesByCardId,
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {

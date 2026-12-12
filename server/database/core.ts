@@ -2790,6 +2790,42 @@ export class EshraghCoreDatabase {
     return feed;
   }
 
+  public getExploreSavesByCardId(): Record<string, string[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT account_scope_key, explore_interactions_json
+         FROM user_accounts_state
+         WHERE explore_interactions_json IS NOT NULL AND explore_interactions_json != ''`
+      )
+      .all() as Array<{ account_scope_key?: string; explore_interactions_json?: string }>;
+
+    const map = new Map<string, Set<string>>();
+    for (const r of rows) {
+      const scope = String(r.account_scope_key || '').trim();
+      if (!scope) continue;
+      const parsed = this.safeJsonParse<{ savedItemIds?: unknown }>(r.explore_interactions_json);
+      if (!parsed || !Array.isArray(parsed.savedItemIds)) continue;
+      for (const rawId of parsed.savedItemIds) {
+        if (typeof rawId !== 'string' || !rawId.trim()) continue;
+        // Extract canonical cardId from "own-<cardId>" or "db-<userId>-<cardId>" or raw "<cardId>"
+        const cardMatch = rawId.match(/(card-[A-Za-z0-9_-]+)$/);
+        const key = cardMatch ? cardMatch[1] : rawId.trim();
+        let set = map.get(key);
+        if (!set) {
+          set = new Set<string>();
+          map.set(key, set);
+        }
+        set.add(scope);
+      }
+    }
+
+    const result: Record<string, string[]> = {};
+    for (const [k, set] of map.entries()) {
+      result[k] = Array.from(set);
+    }
+    return result;
+  }
+
   private seedReferenceCatalogsIfEmpty(): void {
     const now = new Date().toISOString();
     const stmt = this.db.prepare(`
