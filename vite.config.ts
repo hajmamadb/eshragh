@@ -5,7 +5,13 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const buildId =
+    process.env.GITHUB_SHA || process.env.BUILD_ID || Date.now().toString(36);
+
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),

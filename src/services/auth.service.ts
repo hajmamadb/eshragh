@@ -2,6 +2,7 @@ import {
   getAccountScopeKey,
   readStorage,
   readScopedStorage,
+  removeScopedStorage,
   removeStorage,
   STORAGE_KEYS,
   writeScopedStorage,
@@ -222,7 +223,6 @@ function upsertRegisteredUser(profile: UserProfile, passwordMock?: string): bool
 }
 
 export function hasConfiguredPassword(profile: UserProfile): boolean {
-  if (profile.passwordSet) return true;
   const user = getRegisteredUsers().find(
     (entry) => getAccountScopeKey(entry.profile) === getAccountScopeKey(profile)
   );
@@ -237,6 +237,9 @@ export async function setUserPassword(
   profile: UserProfile,
   password: string
 ): Promise<UserProfile> {
+  if (password.length < 8 || password.length > 128) {
+    throw new Error('رمز عبور باید بین ۸ تا ۱۲۸ نویسه باشد.');
+  }
   const updatedProfile: UserProfile = {
     ...profile,
     passwordSet: true,
@@ -249,6 +252,25 @@ export async function setUserPassword(
   return updatedProfile;
 }
 
+export async function changeUserPassword(
+  profile: UserProfile,
+  currentPassword: string,
+  newPassword: string
+): Promise<UserProfile> {
+  if (hasConfiguredPassword(profile)) {
+    const storedUser = getRegisteredUsers().find(
+      (entry) => getAccountScopeKey(entry.profile) === getAccountScopeKey(profile)
+    );
+    if (
+      !storedUser?.passwordMock ||
+      !(await verifyPassword(currentPassword, storedUser.passwordMock))
+    ) {
+      throw new Error('رمز عبور فعلی صحیح نیست.');
+    }
+  }
+  return setUserPassword(profile, newPassword);
+}
+
 export function hasQuickLoginCredential(profile: UserProfile): boolean {
   const stored = readScopedStorage<{ credentialId?: string } | null>(
     STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
@@ -258,7 +280,20 @@ export function hasQuickLoginCredential(profile: UserProfile): boolean {
   return Boolean(stored?.credentialId);
 }
 
+export function removeQuickLoginCredential(profile: UserProfile): void {
+  removeScopedStorage(
+    STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
+    getAccountScopeKey(profile)
+  );
+  if (hasQuickLoginCredential(profile)) {
+    throw new Error('غیرفعال‌سازی ورود سریع در این دستگاه انجام نشد.');
+  }
+}
+
 export async function registerQuickLoginCredential(profile: UserProfile): Promise<void> {
+  if (!hasConfiguredPassword(profile)) {
+    throw new Error('برای فعال‌کردن ورود سریع، ابتدا رمز عبور حساب را تنظیم کنید.');
+  }
   if (
     !window.isSecureContext ||
     !navigator.credentials ||

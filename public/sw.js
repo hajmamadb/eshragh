@@ -1,4 +1,5 @@
-const CACHE_VERSION = 'eshragh-pwa-v1';
+const BUILD_ID = new URL(self.location.href).searchParams.get('build') || 'v1';
+const CACHE_VERSION = `eshragh-pwa-${BUILD_ID}`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -84,7 +85,7 @@ self.addEventListener('fetch', (event) => {
   // HTML navigations: Network-First, fall back to cached shell or offline page
   if (request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html')) {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
           if (response && response.ok && response.type === 'basic') {
             const copy = response.clone();

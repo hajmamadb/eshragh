@@ -132,12 +132,25 @@ export function initPwaSupport(): void {
 
   // Register Service Worker
   if ('serviceWorker' in navigator) {
+    let hasControlledPage = Boolean(navigator.serviceWorker.controller);
+    let isReloadingForUpdate = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hasControlledPage) {
+        hasControlledPage = true;
+        return;
+      }
+      if (isReloadingForUpdate) return;
+      isReloadingForUpdate = true;
+      window.location.reload();
+    });
+
     window.addEventListener('load', () => {
       void navigator.serviceWorker
-        .register('/sw.js', { scope: '/' })
+        .register(`/sw.js?build=${encodeURIComponent(__APP_BUILD_ID__)}`, {
+          scope: '/',
+        })
         .then((reg) => {
           updateState({ isSwReady: true });
-          // Automatically activate updated service worker cleanly
           reg.addEventListener('updatefound', () => {
             const nextWorker = reg.installing;
             if (!nextWorker) return;
@@ -147,9 +160,19 @@ export function initPwaSupport(): void {
               }
             });
           });
+
+          const checkForUpdate = () => {
+            if (document.visibilityState !== 'visible') return;
+            void reg.update().catch((error: unknown) => {
+              console.error('PWA update check failed.', error);
+            });
+          };
+          window.addEventListener('focus', checkForUpdate);
+          document.addEventListener('visibilitychange', checkForUpdate);
+          window.setInterval(checkForUpdate, 15 * 60 * 1000);
         })
-        .catch(() => {
-          // Non-fatal if SW blocked in restricted browser mode
+        .catch((error: unknown) => {
+          console.error('PWA service worker registration failed.', error);
         });
     });
   }

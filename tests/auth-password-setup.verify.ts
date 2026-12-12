@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  changeUserPassword,
   hasConfiguredPassword,
   loginWithPasswordMock,
   registerMockUser,
@@ -38,6 +39,10 @@ async function run() {
   assert.ok(session.user);
   assert.equal(hasConfiguredPassword(session.user), false);
   assert.equal(
+    hasConfiguredPassword({ ...session.user, passwordSet: true }),
+    false
+  );
+  assert.equal(
     (await loginWithPasswordMock(session.user.phone, 'temporary-password', true)).ok,
     false
   );
@@ -55,6 +60,23 @@ async function run() {
   );
   assert.equal(
     (await loginWithPasswordMock(updatedProfile.phone, 'secure-test-password', true)).ok,
+    true
+  );
+  await assert.rejects(
+    changeUserPassword(updatedProfile, 'incorrect-password', 'new-secure-password'),
+    /رمز عبور فعلی/
+  );
+  await changeUserPassword(
+    updatedProfile,
+    'secure-test-password',
+    'new-secure-password'
+  );
+  assert.equal(
+    (await loginWithPasswordMock(updatedProfile.phone, 'secure-test-password', true)).ok,
+    false
+  );
+  assert.equal(
+    (await loginWithPasswordMock(updatedProfile.phone, 'new-secure-password', true)).ok,
     true
   );
 

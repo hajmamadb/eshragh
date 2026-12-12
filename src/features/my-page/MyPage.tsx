@@ -13,13 +13,16 @@ import {
   Edit3,
   ExternalLink,
   Flag,
+  Fingerprint,
   Handshake,
   HelpCircle,
   Image as ImageIcon,
   Info,
   LayoutGrid,
   Link2,
+  Loader2,
   List,
+  LockKeyhole,
   LogOut,
   MapPin,
   MessageCircle,
@@ -59,6 +62,13 @@ import {
   writeScopedStorage,
 } from '../../lib/storage';
 import { loadAdminReviewStore } from '../../services/admin.service';
+import {
+  changeUserPassword,
+  hasConfiguredPassword,
+  hasQuickLoginCredential,
+  registerQuickLoginCredential,
+  removeQuickLoginCredential,
+} from '../../services/auth.service';
 import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
   resolveUserRoleSkills,
@@ -261,6 +271,72 @@ export const MyPage: React.FC<MyPageProps> = ({
   // Figma 3-screen state: main Profile, Edit Profile, and Settings
   const [screenView, setScreenView] = useState<ProfileScreenView>('profile');
   const [activeTab, setActiveTab] = useState<ProfileTabKey>('grid');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordConfirmation, setPasswordConfirmation] = useState('');
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [isQuickLoginEnabled, setIsQuickLoginEnabled] = useState(() =>
+    Boolean(user && hasQuickLoginCredential(user))
+  );
+  const [isUpdatingQuickLogin, setIsUpdatingQuickLogin] = useState(false);
+
+  useEffect(() => {
+    setIsQuickLoginEnabled(Boolean(user && hasQuickLoginCredential(user)));
+  }, [accountScopeKey, user]);
+
+  const handleChangePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!user || isChangingPassword) return;
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      onNotify('error', 'رمز عبور نامعتبر است', 'رمز باید بین ۸ تا ۱۲۸ نویسه باشد.');
+      return;
+    }
+    if (newPassword !== passwordConfirmation) {
+      onNotify('error', 'تغییر رمز انجام نشد', 'تکرار رمز عبور با رمز جدید یکسان نیست.');
+      return;
+    }
+
+    setIsChangingPassword(true);
+    try {
+      await changeUserPassword(user, currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setPasswordConfirmation('');
+      onNotify('success', 'رمز عبور با موفقیت تغییر کرد');
+    } catch (error) {
+      onNotify(
+        'error',
+        'تغییر رمز انجام نشد',
+        error instanceof Error ? error.message : 'خطای نامشخص در تغییر رمز عبور.'
+      );
+    } finally {
+      setIsChangingPassword(false);
+    }
+  };
+
+  const handleToggleQuickLogin = async () => {
+    if (!user || isUpdatingQuickLogin) return;
+    setIsUpdatingQuickLogin(true);
+    try {
+      if (isQuickLoginEnabled) {
+        removeQuickLoginCredential(user);
+        setIsQuickLoginEnabled(false);
+        onNotify('success', 'ورود سریع در این دستگاه غیرفعال شد');
+      } else {
+        await registerQuickLoginCredential(user);
+        setIsQuickLoginEnabled(true);
+        onNotify('success', 'ورود سریع در این دستگاه فعال شد');
+      }
+    } catch (error) {
+      onNotify(
+        'error',
+        'تنظیم ورود سریع انجام نشد',
+        error instanceof Error ? error.message : 'این دستگاه نتوانست ورود سریع را تنظیم کند.'
+      );
+    } finally {
+      setIsUpdatingQuickLogin(false);
+    }
+  };
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [openRenewalFormOnCard, setOpenRenewalFormOnCard] = useState(false);
@@ -1031,6 +1107,122 @@ export const MyPage: React.FC<MyPageProps> = ({
                 <span>مدیریت عضویت در گروه‌ها و تشکل‌ها</span>
               </button>
             </div>
+
+            {user && (
+              <div className="space-y-5 rounded-[12px] bg-[#F4F4F7] p-4">
+                <form onSubmit={handleChangePassword} className="space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <LockKeyhole className="h-5 w-5 shrink-0 text-[#2E3142]" />
+                    <div>
+                      <h4 className="text-[13px] font-extrabold text-[#111322]">
+                        {hasConfiguredPassword(user)
+                          ? 'تغییر رمز عبور'
+                          : 'تنظیم رمز عبور'}
+                      </h4>
+                      <p className="text-[11px] text-[#6C7182]">
+                        {hasConfiguredPassword(user)
+                          ? 'برای تغییر، رمز فعلی را هم وارد کنید.'
+                          : 'برای این حساب هنوز رمزی ثبت نشده است.'}{' '}
+                        رمز جدید باید حداقل ۸ نویسه داشته باشد.
+                      </p>
+                    </div>
+                  </div>
+
+                  {hasConfiguredPassword(user) && (
+                    <label className="block space-y-1">
+                      <span className="text-xs font-semibold text-[#2E3142]">
+                        رمز عبور فعلی
+                      </span>
+                      <input
+                        type="password"
+                        autoComplete="current-password"
+                        required
+                        value={currentPassword}
+                        onChange={(event) => setCurrentPassword(event.target.value)}
+                        className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
+                      />
+                    </label>
+                  )}
+
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-[#2E3142]">رمز جدید</span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      maxLength={128}
+                      required
+                      value={newPassword}
+                      onChange={(event) => setNewPassword(event.target.value)}
+                      className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-[#2E3142]">
+                      تکرار رمز جدید
+                    </span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      maxLength={128}
+                      required
+                      value={passwordConfirmation}
+                      onChange={(event) => setPasswordConfirmation(event.target.value)}
+                      className="min-h-11 w-full rounded-[9px] border border-[#D8D9E1] bg-white px-3 text-sm text-[#1D1F2E]"
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={isChangingPassword}
+                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[9px] bg-[#242760] px-4 text-xs font-bold text-white disabled:opacity-60"
+                  >
+                    {isChangingPassword && (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    )}
+                    {hasConfiguredPassword(user) ? 'ثبت رمز جدید' : 'ثبت رمز عبور'}
+                  </button>
+                </form>
+
+                <div className="space-y-3 border-t border-[#D8D9E1] pt-4">
+                  <div className="flex items-center gap-2.5">
+                    <Fingerprint className="h-5 w-5 shrink-0 text-[#2E3142]" />
+                    <div>
+                      <h4 className="text-[13px] font-extrabold text-[#111322]">
+                        ورود سریع بیومتریک
+                      </h4>
+                      <p className="text-[11px] leading-5 text-[#6C7182]">
+                        فعال‌سازی روی همین دستگاه؛ روش تأیید مانند اثر انگشت، تشخیص چهره
+                        یا قفل دستگاه را خود دستگاه تعیین می‌کند.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isUpdatingQuickLogin}
+                    onClick={() => void handleToggleQuickLogin()}
+                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[9px] border border-[#242760]/20 bg-white px-4 text-xs font-bold text-[#242760] disabled:opacity-60"
+                  >
+                    {isUpdatingQuickLogin ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Fingerprint className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    {isQuickLoginEnabled
+                      ? 'غیرفعال‌سازی ورود سریع'
+                      : 'فعال‌سازی ورود سریع با بیومتریک'}
+                  </button>
+                  <p className="text-[10px] text-[#6C7182]">
+                    وضعیت:{' '}
+                    <span className="font-bold">
+                      {isQuickLoginEnabled ? 'فعال در این دستگاه' : 'غیرفعال'}
+                    </span>
+                  </p>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Section 2: Network & Communication (ارتباط و شبکه) */}
