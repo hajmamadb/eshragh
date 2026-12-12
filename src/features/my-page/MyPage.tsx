@@ -1222,28 +1222,9 @@ export const MyPage: React.FC<MyPageProps> = ({
               <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">محیط‌ها</span>
             </div>
           </div>
-
-          {/* Two Equal-Width Side-by-Side Solid Deep-Navy CTA Buttons (Figma Style) */}
-          <div className="mt-5 grid w-full max-w-[310px] grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={openEditProfileScreen}
-              className="flex h-[40px] items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-3 text-[13px] font-bold text-white shadow-xs hover:bg-[#1B1E4E] active:scale-[0.98] transition-all"
-            >
-              <span>ویرایش پروفایل</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onNavigateToAddActivity}
-              className="flex h-[40px] items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-3 text-[13px] font-bold text-white shadow-xs hover:bg-[#1B1E4E] active:scale-[0.98] transition-all"
-            >
-              <span>افزودن فعالیت</span>
-            </button>
-          </div>
         </div>
 
-        {/* Profile Actions, Role-Skills, Primary Environment & Groups (Directly below stats & CTAs) */}
+        {/* Profile Actions, Role-Skills, Primary Environment & Groups (Directly below stats) */}
         <section
           aria-label="مهارت‌ها و پیوندهای صفحه من"
           className="mt-5 px-4 space-y-3"
