@@ -1,5 +1,6 @@
 export type AppPageKey =
   | 'auth'
+  | 'security-setup'
   | 'dashboard'
   | 'my-page'
   | 'explore'
@@ -37,6 +38,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     titleFa: 'ورود و ثبت‌نام',
     moduleGroup: 'auth',
     requiresAuth: false,
+  },
+  {
+    pageKey: 'security-setup',
+    code: 'SEC_SETUP',
+    routePath: '/security-setup',
+    titleFa: 'تنظیم امنیت ورود',
+    moduleGroup: 'auth',
+    requiresAuth: true,
   },
   {
     pageKey: 'dashboard',
@@ -217,6 +226,9 @@ export function parseAppLocation(loc: {
   if (cleanPath === '/auth' || cleanPath === '/login') {
     return { page: 'auth' };
   }
+  if (cleanPath === '/security-setup') {
+    return { page: 'security-setup' };
+  }
   if (cleanPath === '/dashboard') {
     return { page: 'dashboard' };
   }
@@ -266,6 +278,8 @@ export function buildAppRouteUrl(params: {
   switch (params.page) {
     case 'auth':
       return '/auth';
+    case 'security-setup':
+      return '/security-setup';
     case 'dashboard':
       return '/dashboard';
     case 'my-page':
@@ -311,7 +325,12 @@ export function getPageMetaForContext(
       code: key.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 12),
       routePath: buildAppRouteUrl({ page, adminSection }),
       titleFa: 'سامانه اشراق',
-      moduleGroup: page === 'admin' ? 'admin' : page === 'auth' ? 'auth' : 'portal',
+      moduleGroup:
+        page === 'admin'
+          ? 'admin'
+          : page === 'auth' || page === 'security-setup'
+          ? 'auth'
+          : 'portal',
       requiresAuth: page !== 'auth' && page !== 'admin',
     }
   );

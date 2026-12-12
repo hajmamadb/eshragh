@@ -18,6 +18,7 @@ export type ExternalAuthProvider = 'howzeh_sso' | 'gov_sso' | 'eitaa_sso';
 
 export interface UserProfile {
   id: string;
+  passwordSet?: boolean;
   phone: string;
   nationality: Nationality;
   identifierType: IdentifierType;
@@ -45,6 +46,7 @@ export interface AuthSession {
   isAuthenticated: boolean;
   authMethod:
     | 'password'
+    | 'passkey'
     | 'otp'
     | 'registration'
     | 'foreign_unique_code'

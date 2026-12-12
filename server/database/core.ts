@@ -1378,7 +1378,7 @@ export class EshraghCoreDatabase {
     return count;
   }
 
-  public listRegisteredUsers(): Array<{ profile: Record<string, unknown>; passwordMock: string }> {
+  public listRegisteredUsers(): Array<{ profile: Record<string, unknown>; passwordMock?: string }> {
     const rows = this.db
       .prepare(
         `SELECT account_scope_key, password_mock, profile_json
@@ -1389,15 +1389,16 @@ export class EshraghCoreDatabase {
       .all() as Array<Record<string, unknown>>;
 
     const seenScopes = new Set<string>();
-    const results: Array<{ profile: Record<string, unknown>; passwordMock: string }> = [];
+    const results: Array<{ profile: Record<string, unknown>; passwordMock?: string }> = [];
 
     for (const r of rows) {
       const profile = this.safeJsonParse<Record<string, unknown>>(r.profile_json);
       if (!profile || !profile.id) continue;
       seenScopes.add(String(r.account_scope_key || ''));
+      const passwordMock = String(r.password_mock || '');
       results.push({
         profile,
-        passwordMock: String(r.password_mock || 'eshragh1404'),
+        ...(passwordMock && passwordMock !== 'eshragh1404' ? { passwordMock } : {}),
       });
     }
 
@@ -1415,7 +1416,6 @@ export class EshraghCoreDatabase {
       seenUserIds.add(uid);
       results.push({
         profile,
-        passwordMock: 'eshragh1404',
       });
     }
 

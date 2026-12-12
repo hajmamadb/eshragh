@@ -4,6 +4,7 @@ import type { AuthSession, UserProfile } from '../types/user';
 export const STORAGE_KEYS = {
   AUTH_SESSION: 'eshragh_auth_session_v1',
   REGISTERED_USERS: 'eshragh_registered_users_v1',
+  QUICK_LOGIN_CREDENTIAL: 'eshragh_quick_login_credential_v1',
   ACTIVITY_RECORD: 'eshragh_activity_record_v1',
   DIAGNOSIS_RESULT: 'eshragh_diagnosis_result_v1',
   ROLE_SELECTION: 'eshragh_role_selection_v1',

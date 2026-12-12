@@ -1,8 +1,10 @@
 import {
   getAccountScopeKey,
   readStorage,
+  readScopedStorage,
   removeStorage,
   STORAGE_KEYS,
+  writeScopedStorage,
   writeStorage,
 } from '../lib/storage';
 import {
@@ -29,7 +31,101 @@ export interface ShahkarVerificationResponse {
 
 interface StoredUserEntry {
   profile: UserProfile;
-  passwordMock: string;
+  passwordMock?: string;
+}
+
+const LEGACY_DEFAULT_PASSWORD = 'eshragh1404';
+const PASSWORD_HASH_ITERATIONS = 210_000;
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToArrayBuffer(value: string): ArrayBuffer | null {
+  if (!/^(?:[0-9a-f]{2})+$/i.test(value)) return null;
+  const buffer = new ArrayBuffer(value.length / 2);
+  const bytes = new Uint8Array(buffer);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = Number.parseInt(value.slice(index * 2, index * 2 + 2), 16);
+  }
+  return buffer;
+}
+
+async function derivePasswordHash(password: string, salt: ArrayBuffer, iterations: number): Promise<ArrayBuffer> {
+  const encoded = new TextEncoder().encode(password);
+  const passwordBuffer = new ArrayBuffer(encoded.length);
+  new Uint8Array(passwordBuffer).set(encoded);
+  const key = await crypto.subtle.importKey('raw', passwordBuffer, 'PBKDF2', false, [
+    'deriveBits',
+  ]);
+  return crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    key,
+    256
+  );
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = new ArrayBuffer(16);
+  crypto.getRandomValues(new Uint8Array(salt));
+  const hash = await derivePasswordHash(password, salt, PASSWORD_HASH_ITERATIONS);
+  return `pbkdf2-sha256$${PASSWORD_HASH_ITERATIONS}$${bytesToHex(
+    new Uint8Array(salt)
+  )}$${bytesToHex(new Uint8Array(hash))}`;
+}
+
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [algorithm, iterationsValue, saltHex, expectedHash] = stored.split('$');
+  if (algorithm !== 'pbkdf2-sha256') return stored === password;
+
+  const iterations = Number(iterationsValue);
+  const salt = hexToArrayBuffer(saltHex || '');
+  const expected = hexToArrayBuffer(expectedHash || '');
+  if (
+    !Number.isInteger(iterations) ||
+    iterations < 100_000 ||
+    iterations > 1_000_000 ||
+    !salt ||
+    salt.byteLength !== 16 ||
+    !expected ||
+    expected.byteLength !== 32
+  ) {
+    return false;
+  }
+
+  const actual = new Uint8Array(
+    await derivePasswordHash(password, salt, iterations)
+  );
+  const expectedBytes = new Uint8Array(expected);
+  let mismatch = 0;
+  for (let index = 0; index < actual.length; index += 1) {
+    mismatch |= actual[index] ^ expectedBytes[index];
+  }
+  return mismatch === 0;
+}
+
+function encodeBase64Url(value: ArrayBuffer): string {
+  const bytes = new Uint8Array(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function decodeBase64Url(value: string): ArrayBuffer {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return buffer;
+}
+
+function createWebAuthnChallenge(): ArrayBuffer {
+  const buffer = new ArrayBuffer(32);
+  crypto.getRandomValues(new Uint8Array(buffer));
+  return buffer;
 }
 
 const DEFAULT_SESSION: AuthSession = {
@@ -103,11 +199,11 @@ function getRegisteredUsers(): StoredUserEntry[] {
   return readStorage<StoredUserEntry[]>(STORAGE_KEYS.REGISTERED_USERS, []);
 }
 
-function saveRegisteredUsers(users: StoredUserEntry[]): void {
-  writeStorage(STORAGE_KEYS.REGISTERED_USERS, users);
+function saveRegisteredUsers(users: StoredUserEntry[]): boolean {
+  return writeStorage(STORAGE_KEYS.REGISTERED_USERS, users);
 }
 
-function upsertRegisteredUser(profile: UserProfile, passwordMock?: string): void {
+function upsertRegisteredUser(profile: UserProfile, passwordMock?: string): boolean {
   const targetScope = getAccountScopeKey(profile);
   const existingUsers = getRegisteredUsers();
   const idx = existingUsers.findIndex(
@@ -120,12 +216,165 @@ function upsertRegisteredUser(profile: UserProfile, passwordMock?: string): void
       passwordMock: passwordMock ?? existingUsers[idx].passwordMock,
     };
   } else {
-    existingUsers.push({
-      profile,
-      passwordMock: passwordMock ?? 'eshragh1404',
-    });
+    existingUsers.push({ profile, passwordMock });
   }
-  saveRegisteredUsers(existingUsers);
+  return saveRegisteredUsers(existingUsers);
+}
+
+export function hasConfiguredPassword(profile: UserProfile): boolean {
+  if (profile.passwordSet) return true;
+  const user = getRegisteredUsers().find(
+    (entry) => getAccountScopeKey(entry.profile) === getAccountScopeKey(profile)
+  );
+  return Boolean(
+    user?.passwordMock &&
+      user.passwordMock !== LEGACY_DEFAULT_PASSWORD &&
+      user.passwordMock.trim()
+  );
+}
+
+export async function setUserPassword(
+  profile: UserProfile,
+  password: string
+): Promise<UserProfile> {
+  const updatedProfile: UserProfile = {
+    ...profile,
+    passwordSet: true,
+    updatedAt: new Date().toISOString(),
+  };
+  const passwordHash = await hashPassword(password);
+  if (!upsertRegisteredUser(updatedProfile, passwordHash)) {
+    throw new Error('ذخیره رمز عبور انجام نشد. فضای ذخیره‌سازی دستگاه را بررسی کنید.');
+  }
+  return updatedProfile;
+}
+
+export function hasQuickLoginCredential(profile: UserProfile): boolean {
+  const stored = readScopedStorage<{ credentialId?: string } | null>(
+    STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
+    null,
+    getAccountScopeKey(profile)
+  );
+  return Boolean(stored?.credentialId);
+}
+
+export async function registerQuickLoginCredential(profile: UserProfile): Promise<void> {
+  if (
+    !window.isSecureContext ||
+    !navigator.credentials ||
+    !window.PublicKeyCredential
+  ) {
+    throw new Error('ورود سریع در این مرورگر یا اتصال امن پشتیبانی نمی‌شود.');
+  }
+
+  const userId = new TextEncoder().encode(profile.id);
+  if (userId.length > 64) {
+    throw new Error('شناسه کاربری برای ثبت ورود سریع معتبر نیست.');
+  }
+
+  const credential = await navigator.credentials.create({
+    publicKey: {
+      challenge: createWebAuthnChallenge(),
+      rp: { name: 'سامانه اشراق', id: window.location.hostname },
+      user: {
+        id: userId,
+        name: profile.phone,
+        displayName: `${profile.firstName} ${profile.lastName}`.trim(),
+      },
+      pubKeyCredParams: [
+        { type: 'public-key', alg: -7 },
+        { type: 'public-key', alg: -257 },
+      ],
+      authenticatorSelection: {
+        residentKey: 'preferred',
+        userVerification: 'preferred',
+      },
+      timeout: 60_000,
+      attestation: 'none',
+    },
+  });
+
+  if (!(credential instanceof PublicKeyCredential)) {
+    throw new Error('ثبت ورود سریع در دستگاه انجام نشد.');
+  }
+
+  const saved = writeScopedStorage(
+    STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
+    { credentialId: credential.id },
+    getAccountScopeKey(profile)
+  );
+  if (!saved) {
+    throw new Error('ذخیره تنظیم ورود سریع در این دستگاه انجام نشد.');
+  }
+}
+
+export function findQuickLoginProfile(
+  nationality: Nationality,
+  phone: string,
+  identifier: string
+): UserProfile | undefined {
+  const entry =
+    nationality === 'foreign'
+      ? findUserByIdentifier(identifier)
+      : findUserByPhone(phone);
+  return entry && hasConfiguredPassword(entry.profile) &&
+    hasQuickLoginCredential(entry.profile)
+    ? entry.profile
+    : undefined;
+}
+
+export async function loginWithQuickPasskeyMock(
+  profile: UserProfile,
+  rememberMe: boolean
+): Promise<AuthSession> {
+  if (!navigator.credentials || !window.PublicKeyCredential) {
+    throw new Error('ورود سریع در این مرورگر پشتیبانی نمی‌شود.');
+  }
+  const stored = readScopedStorage<{ credentialId?: string } | null>(
+    STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
+    null,
+    getAccountScopeKey(profile)
+  );
+  if (!stored?.credentialId) {
+    throw new Error('برای این حساب ورود سریعی در این دستگاه ثبت نشده است.');
+  }
+
+  const credential = await navigator.credentials.get({
+    publicKey: {
+      challenge: createWebAuthnChallenge(),
+      rpId: window.location.hostname,
+      allowCredentials: [
+        {
+          type: 'public-key',
+          id: decodeBase64Url(stored.credentialId),
+        },
+      ],
+      userVerification: 'preferred',
+      timeout: 60_000,
+    },
+  });
+
+  if (
+    !(credential instanceof PublicKeyCredential) ||
+    credential.id !== stored.credentialId
+  ) {
+    throw new Error('تأیید ورود سریع انجام نشد.');
+  }
+
+  const user: UserProfile = {
+    ...profile,
+    rememberMe,
+    updatedAt: new Date().toISOString(),
+  };
+  upsertRegisteredUser(user);
+  const session: AuthSession = {
+    isAuthenticated: true,
+    authMethod: 'passkey',
+    user,
+    lastLoginAt: new Date().toISOString(),
+  };
+  saveAuthSession(session);
+  return session;
 }
 
 export function setRegisteredUserProfile(profile: UserProfile): void {
@@ -181,8 +430,7 @@ export async function verifyShahkarBackend(payload: {
 }
 
 export function registerMockUser(
-  draft: Omit<UserProfile, 'id' | 'status' | 'createdAt' | 'updatedAt'>,
-  passwordMock = 'eshragh1404'
+  draft: Omit<UserProfile, 'id' | 'status' | 'createdAt' | 'updatedAt'>
 ): AuthSession {
   const now = new Date().toISOString();
   const normalizedPhone = normalizePhone(draft.phone);
@@ -206,7 +454,7 @@ export function registerMockUser(
     updatedAt: now,
   };
 
-  upsertRegisteredUser(profile, passwordMock);
+  upsertRegisteredUser(profile);
 
   const session: AuthSession = {
     isAuthenticated: true,
@@ -218,17 +466,29 @@ export function registerMockUser(
   return session;
 }
 
-export function loginWithPasswordMock(
+export async function loginWithPasswordMock(
   phone: string,
   password: string,
   rememberMe: boolean
-): { ok: true; session: AuthSession } | { ok: false; error: string } {
+): Promise<{ ok: true; session: AuthSession } | { ok: false; error: string }> {
   const normalizedPhone = normalizePhone(phone);
   if (!password.trim()) {
     return { ok: false, error: 'لطفاً یک رمز عبور وارد کنید.' };
   }
 
   const found = findUserByPhone(normalizedPhone);
+  if (found && !hasConfiguredPassword(found.profile)) {
+    return {
+      ok: false,
+      error: 'برای این حساب هنوز رمز عبور تنظیم نشده است؛ با رمز یک‌بارمصرف وارد شوید.',
+    };
+  }
+  if (
+    found &&
+    (!found.passwordMock || !(await verifyPassword(password, found.passwordMock)))
+  ) {
+    return { ok: false, error: 'رمز عبور واردشده صحیح نیست.' };
+  }
   const now = new Date().toISOString();
   const scopeKey = getAccountScopeKey({
     phone: normalizedPhone,
@@ -240,6 +500,7 @@ export function loginWithPasswordMock(
   const profile: UserProfile = found
     ? {
         ...found.profile,
+        passwordSet: true,
         rememberMe,
         updatedAt: now,
       }
@@ -256,13 +517,15 @@ export function loginWithPasswordMock(
         nonSeminaryEducation: '',
         acceptedTerms: true,
         isPhoneVerifiedMock: true,
+        passwordSet: true,
         rememberMe,
         status: 'initial_info',
         createdAt: now,
         updatedAt: now,
       };
 
-  upsertRegisteredUser(profile, password);
+  const passwordHash = found?.passwordMock || (await hashPassword(password));
+  upsertRegisteredUser(profile, passwordHash);
 
   const session: AuthSession = {
     isAuthenticated: true,
@@ -274,17 +537,29 @@ export function loginWithPasswordMock(
   return { ok: true, session };
 }
 
-export function loginWithForeignUniqueCodeMock(
+export async function loginWithForeignUniqueCodeMock(
   uniqueCode: string,
   password: string,
   rememberMe: boolean
-): { ok: true; session: AuthSession } | { ok: false; error: string } {
+): Promise<{ ok: true; session: AuthSession } | { ok: false; error: string }> {
   const normalizedCode = sanitizeDigitsOnly(uniqueCode, FOREIGN_UNIQUE_CODE_LENGTH);
   if (!password.trim()) {
     return { ok: false, error: 'لطفاً یک رمز عبور وارد کنید.' };
   }
 
   const found = findUserByIdentifier(normalizedCode);
+  if (found && !hasConfiguredPassword(found.profile)) {
+    return {
+      ok: false,
+      error: 'برای این حساب هنوز رمز عبور تنظیم نشده است؛ با رمز یک‌بارمصرف وارد شوید.',
+    };
+  }
+  if (
+    found &&
+    (!found.passwordMock || !(await verifyPassword(password, found.passwordMock)))
+  ) {
+    return { ok: false, error: 'رمز عبور واردشده صحیح نیست.' };
+  }
   const now = new Date().toISOString();
   const scopeKey = `foreign_${normalizedCode}`;
 
@@ -308,7 +583,8 @@ export function loginWithForeignUniqueCodeMock(
         updatedAt: now,
       };
 
-  upsertRegisteredUser(profile, password);
+  const passwordHash = found?.passwordMock || (await hashPassword(password));
+  upsertRegisteredUser(profile, passwordHash);
 
   const session: AuthSession = {
     isAuthenticated: true,

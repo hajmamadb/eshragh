@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Fingerprint,
   Globe,
   IdCard,
   KeyRound,
@@ -43,6 +44,8 @@ import {
   loginWithForeignUniqueCodeMock,
   loginWithOtpMock,
   loginWithPasswordMock,
+  findQuickLoginProfile,
+  loginWithQuickPasskeyMock,
   OtpChannelPreference,
   requestOtp,
   registerMockUser,
@@ -80,6 +83,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginBotUrl, setLoginBotUrl] = useState<string | null>(null);
   const [isRequestingOtp, setIsRequestingOtp] = useState(false);
+  const [isQuickLoginInProgress, setIsQuickLoginInProgress] = useState(false);
   const [activeSsoProvider, setActiveSsoProvider] =
     useState<ExternalAuthProvider | null>(null);
 
@@ -139,7 +143,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     setIdentifierType(next === 'iranian' ? 'national_code' : 'unique_foreign_code');
   };
 
-  const handlePasswordLoginSubmit = (e: React.FormEvent) => {
+  const handlePasswordLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
 
@@ -149,16 +153,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
         setLoginError(codeErr);
         return;
       }
-      const result = loginWithForeignUniqueCodeMock(
-        loginForeignUniqueCode,
-        loginPassword,
-        rememberMe
-      );
-      if (!result.ok) {
-        setLoginError(result.error);
-        return;
+      try {
+        const result = await loginWithForeignUniqueCodeMock(
+          loginForeignUniqueCode,
+          loginPassword,
+          rememberMe
+        );
+        if (!result.ok) {
+          setLoginError(result.error);
+          return;
+        }
+        onAuthSuccess(result.session, 'ورود کاربر اتباع با کد یکتا با موفقیت انجام شد.');
+      } catch (loginError) {
+        setLoginError(
+          loginError instanceof Error ? loginError.message : 'ورود انجام نشد.'
+        );
       }
-      onAuthSuccess(result.session, 'ورود کاربر اتباع با کد یکتا با موفقیت انجام شد.');
       return;
     }
 
@@ -167,12 +177,52 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
       setLoginError(phoneErr);
       return;
     }
-    const result = loginWithPasswordMock(loginPhone, loginPassword, rememberMe);
-    if (!result.ok) {
-      setLoginError(result.error);
+    try {
+      const result = await loginWithPasswordMock(loginPhone, loginPassword, rememberMe);
+      if (!result.ok) {
+        setLoginError(result.error);
+        return;
+      }
+      onAuthSuccess(result.session, 'ورود به سامانه اشراق با موفقیت انجام شد.');
+    } catch (loginError) {
+      setLoginError(loginError instanceof Error ? loginError.message : 'ورود انجام نشد.');
+    }
+  };
+
+  const handleQuickLoginSubmit = async () => {
+    setLoginError(null);
+    const codeError =
+      loginNationality === 'foreign'
+        ? validateForeignUniqueCode(loginForeignUniqueCode)
+        : validateIranianMobile(loginPhone);
+    if (codeError) {
+      setLoginError(codeError);
       return;
     }
-    onAuthSuccess(result.session, 'ورود به سامانه اشراق با موفقیت انجام شد.');
+
+    const profile = findQuickLoginProfile(
+      loginNationality,
+      loginPhone,
+      loginForeignUniqueCode
+    );
+    if (!profile) {
+      setLoginError('برای این حساب، ورود سریع در این دستگاه تنظیم نشده است.');
+      return;
+    }
+
+    setIsQuickLoginInProgress(true);
+    try {
+      const session = await loginWithQuickPasskeyMock(profile, rememberMe);
+      onAuthSuccess(session, 'ورود سریع با Passkey با موفقیت انجام شد.');
+    } catch (quickLoginError) {
+      setLoginError(
+        quickLoginError instanceof Error
+          ? quickLoginError.message
+          : 'تأیید ورود سریع انجام نشد.'
+      );
+    } finally {
+      setIsQuickLoginInProgress(false);
+    }
   };
 
   const sendLoginOtp = async (
@@ -349,6 +399,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
 
   const identifierPlaceholder =
     nationality === 'iranian' ? 'کد ملی ۱۰ رقمی' : 'کد یکتای ۱۲ رقمی';
+  const quickLoginProfile = findQuickLoginProfile(
+    loginNationality,
+    loginPhone,
+    loginForeignUniqueCode
+  );
 
   return (
     <div className="mobile-viewport-canvas">
@@ -626,6 +681,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                       </span>
                       <ArrowLeft className="h-4 w-4" />
                     </button>
+
+                    {quickLoginProfile && (
+                      <button
+                        type="button"
+                        disabled={isQuickLoginInProgress}
+                        onClick={() => void handleQuickLoginSubmit()}
+                        className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] border border-brand-primary/30 bg-ui-blue-soft px-4 text-sm font-bold text-brand-primary disabled:opacity-60"
+                      >
+                        {isQuickLoginInProgress ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Fingerprint className="h-5 w-5" aria-hidden="true" />
+                        )}
+                        ورود سریع با اثر انگشت یا Passkey
+                      </button>
+                    )}
 
                     {loginNationality === 'iranian' ? (
                       <>

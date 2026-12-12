@@ -267,7 +267,7 @@ export interface RemoteAccountStateResponse {
 }
 
 export interface GlobalStateResponse {
-  registeredUsers: Array<{ profile: UserProfile; passwordMock: string }>;
+  registeredUsers: Array<{ profile: UserProfile; passwordMock?: string }>;
   adminReviews: AdminReviewStore;
   skillEvaluations?: SkillEvaluationStore;
   customRoleBank: unknown;
@@ -292,11 +292,11 @@ export async function hydrateGlobalStateFromDb(): Promise<GlobalStateResponse | 
     const data = (await response.json()) as GlobalStateResponse;
 
     // 1. Merge registered users (DB + any unsynced local-only entries)
-    const localUsers = readStorage<Array<{ profile: UserProfile; passwordMock: string }>>(
+    const localUsers = readStorage<Array<{ profile: UserProfile; passwordMock?: string }>>(
       STORAGE_KEYS.REGISTERED_USERS,
       []
     );
-    const mergedUsersMap = new Map<string, { profile: UserProfile; passwordMock: string }>();
+    const mergedUsersMap = new Map<string, { profile: UserProfile; passwordMock?: string }>();
     for (const u of data.registeredUsers || []) {
       if (!u?.profile) continue;
       mergedUsersMap.set(getAccountScopeKey(u.profile), u);

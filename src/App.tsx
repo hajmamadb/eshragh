@@ -15,6 +15,7 @@ import { ActivityRegistrationPage } from './features/activity-registration/Activ
 import { RoleQaPage } from './features/activity-registration/RoleQaPage';
 import { AdminDashboardPage } from './features/admin/AdminDashboardPage';
 import { AuthPage } from './features/authentication/AuthPage';
+import { PasswordSetupPage } from './features/authentication/PasswordSetupPage';
 import { UserDashboardPage } from './features/dashboard/UserDashboardPage';
 import { DirectMessagesPage } from './features/direct/DirectMessagesPage';
 import { ExplorePage } from './features/explore/ExplorePage';
@@ -43,8 +44,10 @@ import {
 import {
   clearAuthSession,
   getAuthSession,
+  hasConfiguredPassword,
   saveAuthSession,
   setRegisteredUserProfile,
+  setUserPassword,
   updateUserLifecycleStatus,
   verifyShahkarBackend,
 } from './services/auth.service';
@@ -78,6 +81,15 @@ import { AuthSession, UserProfile } from './types/user';
 initDatabaseStateSync();
 
 type AppPage = AppPageKey;
+const POST_SETUP_PAGES: AppPage[] = [
+  'dashboard',
+  'my-page',
+  'explore',
+  'activity',
+  'direct',
+  'role-qa',
+  'group-profile',
+];
 
 interface ToastMessage {
   id: string;
@@ -94,6 +106,31 @@ export default function App() {
     typeof window !== 'undefined'
       ? parseAppLocation(window.location)
       : { page: null };
+  const [postSetupRoute] = useState(() => {
+    const savedPage = readStorage<string>(STORAGE_KEYS.CURRENT_PAGE, 'dashboard');
+    const page =
+      initialRoute.page && POST_SETUP_PAGES.includes(initialRoute.page)
+        ? initialRoute.page
+        : POST_SETUP_PAGES.includes(savedPage as AppPage)
+        ? (savedPage as AppPage)
+        : 'dashboard';
+    return {
+      page,
+      directThreadId:
+        page === 'direct' && initialRoute.page === 'direct'
+          ? initialRoute.directThreadId
+          : undefined,
+      exploreUsername:
+        page === 'explore' && initialRoute.page === 'explore'
+          ? initialRoute.exploreUsername
+          : undefined,
+      groupName:
+        page === 'group-profile' && initialRoute.page === 'group-profile'
+          ? initialRoute.groupName
+          : undefined,
+    };
+  });
+  const postSetupPage = postSetupRoute.page;
 
   const [adminSection, setAdminSection] = useState<AdminSectionKey>(
     initialRoute.adminSection || 'verification'
@@ -139,14 +176,16 @@ export default function App() {
 
   const [currentPage, setCurrentPage] = useState<AppPage>(() => {
     if (initialRoute.page === 'admin') return 'admin';
-    if (initialRoute.page === 'auth') return 'auth';
     const savedAuth = getAuthSession();
+    if (!savedAuth.isAuthenticated || !savedAuth.user) return 'auth';
+    if (!hasConfiguredPassword(savedAuth.user)) return 'security-setup';
+    if (initialRoute.page === 'auth') return 'auth';
+    if (initialRoute.page === 'security-setup') return postSetupPage;
     if (initialRoute.page) {
-      return savedAuth.isAuthenticated ? initialRoute.page : 'auth';
+      return initialRoute.page;
     }
     const savedPage = readStorage<string>(STORAGE_KEYS.CURRENT_PAGE, 'dashboard');
     if (savedPage === 'admin') return 'admin';
-    if (!savedAuth.isAuthenticated) return 'auth';
     if (savedPage === 'my-page') return 'my-page';
     if (savedPage === 'explore') return 'explore';
     if (savedPage === 'direct') return 'direct';
@@ -168,7 +207,7 @@ export default function App() {
 
   // Sync canonical exact URL for every page and admin section
   useEffect(() => {
-    if (currentPage !== 'group-profile') {
+    if (currentPage !== 'group-profile' && currentPage !== 'security-setup') {
       writeStorage(STORAGE_KEYS.CURRENT_PAGE, currentPage);
     }
     if (typeof window === 'undefined') return;
@@ -203,12 +242,29 @@ export default function App() {
         setCurrentPage('admin');
         return;
       }
+      if (
+        session.isAuthenticated &&
+        session.user &&
+        !hasConfiguredPassword(session.user) &&
+        parsed.page !== 'security-setup'
+      ) {
+        setCurrentPage('security-setup');
+        return;
+      }
       if (parsed.page === 'auth') {
         setCurrentPage('auth');
         return;
       }
       if (!session.isAuthenticated) {
         setCurrentPage('auth');
+        return;
+      }
+      if (parsed.page === 'security-setup') {
+        setCurrentPage(
+          session.user && hasConfiguredPassword(session.user)
+            ? postSetupPage
+            : 'security-setup'
+        );
         return;
       }
       if (parsed.groupName) setSelectedGroupName(parsed.groupName);
@@ -223,7 +279,7 @@ export default function App() {
       window.removeEventListener('popstate', syncFromBrowserLocation);
       window.removeEventListener('hashchange', syncFromBrowserLocation);
     };
-  }, [session.isAuthenticated]);
+  }, [session.isAuthenticated, session.user, postSetupPage]);
 
   const hydrateAccountFromServerDb = useCallback(
     async (user: UserProfile, scopeKey: string) => {
@@ -336,11 +392,24 @@ export default function App() {
         : null
     );
     setUnreadDirectCount(nextUnread);
-    setDirectTargetThreadId(null);
-    setIsInsideDirectChat(false);
-    setExploreTargetUsername(null);
+    setDirectTargetThreadId(
+      postSetupPage === 'direct' ? postSetupRoute.directThreadId || null : null
+    );
+    setIsInsideDirectChat(
+      postSetupPage === 'direct' && Boolean(postSetupRoute.directThreadId)
+    );
+    setExploreTargetUsername(
+      postSetupPage === 'explore' ? postSetupRoute.exploreUsername || null : null
+    );
+    setSelectedGroupName(
+      postSetupPage === 'group-profile' ? postSetupRoute.groupName || null : null
+    );
     setPendingActivityDraft(null);
-    setCurrentPage('dashboard');
+    setCurrentPage(
+      nextSession.user && !hasConfiguredPassword(nextSession.user)
+        ? 'security-setup'
+        : postSetupPage
+    );
     pushToast('success', message);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -359,6 +428,16 @@ export default function App() {
         }
       });
     }
+  };
+
+  const handleSetUserPassword = async (password: string) => {
+    if (!session.user) return;
+    const user = await setUserPassword(session.user, password);
+    const nextSession: AuthSession = { ...session, user };
+    setSession(nextSession);
+    saveAuthSession(nextSession);
+    setRegisteredUserProfile(user);
+    scheduleCloudSync(user, activity);
   };
 
   const handleLogout = () => {
@@ -583,14 +662,24 @@ export default function App() {
           onExitAdmin={handleExitAdmin}
           onNotify={pushToast}
         />
-      ) : currentPage === 'auth' ? (
+      ) : currentPage === 'security-setup' && session.user ? (
+        <PasswordSetupPage
+          user={session.user}
+          onPasswordSet={handleSetUserPassword}
+          onComplete={() => {
+            setCurrentPage(postSetupPage);
+            pushToast('success', 'تنظیمات امنیتی تکمیل شد');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+      ) : currentPage === 'auth' || !session.isAuthenticated || !session.user ? (
         <div data-eshragh-module="AuthPage">
           <AuthPage onAuthSuccess={handleAuthSuccess} />
         </div>
       ) : (
         <MobileAppShell
           activeTab={
-            currentPage === 'role-qa'
+            currentPage === 'security-setup' || currentPage === 'role-qa'
               ? 'dashboard'
               : currentPage === 'group-profile'
               ? groupReturnPage
