@@ -5,7 +5,6 @@
 
 import './lib/firebase';
 import { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
 import {
   MobileAppShell,
   MobileNavTab,
@@ -18,9 +17,11 @@ import { AuthPage } from './features/authentication/AuthPage';
 import { UserDashboardPage } from './features/dashboard/UserDashboardPage';
 import { DirectMessagesPage } from './features/direct/DirectMessagesPage';
 import { ExplorePage } from './features/explore/ExplorePage';
+import { GroupProfilePage } from './features/groups/GroupProfilePage';
 import { MyPage } from './features/my-page/MyPage';
 import {
   getAccountScopeKey,
+  readScopedStorage,
   readStorage,
   STORAGE_KEYS,
   writeScopedStorage,
@@ -46,6 +47,13 @@ import {
   openOrCreateDirectThread,
   PeerDescriptor,
 } from './services/direct.service';
+import {
+  emitGamificationEvent,
+  fetchGamificationState,
+  getGamificationUserId,
+  syncLiveUserToGamification,
+} from './services/gamification.service';
+import { fetchRoleSkillsCatalog } from './services/role-skills.service';
 import { ActivityRecord, QuickActivityDraft } from './types/activity';
 import { AuthSession, UserProfile } from './types/user';
 
@@ -57,6 +65,7 @@ type AppPage =
   | 'dashboard'
   | 'activity'
   | 'role-qa'
+  | 'group-profile'
   | 'admin';
 
 function isAdminUrlRequested(): boolean {
@@ -97,6 +106,9 @@ export default function App() {
     null
   );
   const [qaFocusRequest, setQaFocusRequest] = useState<InteractiveQaFocusRequest | null>(null);
+  const [selectedGroupName, setSelectedGroupName] = useState<string | null>(null);
+  const [groupReturnPage, setGroupReturnPage] = useState<'my-page' | 'explore'>('my-page');
+  const [groupMembershipVersion, setGroupMembershipVersion] = useState(0);
 
   const [currentPage, setCurrentPage] = useState<AppPage>(() => {
     if (isAdminUrlRequested()) return 'admin';
@@ -118,7 +130,9 @@ export default function App() {
   );
 
   useEffect(() => {
-    writeStorage(STORAGE_KEYS.CURRENT_PAGE, currentPage);
+    if (currentPage !== 'group-profile') {
+      writeStorage(STORAGE_KEYS.CURRENT_PAGE, currentPage);
+    }
   }, [currentPage]);
 
   useEffect(() => {
@@ -130,6 +144,18 @@ export default function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  useEffect(() => {
+    void fetchRoleSkillsCatalog();
+  }, []);
+
+  useEffect(() => {
+    void fetchGamificationState().then(() => {
+      if (session.isAuthenticated && session.user) {
+        void syncLiveUserToGamification(session.user, activity);
+      }
+    });
+  }, [session.isAuthenticated, session.user, activity]);
 
   const hydrateFromCloudIfPresent = useCallback(async (user: UserProfile, scopeKey: string) => {
     try {
@@ -200,6 +226,17 @@ export default function App() {
 
     if (nextSession.user) {
       void hydrateFromCloudIfPresent(nextSession.user, nextScopeKey);
+      void syncLiveUserToGamification(nextSession.user, nextActivity).then(() => {
+        if (nextSession.user) {
+          void emitGamificationEvent({
+            userId: getGamificationUserId(nextSession.user),
+            eventType: 'UserRegistered',
+            trustTier: nextSession.user.shahkarVerified ? 'verified' : 'self_declared',
+            payload: { phone: nextSession.user.phone, province: nextSession.user.province },
+            idempotencyKey: `UserRegistered::${getGamificationUserId(nextSession.user)}`,
+          });
+        }
+      });
     }
   };
 
@@ -228,16 +265,6 @@ export default function App() {
     setActivity(saved);
     setLastSavedAt(saved.updatedAt);
     scheduleCloudSync(session.user, saved);
-  };
-
-  const handleSaveDraft = () => {
-    const saved = saveActivityRecord(activity, accountScopeKey);
-    setActivity(saved);
-    setLastSavedAt(saved.updatedAt);
-    const updatedSession = updateUserLifecycleStatus('activity_registered');
-    setSession(updatedSession);
-    scheduleCloudSync(updatedSession.user, saved);
-    pushToast('success', 'اطلاعات فعالیت ذخیره شد');
   };
 
   const handleSelectMobileTab = (tab: MobileNavTab) => {
@@ -270,6 +297,53 @@ export default function App() {
     setExploreTargetUsername(username);
     setCurrentPage('explore');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenGroupProfile = (groupName: string, from: 'my-page' | 'explore') => {
+    setIsInsideDirectChat(false);
+    setSelectedGroupName(groupName);
+    setGroupReturnPage(from);
+    setCurrentPage('group-profile');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const isMemberOfSelectedGroup = (() => {
+    void groupMembershipVersion;
+    if (!selectedGroupName) return false;
+    const saved = readScopedStorage<{ groups?: string[] }>(
+      STORAGE_KEYS.SOCIAL_PROFILE,
+      {},
+      accountScopeKey
+    );
+    return Array.isArray(saved.groups) && saved.groups.includes(selectedGroupName);
+  })();
+
+  const handleToggleGroupMembership = (groupName: string) => {
+    const saved = readScopedStorage<Record<string, unknown>>(
+      STORAGE_KEYS.SOCIAL_PROFILE,
+      {},
+      accountScopeKey
+    );
+    const currentGroups = Array.isArray(saved.groups)
+      ? saved.groups.filter((g): g is string => typeof g === 'string')
+      : [];
+    const exists = currentGroups.includes(groupName);
+    const nextGroups = exists
+      ? currentGroups.filter((g) => g !== groupName)
+      : [...currentGroups, groupName];
+    writeScopedStorage(
+      STORAGE_KEYS.SOCIAL_PROFILE,
+      {
+        ...saved,
+        groups: nextGroups,
+      },
+      accountScopeKey
+    );
+    setGroupMembershipVersion((v) => v + 1);
+    pushToast(
+      exists ? 'info' : 'success',
+      exists ? `عضویت در «${groupName}» لغو شد` : `عضویت شما در «${groupName}» ثبت شد`
+    );
   };
 
   const handleStartActivityFromDraft = (draft: QuickActivityDraft) => {
@@ -322,6 +396,8 @@ export default function App() {
       ? 'داشبورد کاربری'
       : currentPage === 'role-qa'
       ? 'پرسش و پاسخ نقش و تخصص'
+      : currentPage === 'group-profile'
+      ? 'پروفایل گروه و تشکل'
       : 'ثبت فعالیت';
 
   return (
@@ -334,22 +410,16 @@ export default function App() {
           onNotify={pushToast}
         />
       ) : currentPage === 'auth' ? (
-        <div className="relative">
-          <div className="fixed top-3 end-3 z-40">
-            <button
-              type="button"
-              onClick={handleOpenAdmin}
-              className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-ui-border-strong bg-brand-surface/95 px-3 text-xs font-bold text-brand-primary shadow-sm backdrop-blur-sm hover:bg-ui-primary-soft transition-colors whitespace-nowrap"
-            >
-              <ShieldCheck className="h-4 w-4 text-brand-tertiary" />
-              <span>داشبورد مدیریت</span>
-            </button>
-          </div>
-          <AuthPage onAuthSuccess={handleAuthSuccess} />
-        </div>
+        <AuthPage onAuthSuccess={handleAuthSuccess} />
       ) : (
         <MobileAppShell
-          activeTab={currentPage === 'role-qa' ? 'dashboard' : currentPage}
+          activeTab={
+            currentPage === 'role-qa'
+              ? 'dashboard'
+              : currentPage === 'group-profile'
+              ? groupReturnPage
+              : currentPage
+          }
           pageTitle={pageTitle}
           lastSavedAt={lastSavedAt}
           user={session.user}
@@ -367,6 +437,7 @@ export default function App() {
               activity={activity}
               onChangeActivity={handleChangeActivity}
               onNavigateToAddActivity={() => handleSelectMobileTab('activity')}
+              onOpenGroupProfile={(groupName) => handleOpenGroupProfile(groupName, 'my-page')}
               onOpenDirect={() => handleOpenDirect()}
               unreadDirectCount={unreadDirectCount}
               onNotify={pushToast}
@@ -381,7 +452,24 @@ export default function App() {
               initialProfileUsername={exploreTargetUsername}
               onChangeActivity={handleChangeActivity}
               onOpenMyPage={() => handleSelectMobileTab('my-page')}
+              onOpenGroupProfile={(groupName) => handleOpenGroupProfile(groupName, 'explore')}
               onOpenDirectWithUser={(peer) => handleOpenDirect(peer)}
+              onNotify={pushToast}
+            />
+          )}
+
+          {currentPage === 'group-profile' && selectedGroupName && (
+            <GroupProfilePage
+              groupName={selectedGroupName}
+              backLabel={groupReturnPage === 'my-page' ? 'بازگشت به صفحه من' : 'بازگشت به اکسپلور'}
+              isMember={isMemberOfSelectedGroup}
+              onToggleMembership={handleToggleGroupMembership}
+              onBack={() => {
+                setCurrentPage(groupReturnPage);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenMemberProfile={(username) => handleOpenExploreProfile(username)}
+              onOpenDirectWithCoordinator={(peer) => handleOpenDirect(peer)}
               onNotify={pushToast}
             />
           )}
@@ -419,8 +507,6 @@ export default function App() {
               initialDraft={pendingActivityDraft}
               onConsumeInitialDraft={() => setPendingActivityDraft(null)}
               onChangeActivity={handleChangeActivity}
-              onSaveDraft={handleSaveDraft}
-              onGoToDashboard={() => handleSelectMobileTab('dashboard')}
               onPublishedProfileCard={() => {
                 const updatedSession = updateUserLifecycleStatus('activity_registered');
                 setSession(updatedSession);

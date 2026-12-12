@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bot,
   Briefcase,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ClipboardCheck,
@@ -17,6 +18,7 @@ import {
   GraduationCap,
   IdCard,
   Layers,
+  Loader2,
   MapPin,
   MessageSquareText,
   Phone,
@@ -29,13 +31,19 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart';
 import { D4StatusChip, D4StatusVariant } from '../../components/ui/StatusBadge';
 import {
   EXPERIENCE_OPTIONS,
   PARTICIPATION_OPTIONS,
 } from '../../data/activity-catalog';
+import {
+  buildNextVersionedMetrics,
+  getNormalizedMetricsHistory,
+} from '../../lib/metrics-history';
 import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
-import { sanitizeDigitsOnly } from '../../lib/validation';
+import { normalizeSafeHttpUrl, sanitizeDigitsOnly } from '../../lib/validation';
+import { detectChannelMetricsWithAi } from '../../services/activity.service';
 import {
   ActivityEnvironmentItem,
   ActivityRecord,
@@ -58,6 +66,7 @@ import {
   renderPlatformIcon,
 } from '../activity-registration/LinkActivityIntroSection';
 import { FirstStepActivityCard } from './FirstStepActivityCard';
+import { UserGamificationDashboard } from '../gamification/UserGamificationDashboard';
 
 interface UserDashboardPageProps {
   user: UserProfile | null;
@@ -176,6 +185,16 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     cardId: string;
     environmentId: string;
   } | null>(null);
+  const [updatingMetricsByEnv, setUpdatingMetricsByEnv] = useState<Record<string, boolean>>({});
+  const [metricsFeedbackByEnv, setMetricsFeedbackByEnv] = useState<
+    Record<
+      string,
+      { type: 'success' | 'info' | 'error'; text: string; suggestScreenshot?: boolean }
+    >
+  >({});
+  const [screenshotUploaderOpenByEnv, setScreenshotUploaderOpenByEnv] = useState<
+    Record<string, boolean>
+  >({});
   const [docTarget, setDocTarget] = useState<{
     cardId: string;
     verdictId: string;
@@ -184,6 +203,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [docUrl, setDocUrl] = useState('');
   const [docNote, setDocNote] = useState('');
   const docFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dashboardView, setDashboardView] = useState<'overview' | 'gamification'>('overview');
 
   const flattenedEnvironments = useMemo<FlattenedEnvironment[]>(() => {
     const list: FlattenedEnvironment[] = [];
@@ -416,6 +436,100 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     onNotify('success', 'آمار و شاخص رشد محیط به‌روزرسانی شد');
   };
 
+  const handleInstantSmartMetricsUpdate = async (
+    item: FlattenedEnvironment,
+    screenshotFile?: File | null
+  ) => {
+    const envId = item.env.id;
+    if (updatingMetricsByEnv[envId]) return;
+
+    const safeUrl = normalizeSafeHttpUrl(item.env.url);
+    const links = safeUrl ? [safeUrl] : [];
+    const description = (item.card.sourceNote || item.card.summary || '').trim();
+
+    setUpdatingMetricsByEnv((prev) => ({ ...prev, [envId]: true }));
+    setMetricsFeedbackByEnv((prev) => {
+      const next = { ...prev };
+      delete next[envId];
+      return next;
+    });
+
+    let screenshotPayload: { mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; data: string } | undefined;
+    if (screenshotFile) {
+      const validMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+      if (validMimes.has(screenshotFile.type)) {
+        screenshotPayload = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const raw = typeof reader.result === 'string' ? reader.result : '';
+            const base64 = raw.includes(',') ? raw.split(',')[1] : raw;
+            resolve(
+              base64
+                ? {
+                    mimeType: screenshotFile.type as 'image/png' | 'image/jpeg' | 'image/webp',
+                    data: base64,
+                  }
+                : undefined
+            );
+          };
+          reader.onerror = () => resolve(undefined);
+          reader.readAsDataURL(screenshotFile);
+        });
+      }
+    }
+
+    const startedAt = Date.now();
+    const res =
+      links.length > 0 || screenshotPayload || description
+        ? await detectChannelMetricsWithAi({
+            links,
+            description: description || undefined,
+            screenshot: screenshotPayload,
+            provider: 'auto',
+          })
+        : { ok: false as const, error: '' };
+
+    // Ensure loading indicator is visibly smooth (~650ms min)
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < 650) {
+      await new Promise((r) => setTimeout(r, 650 - elapsed));
+    }
+
+    const { metrics: nextMetrics, latestSnapshot, usedPrototypeFallback } =
+      buildNextVersionedMetrics({
+        previousMetrics: item.metrics,
+        detectedMetrics: res.ok ? res.metrics : null,
+        seedKey: item.env.id || item.env.url || item.env.title,
+        screenshotName: screenshotFile?.name,
+      });
+
+    setUpdatingMetricsByEnv((prev) => ({ ...prev, [envId]: false }));
+    handleApplyEnvironmentMetrics(item.card.id, envId, nextMetrics);
+
+    if (usedPrototypeFallback && !screenshotFile) {
+      setScreenshotUploaderOpenByEnv((prev) => ({ ...prev, [envId]: true }));
+    }
+
+    setMetricsFeedbackByEnv((prevMap) => ({
+      ...prevMap,
+      [envId]: screenshotFile
+        ? {
+            type: 'success',
+            text: `نسخه ${toPersianDigits(latestSnapshot.version)} از روی اسکرین‌شات «${screenshotFile.name}» استخراج و ثبت شد.`,
+          }
+        : usedPrototypeFallback
+        ? {
+            type: 'success',
+            text: `نسخه ${toPersianDigits(latestSnapshot.version)} آمار به‌روزرسانی و در تاریخچه ثبت شد. در صورت نیاز می‌توانید اسکرین‌شات صفحه کانال را نیز زیر همین بخش بارگذاری کنید.`,
+            suggestScreenshot: true,
+          }
+        : {
+            type: 'success',
+            text: `نسخه ${toPersianDigits(latestSnapshot.version)} آمار مستقیم از لینک استخراج و ثبت شد.`,
+          },
+    }));
+  };
+
   const activeDocTarget = useMemo(() => {
     if (!docTarget) return null;
     const found = rolesAndSkills.docRequests.find(
@@ -505,6 +619,38 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Top Switcher: Existing Dashboard Overview vs Comprehensive 7-Section Gamification Hub */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-[12px] border border-ui-border bg-brand-surface p-1 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setDashboardView('overview')}
+          className={`flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-xs font-bold transition-colors ${
+            dashboardView === 'overview'
+              ? 'bg-brand-primary text-brand-surface'
+              : 'text-status-gray hover:text-brand-primary'
+          }`}
+        >
+          <Activity className="h-4 w-4" />
+          <span>داشبورد فعالیت‌ها</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setDashboardView('gamification')}
+          className={`flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-xs font-bold transition-colors ${
+            dashboardView === 'gamification'
+              ? 'bg-brand-primary text-brand-surface'
+              : 'text-status-gray hover:text-brand-primary'
+          }`}
+        >
+          <Award className="h-4 w-4 text-brand-gold-light" />
+          <span>مسیر رشد و گیمیفیکیشن</span>
+        </button>
+      </div>
+
+      {dashboardView === 'gamification' ? (
+        <UserGamificationDashboard user={user} onNotify={onNotify} />
+      ) : (
+        <>
       {/* First-Step Onboarding Activity Card: Visible until the user registers their first activity */}
       {activity.profileCards.length === 0 && (
         <FirstStepActivityCard
@@ -899,16 +1045,113 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMetricsTarget({ cardId: card.id, environmentId: env.id })
-                        }
-                        className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[8px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors duration-200"
-                      >
-                        <Sparkles className="h-3.5 w-3.5 text-brand-tertiary" />
-                        <span>به‌روزرسانی هوشمند آمار و رشد</span>
-                      </button>
+                      {(() => {
+                        const isUpdating = Boolean(updatingMetricsByEnv[env.id]);
+                        const feedback = metricsFeedbackByEnv[env.id];
+                        const metricsHistory = getNormalizedMetricsHistory(metrics, env.id);
+                        const showScreenshotBox = Boolean(
+                          screenshotUploaderOpenByEnv[env.id] || feedback?.suggestScreenshot
+                        );
+
+                        return (
+                          <div className="space-y-2.5">
+                            {metricsHistory.length > 0 && (
+                              <MetricsGrowthChart
+                                history={metricsHistory}
+                                title="نمودار روند رشد نسخه‌های آمار"
+                                compact
+                              />
+                            )}
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isUpdating}
+                                onClick={() => void handleInstantSmartMetricsUpdate(item)}
+                                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors duration-200 disabled:opacity-70 disabled:cursor-wait"
+                              >
+                                {isUpdating ? (
+                                  <>
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-tertiary" />
+                                    <span>در حال استخراج و ثبت نسخه جدید آمار...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Sparkles className="h-3.5 w-3.5 text-brand-tertiary" />
+                                    <span>به‌روزرسانی هوشمند آمار و رشد</span>
+                                  </>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isUpdating}
+                                onClick={() =>
+                                  setScreenshotUploaderOpenByEnv((prev) => ({
+                                    ...prev,
+                                    [env.id]: !prev[env.id],
+                                  }))
+                                }
+                                title="بارگذاری اسکرین‌شات آمار کانال"
+                                aria-label="بارگذاری اسکرین‌شات آمار کانال"
+                                className={`flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border transition-colors ${
+                                  showScreenshotBox
+                                    ? 'border-brand-primary bg-ui-primary-soft text-brand-primary'
+                                    : 'border-ui-border-strong bg-brand-surface text-brand-primary hover:bg-ui-primary-soft'
+                                }`}
+                              >
+                                <Camera className="h-4 w-4 text-brand-tertiary" />
+                              </button>
+                            </div>
+
+                            {feedback && (
+                              <div
+                                className={`rounded-[8px] px-2.5 py-1.5 text-[11px] font-medium leading-5 ${
+                                  feedback.type === 'success'
+                                    ? 'bg-ui-green-soft text-status-green'
+                                    : feedback.type === 'error'
+                                    ? 'bg-ui-red-soft text-status-red'
+                                    : 'bg-brand-surface text-status-gray border border-ui-border'
+                                }`}
+                              >
+                                {feedback.text}
+                              </div>
+                            )}
+
+                            {showScreenshotBox && (
+                              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-[10px] border border-dashed border-brand-primary/40 bg-brand-surface px-3 py-2.5 text-xs hover:bg-ui-primary-soft/50 transition-colors">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <Camera className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-brand-primary">
+                                      بارگذاری اسکرین‌شات صفحه کانال
+                                    </div>
+                                    <div className="text-[10px] text-status-gray truncate">
+                                      تصویر PNG / JPG / WEBP (لیست پست‌ها و ممبرها) برای ثبت نسخه جدید
+                                    </div>
+                                  </div>
+                                </div>
+                                <span className="shrink-0 rounded-[8px] bg-ui-primary-soft px-2.5 py-1 text-[11px] font-bold text-brand-primary">
+                                  انتخاب فایل
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp"
+                                  disabled={isUpdating}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (file) {
+                                      void handleInstantSmartMetricsUpdate(item, file);
+                                    }
+                                  }}
+                                  className="sr-only"
+                                />
+                              </label>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </article>
@@ -949,9 +1192,21 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         </div>
 
         {rolesAndSkills.roles.length === 0 ? (
-          <div className="rounded-[12px] bg-ui-subtle p-4 text-xs font-normal text-status-gray">
-            با ثبت حداقل یک محیط فعالیت در بخش «ثبت فعالیت»، نقش‌ها، موضوعات تخصصی و مهارت‌های
-            شما به‌صورت خودکار در این بخش نمایش داده می‌شوند.
+          <div className="flex flex-col gap-2.5 rounded-[12px] bg-ui-subtle p-4 text-xs font-normal text-status-gray">
+            <p>
+              با ثبت حداقل یک محیط فعالیت در بخش «ثبت فعالیت»، نقش‌ها، موضوعات تخصصی و مهارت‌های
+              شما به‌صورت خودکار در این بخش نمایش داده می‌شوند.
+            </p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onNavigateToAddActivity}
+                className="inline-flex items-center gap-1 rounded-[8px] border border-brand-primary/20 bg-ui-primary-soft px-2 py-0.5 text-[11px] font-bold text-brand-primary hover:bg-ui-tertiary-soft transition-colors duration-200 whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <span>افزودن</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-4">
@@ -1090,9 +1345,19 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           <h3 className="text-xs font-bold text-brand-primary">احراز مالکیت محیط‌های فعالیت</h3>
 
           {flattenedEnvironments.length === 0 ? (
-            <div className="flex items-center justify-between rounded-[12px] border border-ui-border p-3 text-xs text-status-gray">
-              <span>محیطی برای احراز ثبت نشده است</span>
-              <D4StatusChip status="gray" label="ثبت نشده" compact />
+            <div className="flex items-center justify-between gap-2 rounded-[12px] border border-ui-border p-3 text-xs text-status-gray">
+              <span className="min-w-0 truncate">محیطی برای احراز ثبت نشده است</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <D4StatusChip status="gray" label="ثبت نشده" compact />
+                <button
+                  type="button"
+                  onClick={onNavigateToAddActivity}
+                  className="inline-flex items-center gap-1 rounded-[8px] border border-brand-primary/20 bg-ui-primary-soft px-2 py-0.5 text-[11px] font-bold text-brand-primary hover:bg-ui-tertiary-soft transition-colors duration-200 whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                  <span>افزودن</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="divide-y divide-ui-border rounded-[12px] border border-ui-border px-3">
@@ -1149,9 +1414,19 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           <h3 className="text-xs font-bold text-brand-primary">وضعیت احراز نقش‌ها و تخصص‌ها</h3>
 
           {rolesAndSkills.roles.length === 0 ? (
-            <div className="flex items-center justify-between rounded-[12px] border border-ui-border p-3 text-xs text-status-gray">
-              <span>نقشی ثبت نشده است</span>
-              <D4StatusChip status="gray" label="ورود نکرده" compact />
+            <div className="flex items-center justify-between gap-2 rounded-[12px] border border-ui-border p-3 text-xs text-status-gray">
+              <span className="min-w-0 truncate">نقشی ثبت نشده است</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <D4StatusChip status="gray" label="ورود نکرده" compact />
+                <button
+                  type="button"
+                  onClick={onNavigateToAddActivity}
+                  className="inline-flex items-center gap-1 rounded-[8px] border border-brand-primary/20 bg-ui-primary-soft px-2 py-0.5 text-[11px] font-bold text-brand-primary hover:bg-ui-tertiary-soft transition-colors duration-200 whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                  <span>افزودن</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="divide-y divide-ui-border rounded-[12px] border border-ui-border px-3">
@@ -1496,6 +1771,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

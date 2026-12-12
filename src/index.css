@@ -52,6 +52,10 @@
   --radius-md: 12px;
   --radius-lg: 16px;
 
+  /* Avatar Shape Tokens (tokens.json -> avatar-shape, Material 3 Expressive) */
+  --avatar-radius-individual: 9999px;
+  --avatar-radius-group: 22%;
+
   /* Layout Dimensions (tokens.json -> layout) */
   --layout-appbar: 64px;
   --layout-container: 450px;
@@ -161,6 +165,19 @@
   background-image: var(--gradient-brand);
 }
 
+/* Material 3 Expressive Entity Avatar Shape Utilities */
+.avatar-shape-individual {
+  border-radius: var(--avatar-radius-individual);
+}
+
+.avatar-shape-group {
+  border-radius: var(--avatar-radius-group);
+}
+
+.avatar-shape-official-org {
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--color-primary) 16%, transparent));
+}
+
 .mobile-viewport-canvas {
   min-height: 100dvh;
   background-color: var(--color-background);
@@ -249,7 +266,7 @@
   display: flex;
   align-items: center;
   width: max-content;
-  animation: carouselSlideRight var(--skills-carousel-duration, 18s) linear infinite;
+  animation: carouselSlideRight var(--skills-carousel-duration, 36s) linear infinite;
   will-change: transform;
 }
 

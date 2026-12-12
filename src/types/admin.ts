@@ -1,4 +1,4 @@
-import { ActivityRecord, PlatformChannelType } from './activity';
+import { ActivityRecord, ChannelMetricsSnapshot, PlatformChannelType } from './activity';
 import { UserProfile } from './user';
 
 export type AdminVerificationStatus =
@@ -38,6 +38,7 @@ export interface AdminVerificationEvidence {
   membersCount?: string;
   avgViews?: string;
   weeklyPosts?: string;
+  metricsHistory?: ChannelMetricsSnapshot[];
   roleHierarchy?: string;
   aiConfidencePercent?: number;
   aiReasoning?: string;

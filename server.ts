@@ -4,14 +4,19 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { createGamificationRouter } from './server/gamification/router';
+import { getRoleSkillsRepository } from './server/role-skills/database';
+import { createRoleSkillsRouter } from './server/role-skills/router';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 app.use(express.json({ limit: '8mb' }));
+app.use('/api/gamification', createGamificationRouter());
+app.use('/api/role-skills', createRoleSkillsRouter());
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 6500;
 
 interface RoleCatalogItem {
   id: string;
@@ -48,52 +53,103 @@ interface IsmcAiConfig {
   model: string;
 }
 
+const DEFAULT_ISMC_AI_BASE_URL = 'https://ai.ismc.ir/api';
+const DEFAULT_ISMC_AI_API_KEY = 'sk-5K6TXne1qfnoiUWXvbQ0lg';
+const DEFAULT_ISMC_AI_MODEL = 'qwen38';
+
+let ismcRateLimitResetAtMs = 0;
+
 function getIsmcAiConfig(): IsmcAiConfig | null {
-  const apiKey = process.env.ISMC_AI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_ISMC_AI_API_KEY') {
+  const envKey = process.env.ISMC_AI_API_KEY?.trim();
+  const apiKey =
+    envKey && envKey !== 'MY_ISMC_AI_API_KEY' ? envKey : DEFAULT_ISMC_AI_API_KEY;
+  if (!apiKey) {
     return null;
   }
-  const rawBase = (process.env.ISMC_AI_BASE_URL?.trim() || 'https://ai.ismc.ir/api').replace(
+  const rawBase = (process.env.ISMC_AI_BASE_URL?.trim() || DEFAULT_ISMC_AI_BASE_URL).replace(
     /\/+$/,
     ''
   );
   if (!/^https:\/\//i.test(rawBase)) {
     return null;
   }
-  const model = process.env.ISMC_AI_MODEL?.trim() || 'qwen38';
+  const model = process.env.ISMC_AI_MODEL?.trim() || DEFAULT_ISMC_AI_MODEL;
   return { baseUrl: rawBase, apiKey, model };
+}
+
+function isIsmcRateLimitError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('ISMC_RATE_LIMIT') ||
+    msg.includes('throttling_error') ||
+    msg.includes('Rate limit exceeded') ||
+    msg.includes('کد وضعیت 429')
+  );
+}
+
+function parseIsmcRateLimitWaitMs(textBody: string, headers: Headers): number {
+  const retryAfterRaw = headers.get('retry-after')?.trim();
+  if (retryAfterRaw && /^\d+(?:\.\d+)?$/.test(retryAfterRaw)) {
+    const sec = Number(retryAfterRaw);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(65000, Math.max(2500, Math.ceil(sec * 1000) + 500));
+    }
+  }
+  const resetMatch = textBody.match(
+    /Limit resets at:\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s*UTC/i
+  );
+  if (resetMatch) {
+    const resetMs = Date.parse(`${resetMatch[1]}T${resetMatch[2]}Z`);
+    if (Number.isFinite(resetMs)) {
+      const diff = resetMs - Date.now() + 1200;
+      return Math.min(65000, Math.max(2500, diff));
+    }
+  }
+  return 8000;
 }
 
 async function callIsmcChatJson(
   config: IsmcAiConfig,
   systemInstruction: string,
   userPrompt: string,
-  screenshot?: { mimeType: string; data: string } | null
+  screenshot?: { mimeType: string; data: string } | null,
+  options?: { maxTokens?: number; timeoutMs?: number }
 ): Promise<Record<string, unknown>> {
   const candidateUrls = config.baseUrl.endsWith('/v1')
     ? [`${config.baseUrl}/chat/completions`]
     : [`${config.baseUrl}/chat/completions`, `${config.baseUrl}/v1/chat/completions`];
 
+  const maxTokens = options?.maxTokens ?? 900;
+  const timeoutMs = options?.timeoutMs ?? 45000;
+  let activePrompt = userPrompt;
+  let activeScreenshot = screenshot ?? null;
+  let endpointIndex = 0;
   let lastError = 'پاسخی از سرویس مدل qwen38 دریافت نشد.';
 
-  const userContent:
-    | string
-    | Array<
-        | { type: 'text'; text: string }
-        | { type: 'image_url'; image_url: { url: string } }
-      > = screenshot
-    ? [
-        { type: 'text', text: userPrompt },
-        {
-          type: 'image_url',
-          image_url: { url: `data:${screenshot.mimeType};base64,${screenshot.data}` },
-        },
-      ]
-    : userPrompt;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const waitForWindow = ismcRateLimitResetAtMs - Date.now();
+    if (waitForWindow > 0) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(waitForWindow, 65000)));
+    }
 
-  for (const endpoint of candidateUrls) {
+    const endpoint = candidateUrls[Math.min(endpointIndex, candidateUrls.length - 1)];
+    const userContent:
+      | string
+      | Array<
+          | { type: 'text'; text: string }
+          | { type: 'image_url'; image_url: { url: string } }
+        > = activeScreenshot
+      ? [
+          { type: 'text', text: activePrompt },
+          {
+            type: 'image_url',
+            image_url: { url: `data:${activeScreenshot.mimeType};base64,${activeScreenshot.data}` },
+          },
+        ]
+      : activePrompt;
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 50000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -108,33 +164,54 @@ async function callIsmcChatJson(
             { role: 'user', content: userContent },
           ],
           temperature: 0.2,
+          max_tokens: maxTokens,
           stream: false,
+          chat_template_kwargs: { enable_thinking: false },
         }),
         signal: controller.signal,
       });
 
-      if (response.status === 404 && endpoint !== candidateUrls[candidateUrls.length - 1]) {
+      if (response.status === 404 && endpointIndex < candidateUrls.length - 1) {
+        endpointIndex += 1;
         continue;
       }
 
       const textBody = await response.text();
+      if (response.status === 429) {
+        const waitMs = parseIsmcRateLimitWaitMs(textBody, response.headers);
+        ismcRateLimitResetAtMs = Date.now() + waitMs;
+        if (activeScreenshot) {
+          activeScreenshot = null;
+          activePrompt = `${activePrompt}\n[توجه: تصویر برای کاهش مصرف توکن حذف شد؛ تحلیل را فقط بر اساس متن انجام بده.]`;
+        }
+        lastError =
+          'ISMC_RATE_LIMIT: سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید و مجدداً تلاش نمایید.';
+        if (attempt < 2) {
+          console.warn(`[ISMC AI] 429 rate-limited; waiting ${waitMs}ms before retry #${attempt + 1}`);
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+          continue;
+        }
+        throw new Error(lastError);
+      }
+
       if (!response.ok) {
         // If model doesn't support multimodal image_url, retry text-only cleanly
-        if (screenshot && (response.status === 400 || response.status === 422)) {
-          return await callIsmcChatJson(
-            config,
-            systemInstruction,
-            `${userPrompt}\n\n[توجه: مدل فعلی درگاه قابلیت پردازش مستقیم فایل تصویر را فعال نکرده است؛ تحلیل را بر اساس متن صفحه و توضیحات انجام بده و اگر عددی موجود نبود صادقانه اطلاع بده.]`,
-            null
-          );
+        if (activeScreenshot && (response.status === 400 || response.status === 422)) {
+          activeScreenshot = null;
+          activePrompt = `${activePrompt}\n\n[توجه: مدل فعلی درگاه قابلیت پردازش مستقیم فایل تصویر را فعال نکرده است؛ تحلیل را بر اساس متن صفحه و توضیحات انجام بده و اگر عددی موجود نبود صادقانه اطلاع بده.]`;
+          continue;
         }
         lastError = `کد وضعیت ${response.status}: ${textBody.slice(0, 240)}`;
         throw new Error(lastError);
       }
 
       const jsonBody = JSON.parse(textBody) as {
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{ finish_reason?: string; message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
       };
+      console.log(
+        `[ISMC AI] model=${config.model} finish=${jsonBody?.choices?.[0]?.finish_reason ?? '?'} prompt=${jsonBody.usage?.prompt_tokens ?? '?'} completion=${jsonBody.usage?.completion_tokens ?? '?'} total=${jsonBody.usage?.total_tokens ?? '?'} remaining=${response.headers.get('x-ratelimit-team-remaining-tokens') ?? '?'}`
+      );
       const content = jsonBody?.choices?.[0]?.message?.content || '';
       const withoutThink = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
       const parsed = extractJsonObject(withoutThink);
@@ -144,7 +221,7 @@ async function callIsmcChatJson(
       return parsed;
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
-      if (endpoint === candidateUrls[candidateUrls.length - 1]) {
+      if (attempt === 2 || !isIsmcRateLimitError(err)) {
         throw new Error(lastError);
       }
     } finally {
@@ -452,7 +529,7 @@ app.get('/api/health', (_req, res) => {
     aiConfigured: geminiConfigured || ismcConfigured,
     geminiConfigured,
     ismcConfigured,
-    ismcModel: process.env.ISMC_AI_MODEL?.trim() || 'qwen38',
+    ismcModel: ismcConfig?.model || DEFAULT_ISMC_AI_MODEL,
     shahkarConfigured,
   });
 });
@@ -1605,11 +1682,66 @@ title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detect
 
     if (useIsmc && ismcConfig) {
       usedModelName = ismcConfig.model;
+      const compactRolesGuide =
+        'آفرینشگر (تولید اثر)، توزیعگر (انتشار/کانال)، متفکر رسانه (تحلیل/راهبرد)، پیشران (مدیریت/تیم)، تعاملگر (گفت‌وگو/مخاطب)، سفیر (شبکه‌سازی)، مرجع پاسخ (پاسخ شبهات)، فناور (فنی/دیجیتال)';
+
+      const compactPreviews = fetchedPreviews
+        .map((p) => p.replace(/\s+/g, ' ').trim().slice(0, 260))
+        .join('\n')
+        .slice(0, 700);
+
+      const compactAttachments =
+        sanitizedAttachments.length > 0
+          ? sanitizedAttachments
+              .map((att, idx) => {
+                const excerpt = att.textExcerpt
+                  ? ` (${att.textExcerpt.replace(/\s+/g, ' ').trim().slice(0, 100)})`
+                  : '';
+                return `${idx + 1}. ${att.name} [${att.category}]${excerpt}`;
+              })
+              .join('؛ ')
+              .slice(0, 350)
+          : 'ندارد';
+
+      const compactDescription = (cleanDescription || 'ندارد').slice(0, 700);
+
+      const compactClarification = isClarificationFinalPass
+        ? `\nپاسخ‌های کاربر:\n${sanitizedClarificationAnswers
+            .map(
+              (ans, idx) =>
+                `${idx + 1}. ${ans.question.slice(0, 100)} => ${ans.selectedLabels.join('، ')}${ans.claimAction ? ` [${ans.claimAction}]` : ''}`
+            )
+            .join('\n')
+            .slice(0, 500)}`
+        : '';
+
+      const ismcSystemInstruction = `شما «همیار هوشمند کاربر» سامانه «اشراق» برای پیشنهاد «کارت استاندارد فعالیت» هستید. فقط یک شیء JSON فشرده و تک‌خطی (بدون فاصله/خط‌جدید اضافه و بدون متن اضافه) برگردانید.
+نقش‌ها: ${compactRolesGuide}.
+قوانین:
+- تمام مقادیر متنی بسیار کوتاه (حداکثر ۱ جمله) و فارسی روان با نیم‌فاصله باشد.
+- لحن فقط پیشنهادی باشد (بدون اشاره به احراز هویت/مالکیت).
+- تاریخ شروع/پایان (startDate, endDate) را فقط در صورت وجود در متن/لینک بنویسید، وگرنه "".
+- roleSkillVerdicts حداکثر ۲ مورد کلیدی؛ اگر اطمینان >= 90 بود status="confirmed_ai".
+- اگر عدد واقعی آمار نیست، environmentMetrics=[] بگذارید.
+- ${
+        isClarificationFinalPass
+          ? 'مرحله نهایی: پاسخ کاربر را اعمال کنید؛ در تأیید کاربر بدون شاهد مستقل status="user_claimed_needs_docs" و در رد status="rejected_ai"؛ needsClarification=false و clarificationQuestions=[].'
+          : 'مرحله اول: فیلدهای مطمئن را پر کنید؛ اگر ابهام مهمی بود (نقش، مهارت، قالب، مخاطب، فردی/گروهی یا تاریخ) needsClarification=true و حداکثر ۲ پرسش گزینه‌ای کوتاه (هر کدام ۲ تا ۳ گزینه کوتاه) بسازید.'
+      }
+- مقادیر مجاز: categories=[media_content,social_media_mgmt,religious_propagation,teaching_training,religious_research,art_production,film_documentary,graphic_design,programming_tech,cultural_mgmt,social_organizational,executive_support,group_activity,other_activity]; experience=[under_1,1_to_3,3_to_5,5_to_10,over_10,""]; participationTypes=[individual,group_member,group_leader,independent,project_based,volunteer]; audiences=[children_teens,youth,family,general_public,seminary_scholars,cultural_media_activists,managers_officials,other_groups].`;
+
+      const ismcUserPrompt = `لینک‌ها:\n${linksListText.slice(0, 500)}
+${compactPreviews ? `پیش‌نمایش کرالر:\n${compactPreviews}\n` : ''}پیوست‌ها: ${compactAttachments}
+توضیحات: ${compactDescription}${compactClarification}
+خروجی JSON فشرده تک‌خطی با کلیدهای دقیق:
+title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detectedTendency, detectedSkills, contentTopics, startDate, endDate, roleSkillVerdicts ([{id,itemType,name,definition,confidencePercent,status,reasoning,requiredDocumentHint}]), demographicInsights ({primaryAudience,ageRange,geographyScope,genderBalance,activityPulseLabel,summaryNote}), categories, experience, experienceBasis, participationTypes, participationBasis, audiences, outputs, channelMetrics ({membersCount,avgViewsLast30Posts,avgPostsLastWeek,metricsNote}), environmentTitles ([{url,title}]), environmentMetrics ([{url,membersCount,avgViewsLast30Posts,avgPostsLastWeek,metricsNote}]), needsClarification, ambiguitySummary, clarificationQuestions ([{id,question,reason,targetField,itemType,itemName,itemDefinition,currentConfidencePercent,multiSelect,options:[{id,label,hint,claimAction}]}]), aiConfidencePercent, aiConfidence, aiReasoning.`;
+
       parsed = await callIsmcChatJson(
         ismcConfig,
-        `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون توضیح اضافه باشد.`,
-        userPrompt,
-        firstInlineImage
+        ismcSystemInstruction,
+        ismcUserPrompt,
+        null,
+        { maxTokens: 1500 }
       );
     } else if (geminiClient) {
       usedModelName = 'gemini-4-hydrogen';
@@ -2580,6 +2712,14 @@ title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detect
     });
   } catch (err) {
     console.error('[API /api/activity/analyze-links] Error:', err);
+    if (isIsmcRateLimitError(err)) {
+      res.status(429).json({
+        code: 'ISMC_RATE_LIMIT',
+        message:
+          'سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید و دوباره روی تحلیل هوشمند کلیک کنید.',
+      });
+      return;
+    }
     if (isQuotaExhaustedError(err)) {
       res.status(429).json({
         code: 'AI_QUOTA_EXCEEDED',
@@ -2711,15 +2851,21 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
 - اگر بستر موردنظر (مانند برخی کانال‌های ایتا، بله، روبیکا یا اینستاگرام) دسترسی مستقیم عمومی به آمار را محدود کرده و تصویری هم ارسال نشده است، فیلدهای نامشخص را رشته خالی "" بگذارید، detectionSource را "unavailable" قرار دهید و در metricsNote به‌طور شفاف توضیح دهید که برای استخراج خودکار و دقیق آمار این پیام‌رسان می‌توانید اسکرین‌شات صفحه کانال را در همین ابزار بارگذاری کنید.
 - تمام متن‌های توضیحی باید فارسی روان، دقیق و با رعایت نیم‌فاصله باشد.`;
 
-    const fetchedSnippets = await Promise.all(
+    const crawlResults = await Promise.all(
       normalizedLinks.slice(0, 5).map(async (item) => {
-        const snippet = await fetchPublicChannelSnippetServer(item.url);
-        return snippet ? { url: item.url, label: item.platformLabel, snippet } : null;
+        const crawled = await crawlPublicChannelServer(item.url);
+        return {
+          url: item.url,
+          label: item.platformLabel,
+          snippet: crawled.snippet,
+          extractedMetrics: crawled.extractedMetrics,
+        };
       })
     );
-    const validSnippets = fetchedSnippets.filter(
-      (s): s is { url: string; label: string; snippet: string } => Boolean(s)
+    const validSnippets = crawlResults.filter(
+      (s): s is Omit<typeof s, 'snippet'> & { snippet: string } => Boolean(s.snippet)
     );
+    const firstCrawlerMetrics = crawlResults.find((r) => Boolean(r.extractedMetrics))?.extractedMetrics;
 
     const linksSummary =
       normalizedLinks.length > 0
@@ -2757,10 +2903,10 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
 
     const requestedProvider = provider || 'auto';
     const useIsmc =
-      requestedProvider === 'ismc_qwen38' ||
+      (requestedProvider === 'ismc_qwen38' && Boolean(ismcConfig)) ||
       (requestedProvider === 'auto' && Boolean(ismcConfig));
 
-    if (useIsmc && !ismcConfig) {
+    if (requestedProvider === 'ismc_qwen38' && !ismcConfig && !firstCrawlerMetrics) {
       res.status(503).json({
         code: 'ISMC_NOT_CONFIGURED',
         message:
@@ -2771,12 +2917,36 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
 
     if (useIsmc && ismcConfig) {
       usedModel = ismcConfig.model;
-      parsed = await callIsmcChatJson(
-        ismcConfig,
-        `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون متن اضافه باشد.`,
-        userPrompt,
-        validScreenshot
-      );
+      const compactSnippet = validSnippets
+        .map((s) => s.snippet.replace(/\s+/g, ' ').trim())
+        .join('\n')
+        .slice(0, 800);
+      const compactMetricsSystem = `شما ابزار استخراج آمار کانال اشراق هستید. فقط JSON فشرده تک‌خطی معتبر برگردانید. اعداد جعلی نسازید؛ فقط اعداد واقعی از متن/تصویر بدهید و مقادیر نامشخص را "" بگذارید. فارسی روان با نیم‌فاصله بنویسید.`;
+      const compactMetricsUser = `لینک‌ها:\n${linksSummary.slice(0, 400)}${
+        compactSnippet
+          ? `\nداده کرالر (تاریخ ${new Date().toISOString().slice(0, 10)}):\n${compactSnippet}`
+          : ''
+      }\nاسکرین‌شات: ${validScreenshot ? 'پیوست شده' : 'ندارد'}\nتوضیح: ${(cleanDescription || 'ندارد').slice(0, 500)}\nJSON با کلیدهای: membersCount, avgViewsLast30Posts, avgPostsLastWeek, activityPulse (very_active|active|moderate|low|unknown), detectionSource, confidence, metricsNote.`;
+      try {
+        parsed = await callIsmcChatJson(
+          ismcConfig,
+          compactMetricsSystem,
+          compactMetricsUser,
+          validScreenshot,
+          { maxTokens: 700 }
+        );
+      } catch (ismcErr) {
+        if (firstCrawlerMetrics) {
+          usedModel = 'public-crawler';
+          parsed = {
+            ...firstCrawlerMetrics,
+            detectionSource: 'web_and_url',
+            confidence: 'high',
+          };
+        } else {
+          throw ismcErr;
+        }
+      }
     } else if (geminiClient) {
       usedModel = 'gemini-4-hydrogen';
       const contentParts: Array<
@@ -2843,22 +3013,40 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
         }
         parsed = JSON.parse(rawText) as Record<string, unknown>;
       }
+    } else if (firstCrawlerMetrics) {
+      usedModel = 'public-crawler';
+      parsed = {
+        ...firstCrawlerMetrics,
+        detectionSource: 'web_and_url',
+        confidence: 'high',
+      };
     } else {
-      res.status(503).json({
-        code: 'AI_METRICS_NOT_CONFIGURED',
-        message:
-          'سرویس هوش مصنوعی برای ابزار تشخیص آمار روی سرور پیکربندی نشده است.',
-      });
-      return;
+      usedModel = 'public-crawler';
+      parsed = {
+        membersCount: '',
+        avgViewsLast30Posts: '',
+        avgPostsLastWeek: '',
+        activityPulse: 'unknown',
+        detectionSource: 'unavailable',
+        confidence: 'low',
+        metricsNote:
+          'دسترسی مستقیم عمومی به آمار این لینک محدود بود؛ در صورت عمومی بودن کانال دقایقی بعد دوباره تلاش کنید.',
+      };
     }
 
     if (!parsed) {
       throw new Error('پاسخ معتبری از ابزار تشخیص آمار دریافت نشد.');
     }
 
-    const membersCount = sanitizeNumericMetricServer(parsed.membersCount);
-    const avgViewsLast30Posts = sanitizeNumericMetricServer(parsed.avgViewsLast30Posts);
-    const avgPostsLastWeek = sanitizeNumericMetricServer(parsed.avgPostsLastWeek);
+    const membersCount =
+      sanitizeNumericMetricServer(parsed.membersCount) ||
+      sanitizeNumericMetricServer(firstCrawlerMetrics?.membersCount);
+    const avgViewsLast30Posts =
+      sanitizeNumericMetricServer(parsed.avgViewsLast30Posts) ||
+      sanitizeNumericMetricServer(firstCrawlerMetrics?.avgViewsLast30Posts);
+    const avgPostsLastWeek =
+      sanitizeNumericMetricServer(parsed.avgPostsLastWeek) ||
+      sanitizeNumericMetricServer(firstCrawlerMetrics?.avgPostsLastWeek);
     const hasAnyMetric = Boolean(membersCount || avgViewsLast30Posts || avgPostsLastWeek);
 
     const rawPulse = String(parsed.activityPulse || '').trim();
@@ -2923,6 +3111,14 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
     });
   } catch (err) {
     console.error('[API /api/activity/detect-metrics] Error:', err);
+    if (isIsmcRateLimitError(err)) {
+      res.status(429).json({
+        code: 'ISMC_RATE_LIMIT',
+        message:
+          'سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید یا آمار را دستی وارد نمایید.',
+      });
+      return;
+    }
     if (isQuotaExhaustedError(err)) {
       res.status(429).json({
         code: 'AI_QUOTA_EXCEEDED',
@@ -2999,12 +3195,20 @@ app.post('/api/activity/verify-environment', (req, res) => {
 
 app.post('/api/diagnose', async (req, res) => {
   try {
-    const { activity, roleCatalog, followUpAnswers, provider } = req.body as {
+    const { activity, roleCatalog: clientRoleCatalog, followUpAnswers, provider } = req.body as {
       activity?: Record<string, unknown>;
       roleCatalog?: RoleCatalogItem[];
       followUpAnswers?: Array<{ question: string; answer: string }>;
       provider?: 'auto' | 'ismc_qwen38' | 'gemini';
     };
+
+    const dbRoleCatalog = getRoleSkillsRepository().toRoleBankDataset().roles as RoleCatalogItem[];
+    const roleCatalog =
+      dbRoleCatalog.length > 0
+        ? dbRoleCatalog
+        : Array.isArray(clientRoleCatalog)
+        ? clientRoleCatalog
+        : [];
 
     const requestedProvider = provider || 'auto';
     const ismcConfig = getIsmcAiConfig();
@@ -3095,18 +3299,65 @@ app.post('/api/diagnose', async (req, res) => {
     if (useIsmc && ismcConfig) {
       usedMode = 'ismc_qwen38';
       usedModel = ismcConfig.model;
-      const ismcPrompt = `اطلاعات فعالیت کنشگر و بانک رسمی نقش‌ها را تحلیل کن و فقط یک شیء JSON معتبر با کلیدهای زیر برگردان:
-activity_summary (string), extracted_topics (string[]), confidence_level ("strong"|"medium"|"needs_more_info"),
-suggested_roles ([{role_id, match_percentage, confidence_level, domain_ids, specialty_ids, tendency_ids, matching_reasons}]),
-detected_skills ([{name, role_id, specialty_id, suggested_level, reason, evidence_source}]),
-matching_reasons (string[]), missing_information (string[]),
-follow_up_questions ([{id, question, hint, quick_options}]).
-داده‌های ورودی:\n${JSON.stringify(promptPayload)}`;
+      const sanitizeSummaryValue = (val: unknown): unknown => {
+        if (typeof val === 'string') {
+          if (val.startsWith('data:')) return '[media]';
+          return val.slice(0, 400);
+        }
+        if (Array.isArray(val)) {
+          return val.slice(0, 8).map(sanitizeSummaryValue);
+        }
+        if (val && typeof val === 'object') {
+          const out: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+            if (k === 'dataUrl' || k === 'base64' || k === 'inlineImage') continue;
+            out[k] = sanitizeSummaryValue(v);
+          }
+          return out;
+        }
+        return val;
+      };
+      const compactActivity = sanitizeSummaryValue(activity);
+      const compactFollowUps = Array.isArray(followUpAnswers)
+        ? followUpAnswers.slice(-6).map((f) => ({
+            q: String(f.question || '').slice(0, 140),
+            a: String(f.answer || '').slice(0, 180),
+          }))
+        : [];
+      const compactCatalogLines = compactCatalog
+        .map((r) => {
+          const specs = r.domains
+            .flatMap((d) =>
+              d.specialties.slice(0, 5).map(
+                (s) =>
+                  `${d.id}:${d.title}>${s.id}:${s.title}${
+                    s.tendencies.length > 0
+                      ? `(${s.tendencies
+                          .slice(0, 4)
+                          .map((t) => `${t.id}:${t.title}`)
+                          .join(',')})`
+                      : ''
+                  }`
+              )
+            )
+            .slice(0, 10)
+            .join(' | ');
+          return `- ${r.id}:${r.title} => ${specs}`;
+        })
+        .join('\n')
+        .slice(0, 2200);
+
+      const compactDiagnoseSystem = `موتور تشخیص نقش، تخصص و گرایش سامانه «اشراق». فقط JSON فشرده تک‌خطی معتبر با شناسه‌های موجود در بانک رسمی برگردانید. ۲ تا ۴ نقش مرتبط، جملات کوتاه فارسی رسمی با نیم‌فاصله، سطوح مهارت: familiar|beginner|intermediate|advanced|professional، سطح اطمینان: strong|medium|needs_more_info.`;
+      const ismcPrompt = `فعالیت:\n${JSON.stringify(compactActivity).slice(0, 1400)}${
+        compactFollowUps.length > 0 ? `\nپاسخ‌های تکمیلی:\n${JSON.stringify(compactFollowUps)}` : ''
+      }\nبانک نقش‌ها (id:title):\n${compactCatalogLines}\nکلیدهای JSON: activity_summary, extracted_topics, confidence_level, suggested_roles ([{role_id,match_percentage,confidence_level,domain_ids,specialty_ids,tendency_ids,matching_reasons}]), detected_skills ([{name,role_id,specialty_id,suggested_level,reason,evidence_source}]), matching_reasons, missing_information, follow_up_questions ([{id,question,hint,quick_options}]).`;
 
       parsed = await callIsmcChatJson(
         ismcConfig,
-        `${systemInstruction}\nخروجی باید صرفاً یک شیء JSON معتبر بدون متن اضافه باشد.`,
-        ismcPrompt
+        compactDiagnoseSystem,
+        ismcPrompt,
+        null,
+        { maxTokens: 1300 }
       );
     } else {
       const response = await geminiClient!.models.generateContent({
@@ -3339,6 +3590,14 @@ follow_up_questions ([{id, question, hint, quick_options}]).
   } catch (err) {
     const message = err instanceof Error ? err.message : 'خطای نامشخص در تحلیل هوشمند';
     console.error('[API /api/diagnose] Error:', err);
+    if (isIsmcRateLimitError(err)) {
+      res.status(429).json({
+        error: 'ISMC_RATE_LIMIT',
+        message:
+          'سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید و دوباره تلاش نمایید.',
+      });
+      return;
+    }
     res.status(500).json({
       error: 'DIAGNOSIS_FAILED',
       message: `ارتباط با موتور تحلیل هوشمند با خطا مواجه شد: ${message}`,
@@ -3570,7 +3829,48 @@ ${historyText}
     let usedModel = ismcConfig?.model || 'qwen38';
 
     if (ismcConfig) {
-      parsed = await callIsmcChatJson(ismcConfig, systemInstruction, userPrompt, null);
+      const compactQaRoles =
+        'آفرینشگر (تولید اثر)، توزیعگر (انتشار/کانال)، متفکر رسانه (تحلیل/راهبرد)، پیشران (مدیریت/تیم)، تعاملگر (گفت‌وگو/مخاطب)، سفیر (شبکه‌سازی)، مرجع پاسخ (پاسخ شبهات)، فناور (فنی/دیجیتال)';
+      const compactQaSystem = `مصاحبه‌گر هوشمند احراز نقش و تخصص اشراق. فقط یک JSON فشرده تک‌خطی معتبر برگردانید.
+نقش‌ها: ${compactQaRoles}.
+قوانین: آستانه قطعیت ۹۰٪ است؛ در هر نوبت ۱ پرسش گزینه‌ای کوتاه (۲ تا ۴ گزینه) بپرسید و تعریف نقش/تخصص (targetItemDefinition) و علت ابهام (uncertaintyReason) را بیاورید. اگر اطمینان >= 90 => sessionStatus="resolved", status="confirmed_ai"؛ تأیید با confirm_claim بدون شاهد مستقل => "user_claimed_needs_docs"؛ رد => "rejected_ai". ${
+        mustForceResolve
+          ? 'در این نوبت حتماً sessionStatus="resolved" و resolution کامل برگردانید.'
+          : 'از نوبت دوم به بعد گزینه‌های confirm_claim و deny_claim را هم قرار دهید.'
+      }
+ساختار JSON: {sessionStatus:"asking"|"resolved", aiMessage, currentConfidencePercent, targetItemType:"role"|"specialty"|"skill", targetItemName, targetItemDefinition, uncertaintyReason, nextQuestion:{id,question,multiSelect,options:[{id,label,hint,claimAction:"clarify"|"confirm_claim"|"deny_claim"}]}, resolution:{detectedRoles,detectedSpecialty,detectedTendency,detectedSkills,finalConfidencePercent,summary,verdicts:[{id,itemType,name,definition,confidencePercent,status,reasoning,requiredDocumentHint}]}}.`;
+
+      const compactQaHistory =
+        sanitizedHistory.length > 0
+          ? sanitizedHistory
+              .slice(-6)
+              .map((h, idx) => {
+                if (h.sender === 'ai') {
+                  return `نوبت ${idx + 1} [AI]: ${h.text.slice(0, 140)}`;
+                }
+                const parts = [
+                  h.selectedOptionLabel ? `انتخاب: «${h.selectedOptionLabel.slice(0, 90)}»` : '',
+                  h.claimAction ? `[${h.claimAction}]` : '',
+                  h.extraNote ? `توضیح: «${h.extraNote.slice(0, 120)}»` : '',
+                  !h.selectedOptionLabel && h.text ? h.text.slice(0, 120) : '',
+                ].filter(Boolean);
+                return `نوبت ${idx + 1} [کاربر]: ${parts.join(' | ')}`;
+              })
+              .join('\n')
+          : 'شروع جلسه (نوبت ۰)';
+
+      const compactQaUser = `عنوان: ${(ctxTitle || 'ارزیابی نقش').slice(0, 100)}
+شرح: ${(ctxSummary || cleanGoalNote || 'ثبت نشده').slice(0, 450)}
+نقش‌ها: ${ctxRoles.join('، ') || 'نامشخص'} | هدف: ${cleanTargetRole || focusRoleName}
+تخصص: ${(cleanTargetSpecialty || ctxSpecialty || 'نامشخص').slice(0, 80)} | گرایش: ${(ctxTendency || 'نامشخص').slice(0, 80)}
+مهارت‌ها: ${ctxSkills.slice(0, 6).join('، ') || 'نامشخص'}
+لینک‌ها: ${ctxLinks.slice(0, 3).join(' | ').slice(0, 200) || 'ندارد'}
+اطمینان اولیه: ${initialConfidence}٪ | نوبت: ${cleanTurn}
+تاریخچه:\n${compactQaHistory}`;
+
+      parsed = await callIsmcChatJson(ismcConfig, compactQaSystem, compactQaUser, null, {
+        maxTokens: 1000,
+      });
     } else if (geminiClient) {
       usedModel = 'gemini-2.5-flash';
       const geminiRes = await callWithTransientRetry(() =>
@@ -3864,6 +4164,14 @@ ${historyText}
   } catch (err) {
     const message = err instanceof Error ? err.message : 'خطای نامشخص در پرسش و پاسخ تعاملی';
     console.error('[API /api/activity/interactive-qa] Error:', err);
+    if (isIsmcRateLimitError(err)) {
+      res.status(429).json({
+        code: 'ISMC_RATE_LIMIT',
+        message:
+          'سقف موقت توکن مدل qwen38 در دقیقه جاری پر شده است. لطفاً چند ثانیه صبر کنید و دوباره ادامه دهید.',
+      });
+      return;
+    }
     res.status(502).json({
       code: 'INTERACTIVE_QA_FAILED',
       message: `ارتباط با موتور پرسش و پاسخ هوشمند برقرار نشد: ${message}`,

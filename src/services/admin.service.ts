@@ -1,4 +1,5 @@
 import { COMMUNITY_EXPLORE_ACTIVITIES } from '../data/explore-activities';
+import { getNormalizedMetricsHistory } from '../lib/metrics-history';
 import { readStorage, STORAGE_KEYS, writeStorage } from '../lib/storage';
 import { ActivityRecord } from '../types/activity';
 import {
@@ -368,6 +369,10 @@ export function buildAdminDossiers(
               card.channelMetrics?.avgViewsLast30Posts,
             weeklyPosts:
               env.metrics?.avgPostsLastWeek || card.channelMetrics?.avgPostsLastWeek,
+            metricsHistory: getNormalizedMetricsHistory(
+              env.metrics || card.channelMetrics,
+              env.id
+            ),
             activityTitle: card.title,
           },
         };
@@ -623,6 +628,10 @@ export function buildAdminDossiers(
             env.metrics?.avgViewsLast30Posts || card.channelMetrics?.avgViewsLast30Posts,
           weeklyPosts:
             env.metrics?.avgPostsLastWeek || card.channelMetrics?.avgPostsLastWeek,
+          metricsHistory: getNormalizedMetricsHistory(
+            env.metrics || card.channelMetrics,
+            env.id
+          ),
           activityTitle: card.title,
         },
       };

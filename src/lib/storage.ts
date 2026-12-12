@@ -15,6 +15,7 @@ export const STORAGE_KEYS = {
   EXPLORE_INTERACTIONS: 'eshragh_explore_interactions_v1',
   DIRECT_MESSAGES: 'eshragh_direct_messages_v1',
   ADMIN_REVIEWS: 'eshragh_admin_reviews_v1',
+  GAMIFICATION_CACHE: 'eshragh_gamification_db_cache_v1',
 } as const;
 
 export function readStorage<T>(key: string, fallback: T): T {

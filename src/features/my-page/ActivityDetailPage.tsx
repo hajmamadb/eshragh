@@ -45,7 +45,9 @@ import {
   isSocialOrMessengerPlatform,
 } from '../activity-registration/ChannelMetricsDetectorModal';
 import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPreview';
+import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart';
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
+import { getNormalizedMetricsHistory } from '../../lib/metrics-history';
 import {
   formatPersianMetric,
   getMediaCategoryLabel,
@@ -643,6 +645,18 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
                           )}
                         </div>
                       )}
+
+                      {(() => {
+                        const envHistory = getNormalizedMetricsHistory(envMetrics, env.id);
+                        if (envHistory.length === 0) return null;
+                        return (
+                          <MetricsGrowthChart
+                            history={envHistory}
+                            title={`نمودار رشد ${env.title}`}
+                            compact
+                          />
+                        );
+                      })()}
                     </>
                   )}
                 </div>

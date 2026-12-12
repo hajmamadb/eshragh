@@ -53,6 +53,7 @@ interface ExplorePageProps {
   initialProfileUsername?: string | null;
   onChangeActivity?: (next: ActivityRecord) => void;
   onOpenMyPage?: () => void;
+  onOpenGroupProfile?: (groupName: string) => void;
   onOpenDirectWithUser?: (peer: {
     username: string;
     fullName: string;
@@ -173,6 +174,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   initialProfileUsername,
   onChangeActivity,
   onOpenMyPage,
+  onOpenGroupProfile,
   onOpenDirectWithUser,
   onNotify,
 }) => {
@@ -508,6 +510,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onSelectActivityCard={(itemId) => handleOpenActivityDetail(itemId)}
+        onOpenGroupProfile={onOpenGroupProfile}
         onOpenDirectWithUser={onOpenDirectWithUser}
         onNotify={onNotify}
       />

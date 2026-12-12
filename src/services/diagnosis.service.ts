@@ -936,7 +936,7 @@ export async function runRoleDiagnosis(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      provider: request.mode === 'ismc_qwen38' ? 'ismc_qwen38' : 'gemini',
+      provider: 'ismc_qwen38',
       activity: request.activity,
       followUpAnswers: request.followUpAnswers || [],
       roleCatalog: request.roleBank.roles.map((r) => ({

@@ -19,8 +19,17 @@ import {
 import { ActivityCardSpecs } from '../../components/activity/ActivityCardSpecs';
 import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPreview';
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
+import { RoleSkillDetailModal } from '../../components/profile/RoleSkillDetailModal';
+import { OfficialOrgIcon } from '../../components/ui/EntityAvatar';
 import { ExploreActivityItem } from '../../data/explore-activities';
+import { resolveGroupProfile } from '../../data/groups-catalog';
 import { toPersianDigits } from '../../lib/normalization';
+import { loadAdminReviewStore } from '../../services/admin.service';
+import {
+  resolveUserRoleSkills,
+  useRoleSkillsCatalog,
+} from '../../services/role-skills.service';
+import { ResolvedUserRoleSkill } from '../../types/role';
 import { renderPlatformIcon } from '../activity-registration/LinkActivityIntroSection';
 
 interface ExploreUserProfilePageProps {
@@ -30,6 +39,7 @@ interface ExploreUserProfilePageProps {
   onToggleFollow: () => void;
   onBack: () => void;
   onSelectActivityCard: (itemId: string) => void;
+  onOpenGroupProfile?: (groupName: string) => void;
   onOpenDirectWithUser?: (peer: {
     username: string;
     fullName: string;
@@ -62,6 +72,7 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
   onToggleFollow,
   onBack,
   onSelectActivityCard,
+  onOpenGroupProfile,
   onOpenDirectWithUser,
   onNotify,
 }) => {
@@ -71,7 +82,18 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
   const [synergyNote, setSynergyNote] = useState('');
   const [selectedReportReason, setSelectedReportReason] = useState(REPORT_REASONS[0]);
   const [reportNote, setReportNote] = useState('');
+  const [selectedRoleSkill, setSelectedRoleSkill] = useState<ResolvedUserRoleSkill | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
+  const { entries: catalogEntries } = useRoleSkillsCatalog();
+
+  const resolvedRoleSkills = useMemo(() => {
+    const reviewStore = loadAdminReviewStore();
+    return resolveUserRoleSkills(
+      items.map((item) => ({ card: item.card, itemId: item.id })),
+      catalogEntries,
+      reviewStore
+    );
+  }, [items, catalogEntries]);
 
   const primary = items[0];
 
@@ -277,25 +299,29 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
           </button>
         </div>
 
-        {/* Skills Smooth Right-Sliding Carousel */}
-        {aggregated.skills.length > 0 && (
+        {/* Role-Skills Smooth Right-Sliding Carousel */}
+        {resolvedRoleSkills.length > 0 && (
           <div className="space-y-2 border-t border-ui-border pt-3">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-primary">
               <Award className="h-4 w-4 text-brand-gold" />
-              <span>مهارت‌های فرد</span>
+              <span>نقش مهارت</span>
             </div>
             {(() => {
-              const repeatFactor = Math.max(1, Math.ceil(6 / aggregated.skills.length));
+              const repeatFactor = Math.max(1, Math.ceil(6 / resolvedRoleSkills.length));
               const carouselUnit = Array.from({ length: repeatFactor }).flatMap((_, repIdx) =>
-                aggregated.skills.map((skill, idx) => ({
-                  ...skill,
-                  key: `${repIdx}-${idx}-${skill.label}`,
+                resolvedRoleSkills.map((rs, idx) => ({
+                  rs,
+                  key: `${repIdx}-${idx}-${rs.id}`,
                 }))
               );
-              const durationSeconds = Math.max(14, Math.round(carouselUnit.length * 3.5));
+              const durationSeconds = Math.max(28, Math.round(carouselUnit.length * 7));
 
               return (
-                <div dir="ltr" className="skills-carousel-viewport w-full py-0.5">
+                <div
+                  dir="ltr"
+                  className="skills-carousel-viewport w-full py-0.5"
+                  aria-label="کاروسل نقش مهارت"
+                >
                   <div
                     className="skills-carousel-track"
                     style={
@@ -305,30 +331,35 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
                     }
                   >
                     <div className="flex shrink-0 items-center gap-1.5 pe-1.5">
-                      {carouselUnit.map((skill) => (
-                        <span
-                          key={`a-${skill.key}`}
+                      {carouselUnit.map(({ rs, key }) => (
+                        <button
+                          key={`a-${key}`}
+                          type="button"
                           dir="rtl"
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary"
+                          onClick={() => setSelectedRoleSkill(rs)}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary hover:border-brand-primary/35 hover:bg-ui-primary-soft transition-colors duration-200 cursor-pointer"
                         >
                           <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                          <span>{skill.label}</span>
-                        </span>
+                          <span>{rs.displayName}</span>
+                        </button>
                       ))}
                     </div>
                     <div
                       className="flex shrink-0 items-center gap-1.5 pe-1.5"
                       aria-hidden="true"
                     >
-                      {carouselUnit.map((skill) => (
-                        <span
-                          key={`b-${skill.key}`}
+                      {carouselUnit.map(({ rs, key }) => (
+                        <button
+                          key={`b-${key}`}
+                          type="button"
+                          tabIndex={-1}
                           dir="rtl"
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary"
+                          onClick={() => setSelectedRoleSkill(rs)}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary hover:border-brand-primary/35 hover:bg-ui-primary-soft transition-colors duration-200 cursor-pointer"
                         >
                           <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                          <span>{skill.label}</span>
-                        </span>
+                          <span>{rs.displayName}</span>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -376,10 +407,30 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
             <Building2 className="h-4 w-4 text-brand-tertiary" />
             <span>عضویت در گروه و تشکل</span>
           </div>
-          <div className="inline-flex items-center gap-1.5 rounded-[8px] bg-ui-primary-soft px-2.5 py-1 text-xs font-medium text-brand-primary">
-            <Users className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
-            <span>{primary.ownerGroup}</span>
-          </div>
+          {(() => {
+            const isOfficialOrg =
+              resolveGroupProfile(primary.ownerGroup).entityKind === 'official_org';
+            return (
+              <button
+                type="button"
+                onClick={() => onOpenGroupProfile?.(primary.ownerGroup)}
+                title={isOfficialOrg ? 'تشکل رسمی' : 'گروه'}
+                className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-xs font-medium text-brand-primary transition-colors duration-200 cursor-pointer ${
+                  isOfficialOrg
+                    ? 'border-brand-gold/30 bg-ui-gold-soft/55 hover:border-brand-gold/60 hover:bg-ui-gold-soft'
+                    : 'border-transparent bg-ui-primary-soft hover:border-brand-primary/25 hover:bg-ui-tertiary-soft'
+                }`}
+              >
+                {isOfficialOrg ? (
+                  <OfficialOrgIcon className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+                ) : (
+                  <Users className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
+                )}
+                <span>{primary.ownerGroup}</span>
+                <ChevronLeft className="h-3 w-3 shrink-0 text-status-gray" />
+              </button>
+            );
+          })()}
         </div>
       </section>
 
@@ -592,6 +643,16 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {selectedRoleSkill && (
+        <RoleSkillDetailModal
+          roleSkill={selectedRoleSkill}
+          onClose={() => setSelectedRoleSkill(null)}
+          onSelectActivity={(act) => {
+            onSelectActivityCard(act.itemId || act.cardId);
+          }}
+        />
       )}
 
       <ImageLightboxModal

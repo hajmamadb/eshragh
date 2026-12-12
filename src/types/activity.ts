@@ -115,6 +115,17 @@ export type MetricsDetectionSource =
   | 'manual'
   | 'unavailable';
 
+export interface ChannelMetricsSnapshot {
+  version: number;
+  recordedAt: string;
+  membersCount: number;
+  avgViewsLast30Posts: number;
+  avgPostsLastWeek: number;
+  engagementPercent: number | null;
+  source: MetricsDetectionSource;
+  screenshotName?: string;
+}
+
 export interface ChannelMetrics {
   membersCount: string;
   avgViewsLast30Posts: string;
@@ -126,6 +137,9 @@ export interface ChannelMetrics {
   metricsNote?: string;
   sources?: Array<{ title: string; url: string }>;
   detectedAt?: string;
+  version?: number;
+  screenshotName?: string;
+  history?: ChannelMetricsSnapshot[];
 }
 
 export type MediaAttachmentCategory = 'image' | 'video' | 'audio' | 'document' | 'other';

@@ -19,12 +19,20 @@ import {
 } from '../types/role';
 
 const OFFICIAL_ROLE_BANK = officialRolesRaw as RoleBankDataset;
+let databaseRoleBankCache: RoleBankDataset | null = null;
+
+export function setDatabaseRoleBank(dataset: RoleBankDataset | null): void {
+  databaseRoleBankCache = dataset;
+}
 
 export function getOfficialDefaultRoleBank(): RoleBankDataset {
-  return OFFICIAL_ROLE_BANK;
+  return databaseRoleBankCache || OFFICIAL_ROLE_BANK;
 }
 
 export function loadActiveRoleBank(): RoleBankDataset {
+  if (databaseRoleBankCache && Array.isArray(databaseRoleBankCache.roles) && databaseRoleBankCache.roles.length > 0) {
+    return databaseRoleBankCache;
+  }
   const custom = readStorage<RoleBankDataset | null>(STORAGE_KEYS.CUSTOM_ROLE_BANK, null);
   if (custom && Array.isArray(custom.roles) && custom.roles.length > 0) {
     return custom;

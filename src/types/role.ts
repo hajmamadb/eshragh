@@ -2,7 +2,64 @@ export interface RoleTendency {
   id: string;
   code: string;
   title: string;
+  roleSkillTitle?: string;
   gradeCount?: number | null;
+}
+
+export interface RoleSkillEntry {
+  id: string;
+  rowIndex: number;
+  role: string;
+  domain: string;
+  specialty: string;
+  tendency: string;
+  roleSkillTitle: string; // Column E: combined Role-Skill title (e.g. "فیلمنامه نویس")
+  updatedAt: string;
+}
+
+export interface RoleSkillCatalogStats {
+  total: number;
+  filledColumnE: number;
+  emptyColumnE: number;
+  rolesCount: number;
+}
+
+export type RoleSkillVerificationStatus = 'verified' | 'rejected' | 'pending' | 'unverified';
+
+export type RoleSkillProficiencyTier = 'weak' | 'average' | 'good' | 'very_good';
+
+export interface RoleSkillProficiencyLevel {
+  tier: RoleSkillProficiencyTier;
+  levelNumber: 1 | 2 | 3 | 4;
+  label: 'ضعیف' | 'متوسط' | 'خوب' | 'خیلی خوب';
+  isDefaultEstimate: boolean;
+}
+
+export interface RoleSkillRelatedActivity {
+  cardId: string;
+  itemId?: string;
+  title: string;
+  summary: string;
+  detectedRole: string;
+}
+
+export interface ResolvedUserRoleSkill {
+  id: string;
+  displayName: string;
+  isFromColumnE: boolean;
+  catalogEntry: {
+    id?: string;
+    role: string;
+    domain: string;
+    specialty: string;
+    tendency: string;
+    roleSkillTitle: string;
+  };
+  verificationStatus: RoleSkillVerificationStatus;
+  verificationLabel: string;
+  proficiencyLevel: RoleSkillProficiencyLevel;
+  reasonText: string;
+  relatedActivities: RoleSkillRelatedActivity[];
 }
 
 export interface RoleSpecialty {

@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, LayoutDashboard, Save } from 'lucide-react';
 import {
   ActivityEnvironment,
   ActivityRecord,
@@ -16,8 +15,6 @@ interface ActivityRegistrationPageProps {
   initialDraft?: QuickActivityDraft | null;
   onConsumeInitialDraft?: () => void;
   onChangeActivity: (next: ActivityRecord) => void;
-  onSaveDraft: () => void;
-  onGoToDashboard: () => void;
   onPublishedProfileCard?: () => void;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }
@@ -27,8 +24,6 @@ export const ActivityRegistrationPage: React.FC<ActivityRegistrationPageProps> =
   initialDraft,
   onConsumeInitialDraft,
   onChangeActivity,
-  onSaveDraft,
-  onGoToDashboard,
   onPublishedProfileCard,
   onNotify,
 }) => {
@@ -138,30 +133,6 @@ export const ActivityRegistrationPage: React.FC<ActivityRegistrationPageProps> =
           }
           onRemoveCard={handleRemoveProfileCard}
         />
-      )}
-
-      {/* Mobile Action Strip */}
-      {!isAnalyzing && (
-        <div className="flex flex-col gap-2.5 rounded-[16px] border border-ui-border bg-brand-surface p-4">
-          <button
-            type="button"
-            onClick={onGoToDashboard}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
-          >
-            <LayoutDashboard className="h-4 w-4" />
-            <span>مشاهده در داشبورد کاربری</span>
-            <ArrowLeft className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onSaveDraft}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] border border-ui-border-strong bg-brand-surface px-4 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200"
-          >
-            <Save className="h-4 w-4 text-status-gray" />
-            <span>ذخیره اطلاعات</span>
-          </button>
-        </div>
       )}
 
       {activeMetricsTarget && (

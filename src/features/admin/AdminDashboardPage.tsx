@@ -15,6 +15,8 @@ import {
   Search,
   ShieldCheck,
   Square,
+  Table2,
+  Trophy,
   Users,
   X,
 } from 'lucide-react';
@@ -29,6 +31,11 @@ import {
   saveAdminReviewStore,
 } from '../../services/admin.service';
 import {
+  emitGamificationEvent,
+  getGamificationUserId,
+  syncLiveUserToGamification,
+} from '../../services/gamification.service';
+import {
   AdminAuditNote,
   AdminDashboardProps,
   AdminReviewStore,
@@ -38,6 +45,8 @@ import {
   AdminVerificationStatus,
 } from '../../types/admin';
 import { AdminInspectorPanel } from './AdminInspectorPanel';
+import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
+import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
 import {
   ADMIN_STAGE_CONFIG,
   ADMIN_STAGE_ORDER,
@@ -89,6 +98,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const [reviewStore, setReviewStore] = useState<AdminReviewStore>(() =>
     loadAdminReviewStore()
   );
+  const [adminSection, setAdminSection] = useState<'verification' | 'gamification' | 'role-skills'>('verification');
   const [stageFilter, setStageFilter] = useState<StageFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [provinceFilter, setProvinceFilter] = useState<string>('all');
@@ -250,6 +260,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
     setReviewStore(nextStore);
     saveAdminReviewStore(nextStore);
 
+    // Emit real platform verification event to Gamification Engine when approved
+    if (nextStatus === 'verified') {
+      const targetUserId = target.isLiveCurrentUser
+        ? getGamificationUserId(currentUser)
+        : `usr-${target.userUsername}`;
+      const mappedEvent =
+        target.stage === 'identity'
+          ? 'PersonalIdentityVerified'
+          : target.stage === 'ownership'
+          ? 'ActivityEnvironmentVerified'
+          : 'SkillVerified';
+
+      if (target.isLiveCurrentUser && currentUser) {
+        void syncLiveUserToGamification(currentUser, currentUserActivity, nextStore);
+      }
+      void emitGamificationEvent({
+        userId: targetUserId,
+        eventType: mappedEvent,
+        trustTier: 'verified',
+        payload: { itemId: target.id, stage: target.stage, title: target.title },
+        idempotencyKey: `admin_verify::${target.id}::${nextStatus}`,
+      });
+    }
+
     if (!silent) {
       onNotify(
         'success',
@@ -388,6 +422,59 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
 
       {/* Stage Queues Navigation */}
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        {/* Top-Level Admin Section Switcher */}
+        <div className="space-y-1.5 border-b border-ui-border pb-4">
+          <div className="px-2 pb-1 text-[11px] font-bold text-status-gray">
+            ماژول‌های پنل مدیریت
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setAdminSection('verification');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'verification'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span>میز احراز و ارزیابی</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAdminSection('gamification');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'gamification'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <Trophy className="h-4 w-4 shrink-0 text-brand-gold-light" />
+            <span>مدیریت گیمیفیکیشن</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAdminSection('role-skills');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'role-skills'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <Table2 className="h-4 w-4 shrink-0 text-brand-tertiary" />
+            <span>جدول نقش-مهارت</span>
+          </button>
+        </div>
+
+        {adminSection === 'verification' && (
         <nav aria-label="مراحل احراز" className="space-y-1">
           <div className="px-2 pb-1 text-[11px] font-bold text-status-gray">
             صف‌های احراز کاربران فعال
@@ -457,8 +544,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             );
           })}
         </nav>
+        )}
 
-        {/* Status Quick Filters & Icon Legend */}
+        {adminSection === 'verification' && (
+        /* Status Quick Filters & Icon Legend */
         <div className="space-y-1 border-t border-ui-border pt-4">
           <div className="px-2 pb-1 text-[11px] font-bold text-status-gray">
             راهنمای آیکن‌ها و فیلتر وضعیت
@@ -495,6 +584,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             );
           })}
         </div>
+        )}
 
         {/* Active Users Summary */}
         <div className="rounded-[12px] border border-ui-border bg-ui-subtle/70 p-3 text-xs space-y-1">
@@ -566,7 +656,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 <span className="hidden sm:inline whitespace-nowrap">داشبورد مدیریت</span>
                 <span aria-hidden="true" className="hidden sm:inline">/</span>
                 <h1 className="text-sm sm:text-base font-bold text-brand-primary truncate">
-                  {stageFilter === 'all'
+                  {adminSection === 'gamification'
+                    ? 'مدیریت جامع گیمیفیکیشن و موتور قوانین'
+                    : adminSection === 'role-skills'
+                    ? 'جدول مرجع نقش-مهارت (دیتابیس)'
+                    : stageFilter === 'all'
                     ? 'احراز هویت، مالکیت، نقش‌ها و مهارت‌ها'
                     : getAdminStageLabel(stageFilter)}
                 </h1>
@@ -575,7 +669,35 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* View Mode Segmented Switcher (md+) */}
+            {/* Quick Section Toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                setAdminSection(adminSection === 'role-skills' ? 'verification' : 'role-skills')
+              }
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-ui-border-strong bg-ui-primary-soft px-3 text-xs font-bold text-brand-primary hover:opacity-90 transition-opacity whitespace-nowrap"
+            >
+              <Table2 className="h-4 w-4 shrink-0 text-brand-tertiary" />
+              <span className="hidden sm:inline">
+                {adminSection === 'role-skills' ? 'صف‌های احراز' : 'جدول نقش-مهارت'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setAdminSection(adminSection === 'gamification' ? 'verification' : 'gamification')
+              }
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-brand-gold-light bg-ui-gold-soft px-3 text-xs font-bold text-brand-primary hover:opacity-90 transition-opacity whitespace-nowrap"
+            >
+              <Trophy className="h-4 w-4 shrink-0 text-brand-gold" />
+              <span>
+                {adminSection === 'gamification' ? 'صف‌های احراز' : 'مدیریت گیمیفیکیشن'}
+              </span>
+            </button>
+
+            {adminSection === 'verification' && (
+            /* View Mode Segmented Switcher (md+) */
             <div className="hidden md:flex items-center gap-1 rounded-[10px] border border-ui-border bg-ui-subtle p-1">
               <button
                 type="button"
@@ -602,7 +724,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 <span>پرونده کاربران</span>
               </button>
             </div>
+            )}
 
+            {adminSection === 'verification' && (
             <button
               type="button"
               onClick={handleExportCsv}
@@ -611,6 +735,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               <Download className="h-4 w-4 shrink-0 text-brand-tertiary" />
               <span className="hidden sm:inline">خروجی CSV</span>
             </button>
+            )}
 
             <button
               type="button"
@@ -625,6 +750,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
 
         {/* Main Scrollable Content Area */}
         <main className="flex-1 p-4 sm:p-5 lg:p-6 space-y-5">
+          {adminSection === 'gamification' ? (
+            <GamificationAdminWorkspace onNotify={onNotify} />
+          ) : adminSection === 'role-skills' ? (
+            <RoleSkillsAdminWorkspace onNotify={onNotify} />
+          ) : (
+            <>
           {/* 4-Status Summary Strip (Interactive Filters with 4 Distinct Colored Icons) */}
           <section
             aria-label="آمار وضعیت‌های احراز"
@@ -1302,10 +1433,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               })}
             </section>
           )}
+            </>
+          )}
         </main>
       </div>
 
       {/* Widescreen Persistent Left Inspector Panel (2xl: >= 1536px) */}
+      {adminSection === 'verification' && (
       <aside className="hidden 2xl:block 2xl:w-[430px] shrink-0 border-s border-ui-border sticky top-0 h-dvh">
         <AdminInspectorPanel
           item={effectiveSelectedItem}
@@ -1317,9 +1451,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           }
         />
       </aside>
+      )}
 
       {/* Slide-Over Inspector Drawer for Mobile, Tablet & Laptop (< 2xl) */}
-      {mobileInspectorOpen && (
+      {adminSection === 'verification' && mobileInspectorOpen && (
         <div
           className="fixed inset-0 z-50 flex justify-end 2xl:hidden"
           role="dialog"

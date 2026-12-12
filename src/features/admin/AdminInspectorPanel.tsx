@@ -13,6 +13,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart';
 import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
 import {
   getAdminStageLabel,
@@ -339,6 +340,16 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
                     {item.evidence.weeklyPosts ? toPersianDigits(item.evidence.weeklyPosts) : '—'}
                   </div>
                 </div>
+              </div>
+            )}
+
+            {item.evidence.metricsHistory && item.evidence.metricsHistory.length > 0 && (
+              <div className="pt-2.5">
+                <MetricsGrowthChart
+                  history={item.evidence.metricsHistory}
+                  title="تاریخچه نسخه‌های آمار و روند رشد"
+                  compact
+                />
               </div>
             )}
 

@@ -22,7 +22,12 @@ import {
 } from 'lucide-react';
 import { ActivityCardSpecs } from '../../components/activity/ActivityCardSpecs';
 import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPreview';
+import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart';
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
+import { RoleSkillDetailModal } from '../../components/profile/RoleSkillDetailModal';
+import { OfficialOrgIcon } from '../../components/ui/EntityAvatar';
+import { resolveGroupProfile } from '../../data/groups-catalog';
+import { getNormalizedMetricsHistory } from '../../lib/metrics-history';
 import { toPersianDigits } from '../../lib/normalization';
 import {
   getAccountScopeKey,
@@ -30,7 +35,13 @@ import {
   STORAGE_KEYS,
   writeScopedStorage,
 } from '../../lib/storage';
+import { loadAdminReviewStore } from '../../services/admin.service';
+import {
+  resolveUserRoleSkills,
+  useRoleSkillsCatalog,
+} from '../../services/role-skills.service';
 import { ActivityRecord, ProfileActivityCard } from '../../types/activity';
+import { ResolvedUserRoleSkill } from '../../types/role';
 import { UserProfile } from '../../types/user';
 import { renderPlatformIcon } from '../activity-registration/LinkActivityIntroSection';
 import { ActivityDetailPage } from './ActivityDetailPage';
@@ -40,6 +51,7 @@ interface MyPageProps {
   activity: ActivityRecord;
   onChangeActivity: (next: ActivityRecord) => void;
   onNavigateToAddActivity: () => void;
+  onOpenGroupProfile?: (groupName: string) => void;
   onOpenDirect?: () => void;
   unreadDirectCount?: number;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
@@ -138,6 +150,7 @@ export const MyPage: React.FC<MyPageProps> = ({
   activity,
   onChangeActivity,
   onNavigateToAddActivity,
+  onOpenGroupProfile,
   onOpenDirect,
   unreadDirectCount = 0,
   onNotify,
@@ -170,7 +183,18 @@ export const MyPage: React.FC<MyPageProps> = ({
   );
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [selectedRoleSkill, setSelectedRoleSkill] = useState<ResolvedUserRoleSkill | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
+  const { entries: catalogEntries } = useRoleSkillsCatalog();
+
+  const resolvedRoleSkills = useMemo(() => {
+    const reviewStore = loadAdminReviewStore();
+    return resolveUserRoleSkills(
+      activity.profileCards.map((card) => ({ card })),
+      catalogEntries,
+      reviewStore
+    );
+  }, [activity.profileCards, catalogEntries]);
   const [activeSheet, setActiveSheet] = useState<
     null | 'dm' | 'synergy' | 'report' | 'edit_profile'
   >(null);
@@ -430,10 +454,10 @@ export const MyPage: React.FC<MyPageProps> = ({
               <img
                 src={social.avatarDataUrl}
                 alt={`عکس پروفایل ${fullName}`}
-                className="h-20 w-20 rounded-full object-cover border-2 border-brand-primary/20"
+                className="h-20 w-20 avatar-shape-individual object-cover border-2 border-brand-primary/20"
               />
             ) : (
-              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-brand-gradient text-2xl font-bold text-brand-surface">
+              <div className="flex h-20 w-20 items-center justify-center avatar-shape-individual bg-brand-gradient text-2xl font-bold text-brand-surface">
                 {initials}
               </div>
             )}
@@ -443,9 +467,9 @@ export const MyPage: React.FC<MyPageProps> = ({
               onClick={() => avatarInputRef.current?.click()}
               aria-label="ویرایش عکس پروفایل"
               title="تغییر عکس پروفایل"
-              className="absolute -bottom-1 -start-1 flex h-9 w-9 items-center justify-center rounded-full border-2 border-brand-surface bg-brand-primary text-brand-surface shadow-sm"
+              className="absolute -bottom-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-brand-surface bg-brand-primary text-brand-surface shadow-sm"
             >
-              <Camera className="h-4 w-4" />
+              <Camera className="h-3 w-3" />
             </button>
           </div>
 
@@ -566,35 +590,35 @@ export const MyPage: React.FC<MyPageProps> = ({
           </button>
         </div>
 
-        {/* User Skills Section inside Header */}
+        {/* User Role-Skills Section inside Header */}
         <div className="space-y-2 border-t border-ui-border pt-3">
           <div className="flex items-center justify-between gap-2 text-xs font-bold text-brand-primary">
             <span className="inline-flex items-center gap-1.5">
               <Award className="h-4 w-4 text-brand-gold" />
-              <span>مهارت‌های فرد</span>
+              <span>نقش مهارت</span>
             </span>
           </div>
 
-          {aggregated.skills.length === 0 ? (
+          {resolvedRoleSkills.length === 0 ? (
             <p className="text-xs font-normal text-status-gray">
-              مهارت‌های شما پس از ثبت اولین فعالیت هوشمند به‌صورت خودکار اینجا نمایش داده می‌شود.
+              نقش-مهارت‌های شما پس از ثبت اولین فعالیت هوشمند به‌صورت خودکار اینجا نمایش داده می‌شود.
             </p>
           ) : (
             (() => {
-              const repeatFactor = Math.max(1, Math.ceil(6 / aggregated.skills.length));
+              const repeatFactor = Math.max(1, Math.ceil(6 / resolvedRoleSkills.length));
               const carouselUnit = Array.from({ length: repeatFactor }).flatMap((_, repIdx) =>
-                aggregated.skills.map((skill, idx) => ({
-                  ...skill,
-                  key: `${repIdx}-${idx}-${skill.label}`,
+                resolvedRoleSkills.map((rs, idx) => ({
+                  rs,
+                  key: `${repIdx}-${idx}-${rs.id}`,
                 }))
               );
-              const durationSeconds = Math.max(14, Math.round(carouselUnit.length * 3.5));
+              const durationSeconds = Math.max(28, Math.round(carouselUnit.length * 7));
 
               return (
                 <div
                   dir="ltr"
                   className="skills-carousel-viewport w-full py-0.5"
-                  aria-label="کاروسل مهارت‌های فرد"
+                  aria-label="کاروسل نقش مهارت"
                 >
                   <div
                     className="skills-carousel-track"
@@ -605,30 +629,35 @@ export const MyPage: React.FC<MyPageProps> = ({
                     }
                   >
                     <div className="flex shrink-0 items-center gap-1.5 pe-1.5">
-                      {carouselUnit.map((skill) => (
-                        <span
-                          key={`a-${skill.key}`}
+                      {carouselUnit.map(({ rs, key }) => (
+                        <button
+                          key={`a-${key}`}
+                          type="button"
                           dir="rtl"
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary"
+                          onClick={() => setSelectedRoleSkill(rs)}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary hover:border-brand-primary/35 hover:bg-ui-primary-soft transition-colors duration-200 cursor-pointer"
                         >
                           <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                          <span>{skill.label}</span>
-                        </span>
+                          <span>{rs.displayName}</span>
+                        </button>
                       ))}
                     </div>
                     <div
                       className="flex shrink-0 items-center gap-1.5 pe-1.5"
                       aria-hidden="true"
                     >
-                      {carouselUnit.map((skill) => (
-                        <span
-                          key={`b-${skill.key}`}
+                      {carouselUnit.map(({ rs, key }) => (
+                        <button
+                          key={`b-${key}`}
+                          type="button"
+                          tabIndex={-1}
                           dir="rtl"
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary"
+                          onClick={() => setSelectedRoleSkill(rs)}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary hover:border-brand-primary/35 hover:bg-ui-primary-soft transition-colors duration-200 cursor-pointer"
                         >
                           <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                          <span>{skill.label}</span>
-                        </span>
+                          <span>{rs.displayName}</span>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -709,19 +738,62 @@ export const MyPage: React.FC<MyPageProps> = ({
             </p>
           ) : (
             <div className="flex flex-wrap gap-1.5">
-              {social.groups.map((grp) => (
-                <span
-                  key={grp}
-                  className="inline-flex items-center gap-1.5 rounded-[8px] bg-ui-primary-soft px-2.5 py-1 text-xs font-medium text-brand-primary"
-                >
-                  <Users className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
-                  <span>{grp}</span>
-                </span>
-              ))}
+              {social.groups.map((grp) => {
+                const isOfficialOrg = resolveGroupProfile(grp).entityKind === 'official_org';
+                return (
+                  <button
+                    key={grp}
+                    type="button"
+                    onClick={() => onOpenGroupProfile?.(grp)}
+                    title={isOfficialOrg ? 'تشکل رسمی' : 'گروه'}
+                    className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-xs font-medium text-brand-primary transition-colors duration-200 cursor-pointer ${
+                      isOfficialOrg
+                        ? 'border-brand-gold/30 bg-ui-gold-soft/55 hover:border-brand-gold/60 hover:bg-ui-gold-soft'
+                        : 'border-transparent bg-ui-primary-soft hover:border-brand-primary/25 hover:bg-ui-tertiary-soft'
+                    }`}
+                  >
+                    {isOfficialOrg ? (
+                      <OfficialOrgIcon className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+                    ) : (
+                      <Users className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
+                    )}
+                    <span>{grp}</span>
+                    <ChevronLeft className="h-3 w-3 shrink-0 text-status-gray" />
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
       </section>
+
+      {/* =====================================================================
+          PROFILE GROWTH CHART (نمودار رشد نسخه‌های آمار محیط‌های پروفایل)
+         ===================================================================== */}
+      {(() => {
+        const trackedEnvs = activity.profileCards.flatMap((card) =>
+          card.environments
+            .map((env) => {
+              const m = env.metrics || card.channelMetrics;
+              const history = getNormalizedMetricsHistory(m, env.id);
+              return history.length > 0 ? { env, history } : null;
+            })
+            .filter((x): x is { env: typeof card.environments[number]; history: ReturnType<typeof getNormalizedMetricsHistory> } => Boolean(x))
+        );
+        if (trackedEnvs.length === 0) return null;
+        return (
+          <section aria-label="نمودار رشد آمار محیط‌های فعالیت" className="space-y-2.5">
+            {trackedEnvs.slice(0, 2).map(({ env, history }) => (
+              <MetricsGrowthChart
+                key={env.id}
+                history={history}
+                title={`روند رشد ${env.title}`}
+                compact
+              />
+            ))}
+          </section>
+        );
+      })()}
 
       {/* =====================================================================
           MAIN PROFILE BODY (بخش اصلی پروفایل: دکمه افزودن فعالیت + کارت‌های فعالیت)
@@ -1189,6 +1261,17 @@ export const MyPage: React.FC<MyPageProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {selectedRoleSkill && (
+        <RoleSkillDetailModal
+          roleSkill={selectedRoleSkill}
+          onClose={() => setSelectedRoleSkill(null)}
+          onSelectActivity={(act) => {
+            setSelectedCardId(act.cardId);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
       )}
 
       <ImageLightboxModal
