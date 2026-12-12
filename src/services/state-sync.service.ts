@@ -583,3 +583,73 @@ export async function fetchPublicExploreFeedFromDb(): Promise<PublicExploreFeedE
     return [];
   }
 }
+
+export interface AdminUserDirectoryEntry {
+  scopeKey: string;
+  userId: string;
+  phone: string;
+  identifierValue: string;
+  identifierType: string;
+  nationality: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  initials: string;
+  province: string;
+  seminaryStatus: string;
+  educationSummary: string;
+  shahkarVerified: boolean;
+  shahkarTrackingId: string;
+  status: string;
+  username: string;
+  bio: string;
+  avatarDataUrl: string | null;
+  groups: string[];
+  followersCount: number;
+  activitiesCount: number;
+  environmentsCount: number;
+  verifiedEnvsCount: number;
+  roles: string[];
+  skills: string[];
+  directThreadsCount: number;
+  savedExploreCount: number;
+  feedbackReportsCount: number;
+  createdAt: string;
+  updatedAt: string;
+  profile: UserProfile;
+  activity: ActivityRecord | null;
+}
+
+export interface AdminUsersDirectoryResponse {
+  users: AdminUserDirectoryEntry[];
+  stats: {
+    totalUsers: number;
+    shahkarVerifiedCount: number;
+    activeWithCardsCount: number;
+    totalCardsCount: number;
+    totalEnvironmentsCount: number;
+  };
+  generatedAt: string;
+}
+
+export async function fetchAdminUsersFromDb(): Promise<AdminUsersDirectoryResponse | null> {
+  try {
+    const response = await fetch('/api/state/admin/users', { cache: 'no-store' });
+    if (!response.ok) return null;
+    return (await response.json()) as AdminUsersDirectoryResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteAdminUserFromDb(scopeKey: string): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `/api/state/admin/users/${encodeURIComponent(scopeKey)}`,
+      { method: 'DELETE' }
+    );
+    return response.ok;
+  } catch {
+    return false;
+  }
+}

@@ -11,6 +11,7 @@ export type AppPageKey =
 
 export type AdminSectionKey =
   | 'verification'
+  | 'users'
   | 'gamification'
   | 'role-skills'
   | 'ai-models'
@@ -99,6 +100,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     requiresAuth: false,
   },
   {
+    pageKey: 'admin-users',
+    code: 'ADM_USR',
+    routePath: '/admin/users',
+    titleFa: 'داشبورد مدیریت — لیست کاربران',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+  {
     pageKey: 'admin-gamification',
     code: 'ADM_GAM',
     routePath: '/admin/gamification',
@@ -142,6 +151,7 @@ export interface ParsedAppRoute {
 
 const VALID_ADMIN_SECTIONS = new Set<AdminSectionKey>([
   'verification',
+  'users',
   'gamification',
   'role-skills',
   'ai-models',

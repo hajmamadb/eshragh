@@ -55,6 +55,7 @@ import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
 import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
+import { UsersAdminWorkspace } from './UsersAdminWorkspace';
 import {
   ADMIN_STAGE_CONFIG,
   ADMIN_STAGE_ORDER,
@@ -114,7 +115,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   );
   const [newFeedbackCount, setNewFeedbackCount] = useState<number>(0);
 
-  useEffect(() => {
+  const reloadDbDossiers = () => {
     void fetchAdminDossiersFromDb().then((res) => {
       if (!res) return;
       setDbUsers(res.users || []);
@@ -130,7 +131,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
         });
       }
     });
-  }, []);
+  };
+
+  useEffect(() => {
+    reloadDbDossiers();
+  }, [adminSection]);
 
   const setAdminSection = (next: AdminSectionKey) => {
     setAdminSectionState(next);
@@ -499,6 +504,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => {
+              setAdminSection('users');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'users'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Users className="h-4 w-4 shrink-0 text-brand-tertiary" />
+              <span className="truncate">لیست کاربران (دیتابیس)</span>
+            </span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                adminSection === 'users'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-ui-primary-soft text-brand-primary'
+              }`}
+            >
+              {toPersianDigits(dbUsers.length || dossiers.length)}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setAdminSection('gamification');
               setMobileSidebarOpen(false);
             }}
@@ -757,7 +788,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 <span className="hidden sm:inline whitespace-nowrap">داشبورد مدیریت</span>
                 <span aria-hidden="true" className="hidden sm:inline">/</span>
                 <h1 className="text-sm sm:text-base font-bold text-brand-primary truncate">
-                  {adminSection === 'gamification'
+                  {adminSection === 'users'
+                    ? 'لیست کاربران ثبت‌شده در دیتابیس'
+                    : adminSection === 'gamification'
                     ? 'مدیریت جامع گیمیفیکیشن و موتور قوانین'
                     : adminSection === 'role-skills'
                     ? 'جدول مرجع نقش-مهارت (دیتابیس)'
@@ -775,6 +808,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             {/* Quick Section Toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                setAdminSection(adminSection === 'users' ? 'verification' : 'users')
+              }
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-brand-primary/25 bg-ui-primary-soft px-3 text-xs font-bold text-brand-primary hover:opacity-90 transition-opacity whitespace-nowrap"
+            >
+              <Users className="h-4 w-4 shrink-0 text-brand-primary" />
+              <span className="hidden sm:inline">
+                {adminSection === 'users' ? 'صف‌های احراز' : 'لیست کاربران'}
+              </span>
+              <span className="rounded-full bg-brand-primary px-1.5 py-0.5 text-[10px] text-white tabular-nums">
+                {toPersianDigits(dbUsers.length || dossiers.length)}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() =>
@@ -889,7 +938,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           data-eshragh-section={`admin-section-${adminSection}`}
           className="flex-1 p-4 sm:p-5 lg:p-6 space-y-5"
         >
-          {adminSection === 'gamification' ? (
+          {adminSection === 'users' ? (
+            <UsersAdminWorkspace
+              onNotify={onNotify}
+              onUsersMutated={reloadDbDossiers}
+              onJumpToVerification={(q) => {
+                setSearchQuery(q);
+                setViewMode('dossiers');
+                setAdminSection('verification');
+              }}
+            />
+          ) : adminSection === 'gamification' ? (
             <GamificationAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'role-skills' ? (
             <RoleSkillsAdminWorkspace onNotify={onNotify} />

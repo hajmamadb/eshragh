@@ -1470,6 +1470,248 @@ export class EshraghCoreDatabase {
     };
   }
 
+  public listAdminUsersDirectory(): {
+    users: Array<Record<string, unknown>>;
+    stats: {
+      totalUsers: number;
+      shahkarVerifiedCount: number;
+      activeWithCardsCount: number;
+      totalCardsCount: number;
+      totalEnvironmentsCount: number;
+    };
+  } {
+    const rows = this.db
+      .prepare(
+        `SELECT account_scope_key, user_id, phone, identifier_value, profile_json,
+                activity_json, social_profile_json, direct_messages_json,
+                explore_interactions_json, updated_at
+         FROM user_accounts_state
+         ORDER BY updated_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    // Count feedback reports per user/phone
+    const fbRows = this.db
+      .prepare(
+        `SELECT reporter_user_id, reporter_phone, COUNT(*) as cnt
+         FROM feedback_reports
+         GROUP BY reporter_user_id, reporter_phone`
+      )
+      .all() as Array<{ reporter_user_id?: string; reporter_phone?: string; cnt?: number }>;
+
+    const fbByUserId = new Map<string, number>();
+    const fbByPhone = new Map<string, number>();
+    for (const f of fbRows) {
+      const c = Number(f.cnt || 0);
+      if (f.reporter_user_id) {
+        fbByUserId.set(f.reporter_user_id, (fbByUserId.get(f.reporter_user_id) || 0) + c);
+      }
+      if (f.reporter_phone) {
+        fbByPhone.set(f.reporter_phone, (fbByPhone.get(f.reporter_phone) || 0) + c);
+      }
+    }
+
+    const seenUserIds = new Set<string>();
+    const users: Array<Record<string, unknown>> = [];
+
+    const pushUser = (
+      scopeKey: string,
+      profile: Record<string, unknown>,
+      activity: Record<string, unknown> | null,
+      social: Record<string, unknown> | null,
+      direct: Record<string, unknown> | null,
+      explore: Record<string, unknown> | null,
+      updatedAt: string
+    ) => {
+      const userId = String(profile.id || scopeKey || '');
+      if (!userId || seenUserIds.has(userId)) return;
+      seenUserIds.add(userId);
+
+      const firstName = String(profile.firstName || '').trim();
+      const lastName = String(profile.lastName || '').trim();
+      const fullName = `${firstName} ${lastName}`.trim() || 'کاربر اشراق';
+      const initials = `${firstName[0] || ''}${lastName[0] || ''}`.trim() || 'ا';
+      const phone = String(profile.phone || '').trim();
+      const identifierValue = String(profile.identifierValue || '').trim();
+      const province = String(profile.province || '').trim() || 'ثبت نشده';
+      const seminaryStatus = String(profile.seminaryStatus || 'non_seminary');
+      const educationSummary =
+        seminaryStatus === 'seminary'
+          ? [profile.seminaryLevel, profile.seminaryDegreeStatus].filter(Boolean).join(' · ') ||
+            'حوزوی'
+          : [profile.nonSeminaryEducation, profile.alternativeCertificate]
+              .filter(Boolean)
+              .join(' · ') || 'غیرحوزوی';
+
+      const cards = Array.isArray(activity?.profileCards)
+        ? (activity.profileCards as Array<Record<string, unknown>>)
+        : [];
+      const rolesSet = new Set<string>();
+      const skillsSet = new Set<string>();
+      let environmentsCount = 0;
+      let verifiedEnvsCount = 0;
+
+      for (const c of cards) {
+        if (Array.isArray(c.detectedRoles)) {
+          for (const rl of c.detectedRoles) {
+            if (typeof rl === 'string' && rl.trim()) rolesSet.add(rl.trim());
+          }
+        } else if (typeof c.detectedRole === 'string' && c.detectedRole.trim()) {
+          rolesSet.add(c.detectedRole.trim());
+        }
+        if (Array.isArray(c.detectedSkills)) {
+          for (const sk of c.detectedSkills) {
+            if (typeof sk === 'string' && sk.trim()) skillsSet.add(sk.trim());
+          }
+        }
+        const envs = Array.isArray(c.environments)
+          ? (c.environments as Array<Record<string, unknown>>)
+          : [];
+        environmentsCount += envs.length;
+        verifiedEnvsCount += envs.filter((e) => e.verificationStatus === 'verified').length;
+      }
+
+      const username =
+        String(social?.username || '').trim() || `eshragh_${phone.slice(-4) || '1404'}`;
+      const groups = Array.isArray(social?.groups)
+        ? (social.groups as unknown[]).filter((g): g is string => typeof g === 'string')
+        : [];
+      const threads = Array.isArray(direct?.threads) ? direct.threads : [];
+      const savedExplore = Array.isArray(explore?.savedItemIds) ? explore.savedItemIds : [];
+      const feedbackReportsCount = Math.max(
+        fbByUserId.get(userId) || 0,
+        phone ? fbByPhone.get(phone) || 0 : 0
+      );
+
+      users.push({
+        scopeKey,
+        userId,
+        phone,
+        identifierValue,
+        identifierType: String(profile.identifierType || 'national_code'),
+        nationality: String(profile.nationality || 'iranian'),
+        firstName,
+        lastName,
+        fullName,
+        initials,
+        province,
+        seminaryStatus,
+        educationSummary,
+        shahkarVerified: Boolean(profile.shahkarVerified),
+        shahkarTrackingId: String(profile.shahkarTrackingId || ''),
+        status: String(profile.status || 'initial_info'),
+        username,
+        bio: String(social?.bio || ''),
+        avatarDataUrl:
+          typeof social?.avatarDataUrl === 'string' &&
+          social.avatarDataUrl.startsWith('data:image/')
+            ? social.avatarDataUrl
+            : null,
+        groups,
+        followersCount: typeof social?.followersCount === 'number' ? social.followersCount : 0,
+        activitiesCount: cards.length,
+        environmentsCount,
+        verifiedEnvsCount,
+        roles: Array.from(rolesSet),
+        skills: Array.from(skillsSet),
+        directThreadsCount: threads.length,
+        savedExploreCount: savedExplore.length,
+        feedbackReportsCount,
+        createdAt: String(profile.createdAt || updatedAt || ''),
+        updatedAt: String(updatedAt || profile.updatedAt || ''),
+        profile,
+        activity,
+      });
+    };
+
+    for (const r of rows) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(r.profile_json);
+      if (!profile) continue;
+      pushUser(
+        String(r.account_scope_key || ''),
+        profile,
+        this.safeJsonParse<Record<string, unknown>>(r.activity_json),
+        this.safeJsonParse<Record<string, unknown>>(r.social_profile_json),
+        this.safeJsonParse<Record<string, unknown>>(r.direct_messages_json),
+        this.safeJsonParse<Record<string, unknown>>(r.explore_interactions_json),
+        String(r.updated_at || '')
+      );
+    }
+
+    // Merge any legacy users_registry rows not yet in user_accounts_state
+    const legacyUsers = this.db
+      .prepare('SELECT user_id, phone, profile_json, updated_at FROM users_registry ORDER BY updated_at DESC')
+      .all() as Array<Record<string, unknown>>;
+    const legacyActs = this.db
+      .prepare('SELECT user_id, activity_json FROM activities_registry')
+      .all() as Array<Record<string, unknown>>;
+    const actMap = new Map<string, Record<string, unknown>>();
+    for (const a of legacyActs) {
+      const parsed = this.safeJsonParse<Record<string, unknown>>(a.activity_json);
+      if (parsed) actMap.set(String(a.user_id || ''), parsed);
+    }
+    for (const u of legacyUsers) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(u.profile_json);
+      if (!profile) continue;
+      const uid = String(profile.id || u.user_id || '');
+      const scope = `phone_${String(u.phone || uid).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+      pushUser(scope, profile, actMap.get(uid) || null, null, null, null, String(u.updated_at || ''));
+    }
+
+    return {
+      users,
+      stats: {
+        totalUsers: users.length,
+        shahkarVerifiedCount: users.filter((u) => Boolean(u.shahkarVerified)).length,
+        activeWithCardsCount: users.filter((u) => Number(u.activitiesCount || 0) > 0).length,
+        totalCardsCount: users.reduce((acc, u) => acc + Number(u.activitiesCount || 0), 0),
+        totalEnvironmentsCount: users.reduce((acc, u) => acc + Number(u.environmentsCount || 0), 0),
+      },
+    };
+  }
+
+  public deleteUserAccountByScope(scopeKey: string, actor = 'مدیر سامانه'): boolean {
+    const cleanScope = String(scopeKey || '').trim();
+    if (!cleanScope) return false;
+
+    const existing = this.db
+      .prepare('SELECT user_id, phone FROM user_accounts_state WHERE account_scope_key = ?')
+      .get(cleanScope) as { user_id?: string; phone?: string } | undefined;
+
+    const userId = existing?.user_id || `usr_${cleanScope}`;
+    const phone = existing?.phone || cleanScope.replace(/^phone_/, '');
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const r1 = this.db
+        .prepare('DELETE FROM user_accounts_state WHERE account_scope_key = ? OR user_id = ?')
+        .run(cleanScope, userId);
+      const r2 = this.db
+        .prepare('DELETE FROM users_registry WHERE user_id = ? OR phone = ?')
+        .run(userId, phone);
+      const r3 = this.db
+        .prepare('DELETE FROM activities_registry WHERE user_id = ? OR phone = ?')
+        .run(userId, phone);
+
+      const totalDeleted =
+        Number(r1.changes || 0) + Number(r2.changes || 0) + Number(r3.changes || 0);
+      if (totalDeleted > 0) {
+        this.logAudit(
+          'user_account',
+          userId,
+          'deleted',
+          actor,
+          `حذف حساب کاربری ${phone || cleanScope} از دیتابیس توسط مدیریت`
+        );
+      }
+      this.db.exec('COMMIT');
+      return totalDeleted > 0;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   public listPublicExploreFeed(): Array<{
     userId: string;
     fullName: string;

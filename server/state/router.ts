@@ -156,6 +156,46 @@ export function createStateRouter(): express.Router {
     }
   });
 
+  // Admin Users Directory straight from SQLite
+  router.get('/admin/users', (_req, res) => {
+    try {
+      const data = db.listAdminUsersDirectory();
+      return res.json({
+        ...data,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در دریافت لیست کاربران از دیتابیس.',
+      });
+    }
+  });
+
+  // Delete a user account from SQLite (Admin action)
+  router.delete('/admin/users/:scopeKey', (req, res) => {
+    try {
+      const scopeKey = decodeURIComponent(req.params.scopeKey || '').trim();
+      if (!scopeKey) {
+        return res.status(400).json({ error: 'شناسه کاربر نامعتبر است.' });
+      }
+      const deleted = db.deleteUserAccountByScope(scopeKey);
+      if (!deleted) {
+        return res.status(404).json({ error: 'کاربر مورد نظر در دیتابیس یافت نشد.' });
+      }
+      return res.json({ ok: true, scopeKey });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در حذف حساب کاربری از دیتابیس.',
+      });
+    }
+  });
+
   // Public Explore feed straight from real SQLite users & published activity cards
   router.get('/explore-feed', (_req, res) => {
     try {
