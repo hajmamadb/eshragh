@@ -66,6 +66,10 @@ import {
   renderPlatformIcon,
 } from '../activity-registration/LinkActivityIntroSection';
 import { FirstStepActivityCard } from './FirstStepActivityCard';
+import {
+  DashboardKpiDetailTab,
+  DashboardKpiDetailView,
+} from './DashboardKpiDetailView';
 import { UserGamificationDashboard } from '../gamification/UserGamificationDashboard';
 
 interface UserDashboardPageProps {
@@ -204,6 +208,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [docNote, setDocNote] = useState('');
   const docFileInputRef = useRef<HTMLInputElement | null>(null);
   const [dashboardView, setDashboardView] = useState<'overview' | 'gamification'>('overview');
+  const [activeKpiDetailTab, setActiveKpiDetailTab] = useState<DashboardKpiDetailTab | null>(null);
 
   const flattenedEnvironments = useMemo<FlattenedEnvironment[]>(() => {
     const list: FlattenedEnvironment[] = [];
@@ -623,7 +628,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       <div className="grid grid-cols-2 gap-1.5 rounded-[12px] border border-ui-border bg-brand-surface p-1 shadow-xs">
         <button
           type="button"
-          onClick={() => setDashboardView('overview')}
+          onClick={() => {
+            setDashboardView('overview');
+            setActiveKpiDetailTab(null);
+          }}
           className={`flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-xs font-bold transition-colors ${
             dashboardView === 'overview'
               ? 'bg-brand-primary text-brand-surface'
@@ -649,6 +657,29 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
 
       {dashboardView === 'gamification' ? (
         <UserGamificationDashboard user={user} onNotify={onNotify} />
+      ) : activeKpiDetailTab ? (
+        <DashboardKpiDetailView
+          activeTab={activeKpiDetailTab}
+          onChangeTab={(tab) => {
+            setActiveKpiDetailTab(tab);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onBack={() => {
+            setActiveKpiDetailTab(null);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          user={user}
+          activity={activity}
+          flattenedEnvironments={flattenedEnvironments}
+          roles={rolesAndSkills.roles}
+          allSkills={rolesAndSkills.allSkills}
+          docRequests={rolesAndSkills.docRequests}
+          onOpenVerify={(cardId, envId) => setVerifyTarget({ cardId, environmentId: envId })}
+          onOpenMetrics={(cardId, envId) => setMetricsTarget({ cardId, environmentId: envId })}
+          onOpenDocSubmit={(cardId, verdict) => openDocumentSubmitModal(cardId, verdict)}
+          onNavigateToAddActivity={onNavigateToAddActivity}
+          onOpenRoleQa={onOpenRoleQa}
+        />
       ) : (
         <>
       {/* First-Step Onboarding Activity Card: Visible until the user registers their first activity */}
@@ -660,51 +691,95 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         />
       )}
 
-      {/* Compact 2×2 Mobile Overview KPI Strip */}
+      {/* Compact 2×2 Mobile Overview KPI Strip (All 4 cards clickable -> detailed sub-view) */}
       <section aria-label="خلاصه وضعیت داشبورد" className="grid grid-cols-2 gap-2.5">
-        <div className="rounded-[12px] border border-ui-border bg-brand-surface p-3">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveKpiDetailTab('environments');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          aria-label="مشاهده جزئیات محیط‌های فعالیت و امتیازات مرتبط"
+          className="group rounded-[12px] border border-ui-border bg-brand-surface p-3 text-start hover:border-brand-primary/45 hover:bg-ui-primary-soft/25 hover:shadow-xs active:scale-[0.98] transition-all cursor-pointer"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-status-gray">
             <span>محیط‌های فعالیت</span>
             <Layers className="h-4 w-4 text-brand-tertiary" />
           </div>
-          <div className="mt-1.5 text-xl font-bold text-brand-primary tabular-nums">
-            {toPersianDigits(stats.totalEnvs)}
-            <span className="ms-1 text-xs font-normal text-status-gray">محیط</span>
+          <div className="mt-1.5 flex items-baseline justify-between gap-1">
+            <div className="text-xl font-bold text-brand-primary tabular-nums">
+              {toPersianDigits(stats.totalEnvs)}
+              <span className="ms-1 text-xs font-normal text-status-gray">محیط</span>
+            </div>
+            <ChevronLeft className="h-3.5 w-3.5 text-status-gray group-hover:text-brand-primary transition-colors" />
           </div>
-        </div>
+        </button>
 
-        <div className="rounded-[12px] border border-ui-border bg-brand-surface p-3">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveKpiDetailTab('audiences');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          aria-label="مشاهده جزئیات مجموع مخاطبان و نمودار رشد"
+          className="group rounded-[12px] border border-ui-border bg-brand-surface p-3 text-start hover:border-brand-primary/45 hover:bg-ui-primary-soft/25 hover:shadow-xs active:scale-[0.98] transition-all cursor-pointer"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-status-gray">
             <span>مجموع مخاطبان</span>
             <Users className="h-4 w-4 text-brand-tertiary" />
           </div>
-          <div className="mt-1.5 text-xl font-bold text-brand-primary tabular-nums">
-            {stats.totalMembers > 0
-              ? toPersianDigits(stats.totalMembers.toLocaleString('en-US'))
-              : toPersianDigits(0)}
-            <span className="ms-1 text-xs font-normal text-status-gray">نفر</span>
+          <div className="mt-1.5 flex items-baseline justify-between gap-1">
+            <div className="text-xl font-bold text-brand-primary tabular-nums">
+              {stats.totalMembers > 0
+                ? toPersianDigits(stats.totalMembers.toLocaleString('en-US'))
+                : toPersianDigits(0)}
+              <span className="ms-1 text-xs font-normal text-status-gray">نفر</span>
+            </div>
+            <ChevronLeft className="h-3.5 w-3.5 text-status-gray group-hover:text-brand-primary transition-colors" />
           </div>
-        </div>
+        </button>
 
-        <div className="rounded-[12px] border border-ui-border bg-brand-surface p-3">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveKpiDetailTab('roles_skills');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          aria-label="مشاهده جزئیات نقش‌ها، مهارت‌ها و ارزیابی رسمی"
+          className="group rounded-[12px] border border-ui-border bg-brand-surface p-3 text-start hover:border-brand-primary/45 hover:bg-ui-primary-soft/25 hover:shadow-xs active:scale-[0.98] transition-all cursor-pointer"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-status-gray">
             <span>نقش و مهارت‌ها</span>
             <Award className="h-4 w-4 text-brand-gold" />
           </div>
-          <div className="mt-1.5 text-sm font-bold text-brand-primary tabular-nums">
-            {toPersianDigits(stats.totalRoles)} نقش · {toPersianDigits(stats.totalSkills)} مهارت
+          <div className="mt-1.5 flex items-center justify-between gap-1">
+            <div className="text-sm font-bold text-brand-primary tabular-nums truncate">
+              {toPersianDigits(stats.totalRoles)} نقش · {toPersianDigits(stats.totalSkills)} مهارت
+            </div>
+            <ChevronLeft className="h-3.5 w-3.5 shrink-0 text-status-gray group-hover:text-brand-primary transition-colors" />
           </div>
-        </div>
+        </button>
 
-        <div className="rounded-[12px] border border-ui-border bg-brand-surface p-3">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveKpiDetailTab('verification');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          aria-label="مشاهده جزئیات وضعیت احراز ۴ مرحله‌ای"
+          className="group rounded-[12px] border border-ui-border bg-brand-surface p-3 text-start hover:border-brand-primary/45 hover:bg-ui-primary-soft/25 hover:shadow-xs active:scale-[0.98] transition-all cursor-pointer"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-status-gray">
             <span>وضعیت احراز</span>
             <ShieldCheck className="h-4 w-4 text-status-green" />
           </div>
-          <div className="mt-1.5 text-sm font-bold text-brand-primary tabular-nums">
-            {toPersianDigits(stats.verifiedEnvs)} از {toPersianDigits(stats.totalEnvs)} محیط
+          <div className="mt-1.5 flex items-center justify-between gap-1">
+            <div className="text-sm font-bold text-brand-primary tabular-nums truncate">
+              {toPersianDigits(stats.verifiedEnvs)} از {toPersianDigits(stats.totalEnvs)} محیط
+            </div>
+            <ChevronLeft className="h-3.5 w-3.5 shrink-0 text-status-gray group-hover:text-brand-primary transition-colors" />
           </div>
-        </div>
+        </button>
       </section>
 
       {/* Quick Tool Access: Interactive Role & Specialty Q&A */}
