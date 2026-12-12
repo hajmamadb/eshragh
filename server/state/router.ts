@@ -1,0 +1,160 @@
+import express from 'express';
+import { AccountStatePatch, getCoreDatabase } from '../database/core';
+
+const ALLOWED_GLOBAL_KEYS = new Set<string>(['custom_role_bank']);
+
+export function createStateRouter(): express.Router {
+  const router = express.Router();
+  const db = getCoreDatabase();
+
+  // Global state hydration: registered users directory, admin reviews, custom role bank
+  router.get('/global', (_req, res) => {
+    try {
+      const registeredUsers = db.listRegisteredUsers();
+      const adminReviews = db.getAdminReviews();
+      const customRoleBank = db.getGlobalStateKey('custom_role_bank');
+      res.json({
+        registeredUsers,
+        adminReviews,
+        customRoleBank,
+        syncedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در دریافت داده‌های سراسری از دیتابیس.',
+      });
+    }
+  });
+
+  // Upsert registered user directory entries into SQLite
+  router.put('/global/registered-users', (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        users?: Array<{ profile: Record<string, unknown>; passwordMock?: string }>;
+      };
+      if (!Array.isArray(body.users)) {
+        return res.status(400).json({ error: 'فهرست کاربران نامعتبر است.' });
+      }
+      const savedCount = db.upsertRegisteredUsers(body.users);
+      return res.json({ ok: true, savedCount });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در ذخیره فهرست کاربران در دیتابیس.',
+      });
+    }
+  });
+
+  // Persist admin verification review decisions & audit notes into SQLite
+  router.put('/global/admin-reviews', (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        store?: Record<string, unknown>;
+        actor?: string;
+      };
+      if (!body.store || typeof body.store !== 'object') {
+        return res.status(400).json({ error: 'داده‌های بررسی مدیریت نامعتبر است.' });
+      }
+      const savedCount = db.saveAdminReviews(body.store, body.actor);
+      return res.json({ ok: true, savedCount });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در ذخیره وضعیت‌های احراز مدیریت در دیتابیس.',
+      });
+    }
+  });
+
+  // Persist allowed global operational key-value settings (e.g., custom_role_bank)
+  router.put('/global/kv/:key', (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim();
+      if (!ALLOWED_GLOBAL_KEYS.has(key)) {
+        return res.status(400).json({ error: 'کلید تنظیمات مجاز نیست.' });
+      }
+      const body = (req.body || {}) as { value?: unknown };
+      db.setGlobalStateKey(key, body.value ?? null);
+      return res.json({ ok: true, key });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در ذخیره تنظیمات سراسری در دیتابیس.',
+      });
+    }
+  });
+
+  // Full account hydration across devices/browsers
+  router.get('/account/:scopeKey', (req, res) => {
+    try {
+      const scopeKey = String(req.params.scopeKey || '').trim();
+      if (!scopeKey || scopeKey === 'guest') {
+        return res.json({ found: false, state: null });
+      }
+      const phone = typeof req.query.phone === 'string' ? req.query.phone : undefined;
+      const identifierValue =
+        typeof req.query.identifier === 'string' ? req.query.identifier : undefined;
+      const state = db.getAccountState(scopeKey, { phone, identifierValue });
+      return res.json({ found: Boolean(state), state });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در دریافت اطلاعات حساب کاربری از دیتابیس.',
+      });
+    }
+  });
+
+  // Partial write-through persistence for any user/operational domain
+  router.patch('/account/:scopeKey', (req, res) => {
+    try {
+      const scopeKey = String(req.params.scopeKey || '').trim();
+      if (!scopeKey || scopeKey === 'guest') {
+        return res.status(400).json({ error: 'شناسه حساب کاربری معتبر نیست.' });
+      }
+      const patch = (req.body || {}) as AccountStatePatch;
+      const updated = db.upsertAccountState(scopeKey, patch);
+      return res.json({
+        ok: true,
+        accountScopeKey: updated.accountScopeKey,
+        updatedAt: updated.updatedAt,
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در ذخیره اطلاعات کاربری و کارکردی در دیتابیس.',
+      });
+    }
+  });
+
+  // Admin dashboard real users + activities + saved reviews straight from SQLite
+  router.get('/admin/dossiers-data', (_req, res) => {
+    try {
+      const data = db.listAdminDossiersData();
+      return res.json({
+        ...data,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در دریافت پرونده کاربران از دیتابیس.',
+      });
+    }
+  });
+
+  return router;
+}

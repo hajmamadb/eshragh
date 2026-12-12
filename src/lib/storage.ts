@@ -18,6 +18,39 @@ export const STORAGE_KEYS = {
   GAMIFICATION_CACHE: 'eshragh_gamification_db_cache_v1',
 } as const;
 
+export interface StorageWriteOptions {
+  skipRemoteSync?: boolean;
+}
+
+export interface StorageMutationEvent {
+  scope: 'global' | 'scoped';
+  baseKey: string;
+  scopeKey?: string;
+  value?: unknown;
+  removed?: boolean;
+}
+
+type StorageSyncHook = (event: StorageMutationEvent) => void;
+
+const storageSyncHooks = new Set<StorageSyncHook>();
+
+export function registerStorageSyncHook(hook: StorageSyncHook): () => void {
+  storageSyncHooks.add(hook);
+  return () => {
+    storageSyncHooks.delete(hook);
+  };
+}
+
+function notifyStorageSyncHooks(event: StorageMutationEvent): void {
+  for (const hook of storageSyncHooks) {
+    try {
+      hook(event);
+    } catch {
+      // Never let remote sync hook break local read/write flow
+    }
+  }
+}
+
 export function readStorage<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
@@ -28,18 +61,36 @@ export function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
-export function writeStorage<T>(key: string, value: T): boolean {
+export function writeStorage<T>(
+  key: string,
+  value: T,
+  options?: StorageWriteOptions
+): boolean {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
+    if (!options?.skipRemoteSync) {
+      notifyStorageSyncHooks({
+        scope: 'global',
+        baseKey: key,
+        value,
+      });
+    }
     return true;
   } catch {
     return false;
   }
 }
 
-export function removeStorage(key: string): void {
+export function removeStorage(key: string, options?: StorageWriteOptions): void {
   try {
     window.localStorage.removeItem(key);
+    if (!options?.skipRemoteSync) {
+      notifyStorageSyncHooks({
+        scope: 'global',
+        baseKey: key,
+        removed: true,
+      });
+    }
   } catch {
     // ignore storage errors
   }
@@ -100,11 +151,43 @@ export function readScopedStorage<T>(
 export function writeScopedStorage<T>(
   baseKey: string,
   value: T,
-  scopeKey?: string
+  scopeKey?: string,
+  options?: StorageWriteOptions
 ): boolean {
-  return writeStorage<T>(getScopedStorageKey(baseKey, scopeKey), value);
+  const resolvedScope = (scopeKey || getActiveAccountScopeKey()).replace(
+    /[^a-zA-Z0-9_-]/g,
+    '_'
+  );
+  const ok = writeStorage<T>(`${baseKey}__${resolvedScope}`, value, {
+    skipRemoteSync: true,
+  });
+  if (ok && !options?.skipRemoteSync) {
+    notifyStorageSyncHooks({
+      scope: 'scoped',
+      baseKey,
+      scopeKey: resolvedScope,
+      value,
+    });
+  }
+  return ok;
 }
 
-export function removeScopedStorage(baseKey: string, scopeKey?: string): void {
-  removeStorage(getScopedStorageKey(baseKey, scopeKey));
+export function removeScopedStorage(
+  baseKey: string,
+  scopeKey?: string,
+  options?: StorageWriteOptions
+): void {
+  const resolvedScope = (scopeKey || getActiveAccountScopeKey()).replace(
+    /[^a-zA-Z0-9_-]/g,
+    '_'
+  );
+  removeStorage(`${baseKey}__${resolvedScope}`, { skipRemoteSync: true });
+  if (!options?.skipRemoteSync) {
+    notifyStorageSyncHooks({
+      scope: 'scoped',
+      baseKey,
+      scopeKey: resolvedScope,
+      removed: true,
+    });
+  }
 }

@@ -26,12 +26,14 @@ import { EshraghLogo } from '../../components/brand/EshraghLogo';
 import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
 import {
   buildAdminDossiers,
+  DbUserActivityPair,
   exportAdminItemsToCsv,
   getAdminStageLabel,
   getAdminStatusLabel,
   loadAdminReviewStore,
   saveAdminReviewStore,
 } from '../../services/admin.service';
+import { fetchAdminDossiersFromDb } from '../../services/state-sync.service';
 import {
   emitGamificationEvent,
   getGamificationUserId,
@@ -106,10 +108,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const [reviewStore, setReviewStore] = useState<AdminReviewStore>(() =>
     loadAdminReviewStore()
   );
+  const [dbUsers, setDbUsers] = useState<DbUserActivityPair[]>([]);
   const [adminSection, setAdminSectionState] = useState<AdminSectionKey>(
     initialSection || 'verification'
   );
   const [newFeedbackCount, setNewFeedbackCount] = useState<number>(0);
+
+  useEffect(() => {
+    void fetchAdminDossiersFromDb().then((res) => {
+      if (!res) return;
+      setDbUsers(res.users || []);
+      if (res.adminReviews && Object.keys(res.adminReviews).length > 0) {
+        setReviewStore((prev) => {
+          const merged: AdminReviewStore = { ...res.adminReviews };
+          for (const [k, v] of Object.entries(prev)) {
+            if (!merged[k] || Date.parse(v.updatedAt || '') > Date.parse(merged[k].updatedAt || '')) {
+              merged[k] = v;
+            }
+          }
+          return merged;
+        });
+      }
+    });
+  }, []);
 
   const setAdminSection = (next: AdminSectionKey) => {
     setAdminSectionState(next);
@@ -148,8 +169,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const [expandedDossierIds, setExpandedDossierIds] = useState<Record<string, boolean>>({});
 
   const dossiers = useMemo(
-    () => buildAdminDossiers(currentUser, currentUserActivity, reviewStore),
-    [currentUser, currentUserActivity, reviewStore]
+    () => buildAdminDossiers(currentUser, currentUserActivity, reviewStore, dbUsers),
+    [currentUser, currentUserActivity, reviewStore, dbUsers]
   );
 
   const allItems = useMemo(

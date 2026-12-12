@@ -1,0 +1,562 @@
+import {
+  getAccountScopeKey,
+  readScopedStorage,
+  readStorage,
+  registerStorageSyncHook,
+  STORAGE_KEYS,
+  StorageMutationEvent,
+  writeScopedStorage,
+  writeStorage,
+} from '../lib/storage';
+import { ActivityRecord } from '../types/activity';
+import { AdminReviewStore } from '../types/admin';
+import { AuthSession, UserProfile } from '../types/user';
+
+type ScopedDomainField =
+  | 'activity'
+  | 'socialProfile'
+  | 'directMessages'
+  | 'exploreInteractions'
+  | 'diagnosisResult'
+  | 'roleSelection'
+  | 'followUpAnswers'
+  | 'activityDraft';
+
+const SCOPED_KEY_TO_DOMAIN: Record<string, ScopedDomainField> = {
+  [STORAGE_KEYS.ACTIVITY_RECORD]: 'activity',
+  [STORAGE_KEYS.SOCIAL_PROFILE]: 'socialProfile',
+  [STORAGE_KEYS.DIRECT_MESSAGES]: 'directMessages',
+  [STORAGE_KEYS.EXPLORE_INTERACTIONS]: 'exploreInteractions',
+  [STORAGE_KEYS.DIAGNOSIS_RESULT]: 'diagnosisResult',
+  [STORAGE_KEYS.ROLE_SELECTION]: 'roleSelection',
+  [STORAGE_KEYS.FOLLOW_UP_ANSWERS]: 'followUpAnswers',
+  [STORAGE_KEYS.ACTIVITY_CREATION_DRAFT]: 'activityDraft',
+};
+
+interface PendingAccountPatch {
+  patch: Record<string, unknown>;
+  clearDomains: Set<string>;
+}
+
+const pendingAccountPatches = new Map<string, PendingAccountPatch>();
+const accountTimers = new Map<string, number>();
+
+let pendingRegisteredUsers: Array<{ profile: UserProfile; passwordMock?: string }> | null = null;
+let registeredUsersTimer: number | null = null;
+
+let pendingAdminReviews: AdminReviewStore | null = null;
+let adminReviewsTimer: number | null = null;
+
+let pendingCustomRoleBank: unknown = undefined;
+let customRoleBankTimer: number | null = null;
+
+let syncInitialized = false;
+
+function getOrCreatePendingAccount(scopeKey: string): PendingAccountPatch {
+  let entry = pendingAccountPatches.get(scopeKey);
+  if (!entry) {
+    entry = { patch: {}, clearDomains: new Set<string>() };
+    pendingAccountPatches.set(scopeKey, entry);
+  }
+  return entry;
+}
+
+function flushAccountScope(scopeKey: string, keepalive = false): void {
+  const timer = accountTimers.get(scopeKey);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    accountTimers.delete(scopeKey);
+  }
+  const entry = pendingAccountPatches.get(scopeKey);
+  if (!entry) return;
+  pendingAccountPatches.delete(scopeKey);
+
+  const payload: Record<string, unknown> = { ...entry.patch };
+  if (entry.clearDomains.size > 0) {
+    payload.clearDomains = Array.from(entry.clearDomains);
+  }
+  if (Object.keys(payload).length === 0) return;
+
+  void fetch(`/api/state/account/${encodeURIComponent(scopeKey)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    keepalive,
+  }).catch(() => {
+    // Non-blocking background persistence
+  });
+}
+
+function scheduleAccountPatch(
+  scopeKey: string,
+  domain: string,
+  value: unknown,
+  removed = false
+): void {
+  if (!scopeKey || scopeKey === 'guest') return;
+  const entry = getOrCreatePendingAccount(scopeKey);
+  if (removed) {
+    delete entry.patch[domain];
+    entry.clearDomains.add(domain);
+  } else {
+    entry.clearDomains.delete(domain);
+    entry.patch[domain] = value;
+  }
+
+  const prev = accountTimers.get(scopeKey);
+  if (prev !== undefined) window.clearTimeout(prev);
+  const timer = window.setTimeout(() => {
+    flushAccountScope(scopeKey, false);
+  }, 300);
+  accountTimers.set(scopeKey, timer);
+}
+
+function flushRegisteredUsers(keepalive = false): void {
+  if (registeredUsersTimer !== null) {
+    window.clearTimeout(registeredUsersTimer);
+    registeredUsersTimer = null;
+  }
+  if (!pendingRegisteredUsers) return;
+  const users = pendingRegisteredUsers;
+  pendingRegisteredUsers = null;
+
+  void fetch('/api/state/global/registered-users', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ users }),
+    keepalive,
+  }).catch(() => {});
+}
+
+function flushAdminReviews(keepalive = false): void {
+  if (adminReviewsTimer !== null) {
+    window.clearTimeout(adminReviewsTimer);
+    adminReviewsTimer = null;
+  }
+  if (!pendingAdminReviews) return;
+  const store = pendingAdminReviews;
+  pendingAdminReviews = null;
+
+  void fetch('/api/state/global/admin-reviews', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ store }),
+    keepalive,
+  }).catch(() => {});
+}
+
+function flushCustomRoleBank(keepalive = false): void {
+  if (customRoleBankTimer !== null) {
+    window.clearTimeout(customRoleBankTimer);
+    customRoleBankTimer = null;
+  }
+  if (pendingCustomRoleBank === undefined) return;
+  const value = pendingCustomRoleBank;
+  pendingCustomRoleBank = undefined;
+
+  void fetch('/api/state/global/kv/custom_role_bank', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ value }),
+    keepalive,
+  }).catch(() => {});
+}
+
+export function flushAllPendingDatabaseSyncs(keepalive = false): void {
+  for (const scopeKey of Array.from(pendingAccountPatches.keys())) {
+    flushAccountScope(scopeKey, keepalive);
+  }
+  flushRegisteredUsers(keepalive);
+  flushAdminReviews(keepalive);
+  flushCustomRoleBank(keepalive);
+}
+
+function handleStorageMutation(event: StorageMutationEvent): void {
+  if (typeof window === 'undefined') return;
+
+  if (event.scope === 'scoped') {
+    const domain = SCOPED_KEY_TO_DOMAIN[event.baseKey];
+    if (!domain || !event.scopeKey || event.scopeKey === 'guest') return;
+    scheduleAccountPatch(event.scopeKey, domain, event.value, Boolean(event.removed));
+    return;
+  }
+
+  // Global keys
+  if (event.baseKey === STORAGE_KEYS.AUTH_SESSION && !event.removed) {
+    const session = event.value as Partial<AuthSession> | undefined;
+    if (session?.isAuthenticated && session.user) {
+      const scopeKey = getAccountScopeKey(session.user);
+      if (scopeKey && scopeKey !== 'guest') {
+        scheduleAccountPatch(scopeKey, 'profile', session.user, false);
+      }
+    }
+    return;
+  }
+
+  if (event.baseKey === STORAGE_KEYS.REGISTERED_USERS && !event.removed && Array.isArray(event.value)) {
+    pendingRegisteredUsers = event.value as Array<{ profile: UserProfile; passwordMock?: string }>;
+    if (registeredUsersTimer !== null) window.clearTimeout(registeredUsersTimer);
+    registeredUsersTimer = window.setTimeout(() => flushRegisteredUsers(false), 300);
+    return;
+  }
+
+  if (
+    event.baseKey === STORAGE_KEYS.ADMIN_REVIEWS &&
+    !event.removed &&
+    event.value &&
+    typeof event.value === 'object'
+  ) {
+    pendingAdminReviews = event.value as AdminReviewStore;
+    if (adminReviewsTimer !== null) window.clearTimeout(adminReviewsTimer);
+    adminReviewsTimer = window.setTimeout(() => flushAdminReviews(false), 250);
+    return;
+  }
+
+  if (event.baseKey === STORAGE_KEYS.CUSTOM_ROLE_BANK && !event.removed) {
+    pendingCustomRoleBank = event.value;
+    if (customRoleBankTimer !== null) window.clearTimeout(customRoleBankTimer);
+    customRoleBankTimer = window.setTimeout(() => flushCustomRoleBank(false), 350);
+  }
+}
+
+export function initDatabaseStateSync(): void {
+  if (syncInitialized || typeof window === 'undefined') return;
+  syncInitialized = true;
+  registerStorageSyncHook(handleStorageMutation);
+
+  window.addEventListener('pagehide', () => {
+    flushAllPendingDatabaseSyncs(true);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushAllPendingDatabaseSyncs(true);
+    }
+  });
+}
+
+export interface RemoteAccountStateResponse {
+  found: boolean;
+  state: {
+    accountScopeKey: string;
+    userId: string;
+    phone: string;
+    identifierValue: string;
+    profile: UserProfile | null;
+    activity: ActivityRecord | null;
+    socialProfile: Record<string, unknown> | null;
+    directMessages: Record<string, unknown> | null;
+    exploreInteractions: Record<string, unknown> | null;
+    diagnosisResult: Record<string, unknown> | null;
+    roleSelection: Record<string, unknown> | null;
+    followUpAnswers: Record<string, unknown> | null;
+    activityDraft: Record<string, unknown> | null;
+    updatedAt: string;
+  } | null;
+}
+
+export interface GlobalStateResponse {
+  registeredUsers: Array<{ profile: UserProfile; passwordMock: string }>;
+  adminReviews: AdminReviewStore;
+  customRoleBank: unknown;
+  syncedAt: string;
+}
+
+export interface AdminDossiersDbResponse {
+  users: Array<{
+    scopeKey: string;
+    profile: UserProfile;
+    activity: ActivityRecord | null;
+    updatedAt: string;
+  }>;
+  adminReviews: AdminReviewStore;
+  generatedAt: string;
+}
+
+export async function hydrateGlobalStateFromDb(): Promise<GlobalStateResponse | null> {
+  try {
+    const response = await fetch('/api/state/global', { cache: 'no-store' });
+    if (!response.ok) return null;
+    const data = (await response.json()) as GlobalStateResponse;
+
+    // 1. Merge registered users (DB + any unsynced local-only entries)
+    const localUsers = readStorage<Array<{ profile: UserProfile; passwordMock: string }>>(
+      STORAGE_KEYS.REGISTERED_USERS,
+      []
+    );
+    const mergedUsersMap = new Map<string, { profile: UserProfile; passwordMock: string }>();
+    for (const u of data.registeredUsers || []) {
+      if (!u?.profile) continue;
+      mergedUsersMap.set(getAccountScopeKey(u.profile), u);
+    }
+    let hasLocalOnlyUsers = false;
+    for (const lu of localUsers) {
+      if (!lu?.profile) continue;
+      const key = getAccountScopeKey(lu.profile);
+      if (!mergedUsersMap.has(key)) {
+        mergedUsersMap.set(key, lu);
+        hasLocalOnlyUsers = true;
+      }
+    }
+    const mergedUsers = Array.from(mergedUsersMap.values());
+    if (mergedUsers.length > 0) {
+      writeStorage(STORAGE_KEYS.REGISTERED_USERS, mergedUsers, { skipRemoteSync: true });
+    }
+    if (hasLocalOnlyUsers) {
+      pendingRegisteredUsers = mergedUsers;
+      flushRegisteredUsers(false);
+    }
+
+    // 2. Merge admin reviews (prefer newer updatedAt)
+    const localReviews = readStorage<AdminReviewStore>(STORAGE_KEYS.ADMIN_REVIEWS, {});
+    const mergedReviews: AdminReviewStore = { ...(data.adminReviews || {}) };
+    let hasLocalNewerReviews = false;
+    for (const [itemId, localEntry] of Object.entries(localReviews)) {
+      const remoteEntry = mergedReviews[itemId];
+      if (
+        !remoteEntry ||
+        Date.parse(localEntry.updatedAt || '') > Date.parse(remoteEntry.updatedAt || '')
+      ) {
+        mergedReviews[itemId] = localEntry;
+        hasLocalNewerReviews = true;
+      }
+    }
+    if (Object.keys(mergedReviews).length > 0) {
+      writeStorage(STORAGE_KEYS.ADMIN_REVIEWS, mergedReviews, { skipRemoteSync: true });
+    }
+    if (hasLocalNewerReviews) {
+      pendingAdminReviews = mergedReviews;
+      flushAdminReviews(false);
+    }
+
+    // 3. Merge custom role bank
+    if (data.customRoleBank && typeof data.customRoleBank === 'object') {
+      const localBank = readStorage<unknown>(STORAGE_KEYS.CUSTOM_ROLE_BANK, null);
+      if (!localBank) {
+        writeStorage(STORAGE_KEYS.CUSTOM_ROLE_BANK, data.customRoleBank, {
+          skipRemoteSync: true,
+        });
+      }
+    }
+
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function hydrateAccountStateFromDb(
+  user: UserProfile,
+  scopeKey: string
+): Promise<{
+  hydratedFromDb: boolean;
+  profile: UserProfile | null;
+  activity: ActivityRecord | null;
+}> {
+  if (!scopeKey || scopeKey === 'guest') {
+    return { hydratedFromDb: false, profile: null, activity: null };
+  }
+
+  try {
+    const qs = new URLSearchParams();
+    if (user.phone) qs.set('phone', user.phone);
+    if (user.identifierValue) qs.set('identifier', user.identifierValue);
+
+    const response = await fetch(
+      `/api/state/account/${encodeURIComponent(scopeKey)}?${qs.toString()}`,
+      { cache: 'no-store' }
+    );
+    if (!response.ok) {
+      return { hydratedFromDb: false, profile: null, activity: null };
+    }
+    const payload = (await response.json()) as RemoteAccountStateResponse;
+    const remote = payload.state;
+
+    // Gather existing local scoped data so we can upload any unsynced legacy local data
+    const localActivity = readScopedStorage<ActivityRecord | null>(
+      STORAGE_KEYS.ACTIVITY_RECORD,
+      null,
+      scopeKey
+    );
+    const localSocial = readScopedStorage<Record<string, unknown> | null>(
+      STORAGE_KEYS.SOCIAL_PROFILE,
+      null,
+      scopeKey
+    );
+    const localDirect = readScopedStorage<Record<string, unknown> | null>(
+      STORAGE_KEYS.DIRECT_MESSAGES,
+      null,
+      scopeKey
+    );
+    const localExplore = readScopedStorage<Record<string, unknown> | null>(
+      STORAGE_KEYS.EXPLORE_INTERACTIONS,
+      null,
+      scopeKey
+    );
+    const localDiagnosis = readScopedStorage<Record<string, unknown> | null>(
+      STORAGE_KEYS.DIAGNOSIS_RESULT,
+      null,
+      scopeKey
+    );
+    const localRoleSel = readScopedStorage<Record<string, unknown> | null>(
+      STORAGE_KEYS.ROLE_SELECTION,
+      null,
+      scopeKey
+    );
+    const localFollowUp = readScopedStorage<Record<string, unknown> | null>(
+      STORAGE_KEYS.FOLLOW_UP_ANSWERS,
+      null,
+      scopeKey
+    );
+    const localDraft = readScopedStorage<Record<string, unknown> | null>(
+      STORAGE_KEYS.ACTIVITY_CREATION_DRAFT,
+      null,
+      scopeKey
+    );
+
+    const backfillPatch: Record<string, unknown> = {};
+    let hydratedFromDb = false;
+
+    // Profile
+    let resolvedProfile: UserProfile | null = null;
+    if (remote?.profile) {
+      const remoteTs = Date.parse(remote.profile.updatedAt || remote.updatedAt || '');
+      const localTs = Date.parse(user.updatedAt || '');
+      // Prefer richer profile (non-default name/province) or newer timestamp
+      const localIsMinimal = user.firstName === 'کاربر' && !user.province;
+      const remoteIsRicher = remote.profile.firstName !== 'کاربر' || Boolean(remote.profile.province);
+      if (localIsMinimal && remoteIsRicher) {
+        resolvedProfile = { ...user, ...remote.profile };
+        hydratedFromDb = true;
+      } else if (remoteTs > localTs) {
+        resolvedProfile = { ...user, ...remote.profile };
+        hydratedFromDb = true;
+      } else {
+        backfillPatch.profile = user;
+      }
+    } else {
+      backfillPatch.profile = user;
+    }
+
+    // Activity
+    let resolvedActivity: ActivityRecord | null = null;
+    if (remote?.activity) {
+      const remoteCards = Array.isArray(remote.activity.profileCards)
+        ? remote.activity.profileCards.length
+        : 0;
+      const localCards = Array.isArray(localActivity?.profileCards)
+        ? localActivity.profileCards.length
+        : 0;
+      const remoteTs = Date.parse(remote.activity.updatedAt || remote.updatedAt || '');
+      const localTs = Date.parse(localActivity?.updatedAt || '');
+
+      if (!localActivity || (localCards === 0 && remoteCards > 0) || remoteTs > localTs) {
+        writeScopedStorage(STORAGE_KEYS.ACTIVITY_RECORD, remote.activity, scopeKey, {
+          skipRemoteSync: true,
+        });
+        resolvedActivity = remote.activity;
+        hydratedFromDb = true;
+      } else if (localActivity && (localCards > remoteCards || localTs > remoteTs)) {
+        backfillPatch.activity = localActivity;
+      }
+    } else if (localActivity) {
+      backfillPatch.activity = localActivity;
+    }
+
+    // All other operational domains
+    const domainMappings: Array<{
+      storageKey: string;
+      domainKey: ScopedDomainField;
+      localVal: Record<string, unknown> | null;
+      remoteVal: Record<string, unknown> | null;
+    }> = [
+      {
+        storageKey: STORAGE_KEYS.SOCIAL_PROFILE,
+        domainKey: 'socialProfile',
+        localVal: localSocial,
+        remoteVal: remote?.socialProfile || null,
+      },
+      {
+        storageKey: STORAGE_KEYS.DIRECT_MESSAGES,
+        domainKey: 'directMessages',
+        localVal: localDirect,
+        remoteVal: remote?.directMessages || null,
+      },
+      {
+        storageKey: STORAGE_KEYS.EXPLORE_INTERACTIONS,
+        domainKey: 'exploreInteractions',
+        localVal: localExplore,
+        remoteVal: remote?.exploreInteractions || null,
+      },
+      {
+        storageKey: STORAGE_KEYS.DIAGNOSIS_RESULT,
+        domainKey: 'diagnosisResult',
+        localVal: localDiagnosis,
+        remoteVal: remote?.diagnosisResult || null,
+      },
+      {
+        storageKey: STORAGE_KEYS.ROLE_SELECTION,
+        domainKey: 'roleSelection',
+        localVal: localRoleSel,
+        remoteVal: remote?.roleSelection || null,
+      },
+      {
+        storageKey: STORAGE_KEYS.FOLLOW_UP_ANSWERS,
+        domainKey: 'followUpAnswers',
+        localVal: localFollowUp,
+        remoteVal: remote?.followUpAnswers || null,
+      },
+      {
+        storageKey: STORAGE_KEYS.ACTIVITY_CREATION_DRAFT,
+        domainKey: 'activityDraft',
+        localVal: localDraft,
+        remoteVal: remote?.activityDraft || null,
+      },
+    ];
+
+    for (const item of domainMappings) {
+      if (item.remoteVal && !item.localVal) {
+        writeScopedStorage(item.storageKey, item.remoteVal, scopeKey, {
+          skipRemoteSync: true,
+        });
+        hydratedFromDb = true;
+      } else if (item.remoteVal && item.localVal) {
+        const remoteTs = Date.parse(String(item.remoteVal.updatedAt || remote?.updatedAt || ''));
+        const localTs = Date.parse(String(item.localVal.updatedAt || ''));
+        if (Number.isFinite(remoteTs) && (!Number.isFinite(localTs) || remoteTs > localTs)) {
+          writeScopedStorage(item.storageKey, item.remoteVal, scopeKey, {
+            skipRemoteSync: true,
+          });
+          hydratedFromDb = true;
+        }
+      } else if (!item.remoteVal && item.localVal) {
+        backfillPatch[item.domainKey] = item.localVal;
+      }
+    }
+
+    if (Object.keys(backfillPatch).length > 0) {
+      void fetch(`/api/state/account/${encodeURIComponent(scopeKey)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(backfillPatch),
+      }).catch(() => {});
+    }
+
+    return {
+      hydratedFromDb,
+      profile: resolvedProfile,
+      activity: resolvedActivity,
+    };
+  } catch {
+    return { hydratedFromDb: false, profile: null, activity: null };
+  }
+}
+
+export async function fetchAdminDossiersFromDb(): Promise<AdminDossiersDbResponse | null> {
+  try {
+    const response = await fetch('/api/state/admin/dossiers-data', { cache: 'no-store' });
+    if (!response.ok) return null;
+    return (await response.json()) as AdminDossiersDbResponse;
+  } catch {
+    return null;
+  }
+}

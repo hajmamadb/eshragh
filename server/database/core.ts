@@ -66,6 +66,40 @@ function safeParseRect(raw: unknown): FeedbackElementRect | null {
   return null;
 }
 
+export interface AccountStateBundle {
+  accountScopeKey: string;
+  userId: string;
+  phone: string;
+  identifierValue: string;
+  profile: Record<string, unknown> | null;
+  activity: Record<string, unknown> | null;
+  socialProfile: Record<string, unknown> | null;
+  directMessages: Record<string, unknown> | null;
+  exploreInteractions: Record<string, unknown> | null;
+  diagnosisResult: Record<string, unknown> | null;
+  roleSelection: Record<string, unknown> | null;
+  followUpAnswers: Record<string, unknown> | null;
+  activityDraft: Record<string, unknown> | null;
+  updatedAt: string;
+}
+
+export interface AccountStatePatch {
+  userId?: string;
+  phone?: string;
+  identifierValue?: string;
+  passwordMock?: string;
+  profile?: Record<string, unknown> | null;
+  activity?: Record<string, unknown> | null;
+  socialProfile?: Record<string, unknown> | null;
+  directMessages?: Record<string, unknown> | null;
+  exploreInteractions?: Record<string, unknown> | null;
+  diagnosisResult?: Record<string, unknown> | null;
+  roleSelection?: Record<string, unknown> | null;
+  followUpAnswers?: Record<string, unknown> | null;
+  activityDraft?: Record<string, unknown> | null;
+  clearDomains?: string[];
+}
+
 export class EshraghCoreDatabase {
   private readonly db: DatabaseSync;
   private readonly dataDir: string;
@@ -210,6 +244,46 @@ export class EshraghCoreDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_audit_created_at
         ON system_audit_log (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS user_accounts_state (
+        account_scope_key TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        identifier_value TEXT NOT NULL DEFAULT '',
+        password_mock TEXT NOT NULL DEFAULT '',
+        profile_json TEXT,
+        activity_json TEXT,
+        social_profile_json TEXT,
+        direct_messages_json TEXT,
+        explore_interactions_json TEXT,
+        diagnosis_result_json TEXT,
+        role_selection_json TEXT,
+        follow_up_answers_json TEXT,
+        activity_draft_json TEXT,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_user_accounts_phone
+        ON user_accounts_state (phone);
+      CREATE INDEX IF NOT EXISTS idx_user_accounts_identifier
+        ON user_accounts_state (identifier_value);
+      CREATE INDEX IF NOT EXISTS idx_user_accounts_user_id
+        ON user_accounts_state (user_id);
+
+      CREATE TABLE IF NOT EXISTS admin_reviews_store (
+        item_id TEXT PRIMARY KEY,
+        status TEXT NOT NULL DEFAULT 'pending',
+        latest_note TEXT NOT NULL DEFAULT '',
+        notes_history_json TEXT NOT NULL DEFAULT '[]',
+        updated_by TEXT NOT NULL DEFAULT 'system',
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS global_app_state (
+        state_key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL
+      );
     `);
   }
 
@@ -784,6 +858,18 @@ export class EshraghCoreDatabase {
     const role = String(payload.role || '').trim().slice(0, 80);
     const province = String(payload.province || '').trim().slice(0, 80);
 
+    // Avoid UNIQUE constraint conflict on phone when a user_id format changed
+    if (phone) {
+      const conflictRow = this.db
+        .prepare('SELECT user_id FROM users_registry WHERE phone = ? AND user_id != ?')
+        .get(phone, userId) as { user_id?: string } | undefined;
+      if (conflictRow?.user_id) {
+        this.db
+          .prepare('UPDATE users_registry SET phone = NULL WHERE user_id = ?')
+          .run(conflictRow.user_id);
+      }
+    }
+
     this.db
       .prepare(
         `INSERT INTO users_registry (
@@ -806,7 +892,7 @@ export class EshraghCoreDatabase {
         role,
         province,
         payload.shahkarVerified ? 1 : 0,
-        JSON.stringify(payload.profile || {}).slice(0, 16000),
+        JSON.stringify(payload.profile || {}).slice(0, 32000),
         now,
         now,
         now
@@ -842,10 +928,511 @@ export class EshraghCoreDatabase {
           primaryRole,
           specialty,
           cards.length,
-          JSON.stringify(act).slice(0, 64000),
+          JSON.stringify(act).slice(0, 512_000),
           now
         );
     }
+  }
+
+  private safeJsonParse<T>(raw: unknown): T | null {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private rowToAccountBundle(row: Record<string, unknown>): AccountStateBundle {
+    return {
+      accountScopeKey: String(row.account_scope_key || ''),
+      userId: String(row.user_id || ''),
+      phone: String(row.phone || ''),
+      identifierValue: String(row.identifier_value || ''),
+      profile: this.safeJsonParse<Record<string, unknown>>(row.profile_json),
+      activity: this.safeJsonParse<Record<string, unknown>>(row.activity_json),
+      socialProfile: this.safeJsonParse<Record<string, unknown>>(row.social_profile_json),
+      directMessages: this.safeJsonParse<Record<string, unknown>>(row.direct_messages_json),
+      exploreInteractions: this.safeJsonParse<Record<string, unknown>>(row.explore_interactions_json),
+      diagnosisResult: this.safeJsonParse<Record<string, unknown>>(row.diagnosis_result_json),
+      roleSelection: this.safeJsonParse<Record<string, unknown>>(row.role_selection_json),
+      followUpAnswers: this.safeJsonParse<Record<string, unknown>>(row.follow_up_answers_json),
+      activityDraft: this.safeJsonParse<Record<string, unknown>>(row.activity_draft_json),
+      updatedAt: String(row.updated_at || ''),
+    };
+  }
+
+  public getAccountState(
+    scopeKey: string,
+    hints?: { phone?: string; identifierValue?: string }
+  ): AccountStateBundle | null {
+    const cleanScope = String(scopeKey || '').trim().slice(0, 120);
+    let row: Record<string, unknown> | undefined;
+
+    if (cleanScope) {
+      row = this.db
+        .prepare('SELECT * FROM user_accounts_state WHERE account_scope_key = ?')
+        .get(cleanScope) as Record<string, unknown> | undefined;
+    }
+
+    if (!row && hints?.phone) {
+      const cleanPhone = String(hints.phone).trim().slice(0, 40);
+      if (cleanPhone) {
+        row = this.db
+          .prepare('SELECT * FROM user_accounts_state WHERE phone = ? ORDER BY updated_at DESC LIMIT 1')
+          .get(cleanPhone) as Record<string, unknown> | undefined;
+      }
+    }
+
+    if (!row && hints?.identifierValue) {
+      const cleanId = String(hints.identifierValue).trim().slice(0, 40);
+      if (cleanId) {
+        row = this.db
+          .prepare(
+            'SELECT * FROM user_accounts_state WHERE identifier_value = ? ORDER BY updated_at DESC LIMIT 1'
+          )
+          .get(cleanId) as Record<string, unknown> | undefined;
+      }
+    }
+
+    if (!row) return null;
+    return this.rowToAccountBundle(row);
+  }
+
+  public upsertAccountState(scopeKey: string, patch: AccountStatePatch): AccountStateBundle {
+    const cleanScope = String(scopeKey || '').trim().slice(0, 120);
+    if (!cleanScope || cleanScope === 'guest') {
+      throw new Error('شناسه حساب کاربری برای ذخیره‌سازی نامعتبر است.');
+    }
+
+    const existingRow = this.db
+      .prepare('SELECT * FROM user_accounts_state WHERE account_scope_key = ?')
+      .get(cleanScope) as Record<string, unknown> | undefined;
+
+    const now = new Date().toISOString();
+    const clearSet = new Set<string>(Array.isArray(patch.clearDomains) ? patch.clearDomains : []);
+
+    const profileObj =
+      patch.profile && typeof patch.profile === 'object'
+        ? patch.profile
+        : this.safeJsonParse<Record<string, unknown>>(existingRow?.profile_json);
+
+    const userId = String(
+      patch.userId ||
+        profileObj?.id ||
+        existingRow?.user_id ||
+        `usr_${cleanScope}`
+    )
+      .trim()
+      .slice(0, 100);
+
+    const phone = String(
+      patch.phone || profileObj?.phone || existingRow?.phone || ''
+    )
+      .trim()
+      .slice(0, 40);
+
+    const identifierValue = String(
+      patch.identifierValue ||
+        profileObj?.identifierValue ||
+        existingRow?.identifier_value ||
+        ''
+    )
+      .trim()
+      .slice(0, 40);
+
+    const passwordMock =
+      typeof patch.passwordMock === 'string' && patch.passwordMock.trim()
+        ? patch.passwordMock.trim().slice(0, 128)
+        : String(existingRow?.password_mock || '');
+
+    const serializeField = (
+      domainKey: string,
+      incoming: unknown,
+      existingVal: unknown,
+      maxChars = 512_000
+    ): string | null => {
+      if (clearSet.has(domainKey)) return null;
+      if (incoming !== undefined) {
+        if (incoming === null) return null;
+        return JSON.stringify(incoming).slice(0, maxChars);
+      }
+      return typeof existingVal === 'string' ? existingVal : null;
+    };
+
+    const profileJson = serializeField('profile', patch.profile, existingRow?.profile_json, 64_000);
+    const activityJson = serializeField('activity', patch.activity, existingRow?.activity_json, 1_500_000);
+    const socialProfileJson = serializeField(
+      'socialProfile',
+      patch.socialProfile,
+      existingRow?.social_profile_json,
+      256_000
+    );
+    const directMessagesJson = serializeField(
+      'directMessages',
+      patch.directMessages,
+      existingRow?.direct_messages_json,
+      1_500_000
+    );
+    const exploreInteractionsJson = serializeField(
+      'exploreInteractions',
+      patch.exploreInteractions,
+      existingRow?.explore_interactions_json,
+      512_000
+    );
+    const diagnosisResultJson = serializeField(
+      'diagnosisResult',
+      patch.diagnosisResult,
+      existingRow?.diagnosis_result_json,
+      256_000
+    );
+    const roleSelectionJson = serializeField(
+      'roleSelection',
+      patch.roleSelection,
+      existingRow?.role_selection_json,
+      128_000
+    );
+    const followUpAnswersJson = serializeField(
+      'followUpAnswers',
+      patch.followUpAnswers,
+      existingRow?.follow_up_answers_json,
+      128_000
+    );
+    const activityDraftJson = serializeField(
+      'activityDraft',
+      patch.activityDraft,
+      existingRow?.activity_draft_json,
+      512_000
+    );
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO user_accounts_state (
+            account_scope_key, user_id, phone, identifier_value, password_mock,
+            profile_json, activity_json, social_profile_json, direct_messages_json,
+            explore_interactions_json, diagnosis_result_json, role_selection_json,
+            follow_up_answers_json, activity_draft_json, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(account_scope_key) DO UPDATE SET
+            user_id = excluded.user_id,
+            phone = excluded.phone,
+            identifier_value = excluded.identifier_value,
+            password_mock = CASE WHEN excluded.password_mock != '' THEN excluded.password_mock ELSE user_accounts_state.password_mock END,
+            profile_json = excluded.profile_json,
+            activity_json = excluded.activity_json,
+            social_profile_json = excluded.social_profile_json,
+            direct_messages_json = excluded.direct_messages_json,
+            explore_interactions_json = excluded.explore_interactions_json,
+            diagnosis_result_json = excluded.diagnosis_result_json,
+            role_selection_json = excluded.role_selection_json,
+            follow_up_answers_json = excluded.follow_up_answers_json,
+            activity_draft_json = excluded.activity_draft_json,
+            updated_at = excluded.updated_at`
+        )
+        .run(
+          cleanScope,
+          userId,
+          phone,
+          identifierValue,
+          passwordMock,
+          profileJson,
+          activityJson,
+          socialProfileJson,
+          directMessagesJson,
+          exploreInteractionsJson,
+          diagnosisResultJson,
+          roleSelectionJson,
+          followUpAnswersJson,
+          activityDraftJson,
+          now
+        );
+
+      // Keep normalized users_registry & activities_registry continuously in sync
+      const resolvedProfile = this.safeJsonParse<Record<string, unknown>>(profileJson);
+      const resolvedActivity = this.safeJsonParse<Record<string, unknown>>(activityJson);
+      if (resolvedProfile || resolvedActivity) {
+        const fullName = resolvedProfile
+          ? `${String(resolvedProfile.firstName || '')} ${String(resolvedProfile.lastName || '')}`.trim()
+          : '';
+        const cards = Array.isArray(resolvedActivity?.profileCards)
+          ? (resolvedActivity.profileCards as Array<Record<string, unknown>>)
+          : [];
+        const primaryRole = String(cards[0]?.detectedRole || resolvedProfile?.status || '');
+        this.syncUserAndActivity({
+          userId,
+          phone: phone || undefined,
+          fullName,
+          role: primaryRole,
+          province: String(resolvedProfile?.province || ''),
+          shahkarVerified: Boolean(resolvedProfile?.shahkarVerified),
+          profile: resolvedProfile || undefined,
+          activity: resolvedActivity || undefined,
+        });
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    const updated = this.getAccountState(cleanScope);
+    if (!updated) {
+      throw new Error('خطا در بازیابی وضعیت حساب پس از ذخیره در دیتابیس.');
+    }
+    return updated;
+  }
+
+  public upsertRegisteredUsers(
+    entries: Array<{ profile: Record<string, unknown>; passwordMock?: string }>
+  ): number {
+    let count = 0;
+    for (const entry of entries) {
+      if (!entry?.profile || typeof entry.profile !== 'object') continue;
+      const p = entry.profile;
+      const phone = String(p.phone || '').trim();
+      const nationality = String(p.nationality || 'iranian');
+      const identifierType = String(p.identifierType || 'national_code');
+      const identifierValue = String(p.identifierValue || '').replace(/\D+/g, '');
+
+      let scopeKey = '';
+      if ((nationality === 'foreign' || identifierType === 'unique_foreign_code') && identifierValue) {
+        scopeKey = `foreign_${identifierValue}`;
+      } else if (phone) {
+        scopeKey = `phone_${phone.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+      } else if (identifierValue) {
+        scopeKey = `id_${identifierValue}`;
+      }
+      if (!scopeKey) continue;
+
+      this.upsertAccountState(scopeKey, {
+        userId: String(p.id || `usr_${scopeKey}`),
+        phone,
+        identifierValue,
+        passwordMock: entry.passwordMock,
+        profile: p,
+      });
+      count += 1;
+    }
+    return count;
+  }
+
+  public listRegisteredUsers(): Array<{ profile: Record<string, unknown>; passwordMock: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT account_scope_key, password_mock, profile_json
+         FROM user_accounts_state
+         WHERE profile_json IS NOT NULL AND profile_json != ''
+         ORDER BY updated_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const seenScopes = new Set<string>();
+    const results: Array<{ profile: Record<string, unknown>; passwordMock: string }> = [];
+
+    for (const r of rows) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(r.profile_json);
+      if (!profile || !profile.id) continue;
+      seenScopes.add(String(r.account_scope_key || ''));
+      results.push({
+        profile,
+        passwordMock: String(r.password_mock || 'eshragh1404'),
+      });
+    }
+
+    // Also include legacy users_registry rows that haven't been migrated to user_accounts_state yet
+    const legacyRows = this.db
+      .prepare('SELECT user_id, phone, profile_json FROM users_registry ORDER BY updated_at DESC')
+      .all() as Array<Record<string, unknown>>;
+
+    const seenUserIds = new Set(results.map((item) => String(item.profile.id)));
+    for (const r of legacyRows) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(r.profile_json);
+      if (!profile || !profile.id) continue;
+      const uid = String(profile.id);
+      if (seenUserIds.has(uid)) continue;
+      seenUserIds.add(uid);
+      results.push({
+        profile,
+        passwordMock: 'eshragh1404',
+      });
+    }
+
+    return results;
+  }
+
+  public getAdminReviews(): Record<string, unknown> {
+    const rows = this.db
+      .prepare('SELECT * FROM admin_reviews_store ORDER BY updated_at DESC')
+      .all() as Array<Record<string, unknown>>;
+    const store: Record<string, unknown> = {};
+    for (const r of rows) {
+      const itemId = String(r.item_id || '');
+      if (!itemId) continue;
+      store[itemId] = {
+        status: String(r.status || 'pending'),
+        latestNote: String(r.latest_note || ''),
+        notesHistory: this.safeJsonParse<unknown[]>(r.notes_history_json) || [],
+        updatedAt: String(r.updated_at || ''),
+      };
+    }
+    return store;
+  }
+
+  public saveAdminReviews(
+    store: Record<string, unknown>,
+    actor = 'مدیر سامانه'
+  ): number {
+    if (!store || typeof store !== 'object') return 0;
+    const entries = Object.entries(store);
+    const now = new Date().toISOString();
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const stmt = this.db.prepare(`
+        INSERT INTO admin_reviews_store (item_id, status, latest_note, notes_history_json, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(item_id) DO UPDATE SET
+          status = excluded.status,
+          latest_note = excluded.latest_note,
+          notes_history_json = excluded.notes_history_json,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at
+      `);
+
+      let savedCount = 0;
+      for (const [itemId, rawVal] of entries) {
+        if (!itemId || !rawVal || typeof rawVal !== 'object') continue;
+        const val = rawVal as Record<string, unknown>;
+        stmt.run(
+          itemId.slice(0, 180),
+          String(val.status || 'pending').slice(0, 40),
+          String(val.latestNote || '').slice(0, 2000),
+          JSON.stringify(Array.isArray(val.notesHistory) ? val.notesHistory.slice(0, 25) : []).slice(
+            0,
+            64_000
+          ),
+          actor.slice(0, 100),
+          String(val.updatedAt || now).slice(0, 40)
+        );
+        savedCount += 1;
+      }
+
+      if (savedCount > 0) {
+        this.logAudit(
+          'admin_reviews',
+          'bulk_sync',
+          'updated',
+          actor,
+          `ذخیره ${savedCount} ردیف بررسی و احراز در دیتابیس مرکزی`,
+          { savedCount }
+        );
+      }
+
+      this.db.exec('COMMIT');
+      return savedCount;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  public getGlobalStateKey<T = unknown>(stateKey: string): T | null {
+    const cleanKey = String(stateKey || '').trim().slice(0, 100);
+    if (!cleanKey) return null;
+    const row = this.db
+      .prepare('SELECT value_json FROM global_app_state WHERE state_key = ?')
+      .get(cleanKey) as { value_json?: string } | undefined;
+    return this.safeJsonParse<T>(row?.value_json);
+  }
+
+  public setGlobalStateKey(stateKey: string, value: unknown): void {
+    const cleanKey = String(stateKey || '').trim().slice(0, 100);
+    if (!cleanKey) return;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO global_app_state (state_key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(state_key) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(cleanKey, JSON.stringify(value ?? null).slice(0, 512_000), now);
+  }
+
+  public listAdminDossiersData(): {
+    users: Array<{
+      scopeKey: string;
+      profile: Record<string, unknown>;
+      activity: Record<string, unknown> | null;
+      updatedAt: string;
+    }>;
+    adminReviews: Record<string, unknown>;
+  } {
+    const rows = this.db
+      .prepare(
+        `SELECT account_scope_key, profile_json, activity_json, updated_at
+         FROM user_accounts_state
+         WHERE profile_json IS NOT NULL AND profile_json != ''
+         ORDER BY updated_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const users: Array<{
+      scopeKey: string;
+      profile: Record<string, unknown>;
+      activity: Record<string, unknown> | null;
+      updatedAt: string;
+    }> = [];
+    const seenUserIds = new Set<string>();
+
+    for (const r of rows) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(r.profile_json);
+      if (!profile || !profile.id) continue;
+      const uid = String(profile.id);
+      seenUserIds.add(uid);
+      users.push({
+        scopeKey: String(r.account_scope_key || ''),
+        profile,
+        activity: this.safeJsonParse<Record<string, unknown>>(r.activity_json),
+        updatedAt: String(r.updated_at || ''),
+      });
+    }
+
+    // Merge legacy users_registry + activities_registry rows not yet in user_accounts_state
+    const legacyUsers = this.db
+      .prepare('SELECT user_id, phone, profile_json, updated_at FROM users_registry ORDER BY updated_at DESC')
+      .all() as Array<Record<string, unknown>>;
+    const legacyActs = this.db
+      .prepare('SELECT user_id, activity_json FROM activities_registry')
+      .all() as Array<Record<string, unknown>>;
+    const actByUserId = new Map<string, Record<string, unknown>>();
+    for (const a of legacyActs) {
+      const parsed = this.safeJsonParse<Record<string, unknown>>(a.activity_json);
+      if (parsed) actByUserId.set(String(a.user_id || ''), parsed);
+    }
+
+    for (const u of legacyUsers) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(u.profile_json);
+      if (!profile || !profile.id) continue;
+      const uid = String(profile.id);
+      if (seenUserIds.has(uid)) continue;
+      seenUserIds.add(uid);
+      users.push({
+        scopeKey: `phone_${String(u.phone || uid).replace(/[^a-zA-Z0-9_-]/g, '')}`,
+        profile,
+        activity: actByUserId.get(uid) || null,
+        updatedAt: String(u.updated_at || ''),
+      });
+    }
+
+    return {
+      users,
+      adminReviews: this.getAdminReviews(),
+    };
   }
 
   public getUnifiedDatabaseOverview(): UnifiedDatabaseOverview {

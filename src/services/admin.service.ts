@@ -1,6 +1,7 @@
 import { COMMUNITY_EXPLORE_ACTIVITIES } from '../data/explore-activities';
 import { getNormalizedMetricsHistory } from '../lib/metrics-history';
 import { readStorage, STORAGE_KEYS, writeStorage } from '../lib/storage';
+import { createEmptyActivityRecord } from './activity.service';
 import { ActivityRecord } from '../types/activity';
 import {
   AdminAuditNote,
@@ -239,277 +240,321 @@ function createInitialAuditNote(
   ];
 }
 
+export interface DbUserActivityPair {
+  scopeKey: string;
+  profile: UserProfile;
+  activity: ActivityRecord | null;
+}
+
+function buildLiveUserDossier(
+  user: UserProfile,
+  userActivity: ActivityRecord,
+  overrides: AdminReviewStore,
+  isCurrentSessionUser: boolean
+): AdminUserDossier {
+  const fullName =
+    `${user.firstName} ${user.lastName}`.trim() || 'کنشگر اشراق';
+  const initials =
+    `${user.firstName?.[0] || ''}${user.lastName?.[0] || ''}`.trim() || 'ا';
+  const education =
+    user.seminaryStatus === 'seminary'
+      ? [user.seminaryLevel, user.seminaryDegreeStatus]
+          .filter(Boolean)
+          .join(' · ') || 'حوزوی'
+      : [user.nonSeminaryEducation, user.alternativeCertificate]
+          .filter(Boolean)
+          .join(' · ') || 'غیرحوزوی';
+  const cards = Array.isArray(userActivity.profileCards) ? userActivity.profileCards : [];
+  const submittedAt =
+    cards[0]?.createdAt ||
+    userActivity.updatedAt ||
+    user.createdAt ||
+    new Date().toISOString();
+  const primaryCardTitle = cards[0]?.title || 'پروفایل کاربری ثبت‌شده در دیتابیس';
+
+  const items: AdminVerificationItem[] = [];
+
+  // Identity row
+  const idStatus: AdminVerificationStatus = user.shahkarVerified
+    ? 'verified'
+    : 'pending';
+  const idNote = user.shahkarVerified
+    ? 'استعلام شاهکار به‌صورت خودکار تأیید شده است.'
+    : 'در انتظار بررسی و تأیید اطلاعات هویتی توسط کارشناس.';
+  const identityItem: AdminVerificationItem = {
+    id: `live-identity-${user.id}`,
+    userId: user.id,
+    userFullName: fullName,
+    userUsername: user.phone,
+    userInitials: initials,
+    userProvince: user.province || 'ثبت نشده',
+    userPhone: user.phone,
+    userNationalCode: user.identifierValue || 'ثبت نشده',
+    activityTitle: primaryCardTitle,
+    stage: 'identity',
+    title:
+      user.nationality === 'foreign'
+        ? 'احراز هویت اتباع (کد یکتا و سیم‌کارت)'
+        : 'احراز هویت حقیقی (کد ملی و شاهکار)',
+    subtitle: `${user.province || 'استان ثبت نشده'} · ${education}`,
+    status: idStatus,
+    latestNote: idNote,
+    notesHistory: createInitialAuditNote(
+      `live-identity-${user.id}`,
+      idStatus,
+      idNote,
+      submittedAt
+    ),
+    submittedAt,
+    updatedAt: user.updatedAt || submittedAt,
+    isLiveCurrentUser: isCurrentSessionUser,
+    evidence: {
+      nationalCode: user.identifierValue,
+      phone: user.phone,
+      province: user.province,
+      education,
+      shahkarMatched: Boolean(user.shahkarVerified),
+      shahkarTrackingId: user.shahkarTrackingId,
+      activityTitle: primaryCardTitle,
+    },
+  };
+  items.push(applyOverride(identityItem, overrides));
+
+  // Ownership, Roles, Skills from registered cards
+  const seenRoles = new Set<string>();
+  const seenSkills = new Set<string>();
+
+  for (const card of cards) {
+    for (const env of card.environments || []) {
+      const envStatus: AdminVerificationStatus =
+        env.verificationStatus === 'verified' ? 'verified' : 'pending';
+      const envNote =
+        env.verificationStatus === 'verified'
+          ? 'مالکیت محیط توسط سامانه احراز شده است.'
+          : 'در انتظار راستی‌آزمایی کد احراز در محیط فعالیت.';
+      const envItem: AdminVerificationItem = {
+        id: `live-env-${env.id}`,
+        userId: user.id,
+        userFullName: fullName,
+        userUsername: user.phone,
+        userInitials: initials,
+        userProvince: user.province || 'ثبت نشده',
+        userPhone: user.phone,
+        userNationalCode: user.identifierValue || 'ثبت نشده',
+        activityTitle: card.title,
+        stage: 'ownership',
+        title: env.title,
+        subtitle: `${env.platformLabel} · ${env.handleOrDomain}`,
+        status: envStatus,
+        latestNote: envNote,
+        notesHistory: createInitialAuditNote(
+          `live-env-${env.id}`,
+          envStatus,
+          envNote,
+          card.createdAt
+        ),
+        submittedAt: card.createdAt,
+        updatedAt: env.verifiedAt || card.updatedAt,
+        isLiveCurrentUser: isCurrentSessionUser,
+        evidence: {
+          platform: env.platform,
+          platformLabel: env.platformLabel,
+          url: env.url,
+          handleOrDomain: env.handleOrDomain,
+          verificationCode: env.verificationCode,
+          verificationMethodLabel:
+            env.verificationMethod === 'bio_code'
+              ? 'درج کد در بیوگرافی'
+              : env.verificationMethod === 'meta_tag'
+              ? 'تگ متای وب‌سایت'
+              : 'احراز دستی / کد تأیید',
+          membersCount: env.metrics?.membersCount || card.channelMetrics?.membersCount,
+          avgViews:
+            env.metrics?.avgViewsLast30Posts ||
+            card.channelMetrics?.avgViewsLast30Posts,
+          weeklyPosts:
+            env.metrics?.avgPostsLastWeek || card.channelMetrics?.avgPostsLastWeek,
+          metricsHistory: getNormalizedMetricsHistory(
+            env.metrics || card.channelMetrics,
+            env.id
+          ),
+          activityTitle: card.title,
+        },
+      };
+      items.push(applyOverride(envItem, overrides));
+    }
+
+    const rolesList =
+      card.detectedRoles && card.detectedRoles.length > 0
+        ? card.detectedRoles
+        : [card.detectedRole].filter(Boolean);
+    for (const roleName of rolesList) {
+      const key = roleName.trim();
+      if (!key || seenRoles.has(key)) continue;
+      seenRoles.add(key);
+
+      const verdict = (card.roleSkillVerdicts || []).find(
+        (v) => v.itemType === 'role' && v.name === key
+      );
+      const roleStatus: AdminVerificationStatus =
+        verdict?.status === 'confirmed_ai'
+          ? 'pending'
+          : verdict?.status === 'user_claimed_needs_docs'
+          ? 'unverified'
+          : verdict?.status === 'rejected_ai'
+          ? 'rejected'
+          : 'pending';
+      const roleNote =
+        verdict?.reasoning ||
+        'تشخیص اولیه هوش مصنوعی انجام شده و منتظر تأیید نهایی کارشناس است.';
+      const roleItem: AdminVerificationItem = {
+        id: `live-role-${card.id}-${key}`,
+        userId: user.id,
+        userFullName: fullName,
+        userUsername: user.phone,
+        userInitials: initials,
+        userProvince: user.province || 'ثبت نشده',
+        userPhone: user.phone,
+        userNationalCode: user.identifierValue || 'ثبت نشده',
+        activityTitle: card.title,
+        stage: 'roles',
+        title: key,
+        subtitle:
+          [card.detectedSpecialty, card.detectedTendency]
+            .filter(Boolean)
+            .join(' · ') || card.title,
+        status: roleStatus,
+        latestNote: roleNote,
+        notesHistory: createInitialAuditNote(
+          `live-role-${card.id}-${key}`,
+          roleStatus,
+          roleNote,
+          card.createdAt
+        ),
+        submittedAt: card.createdAt,
+        updatedAt: card.updatedAt,
+        isLiveCurrentUser: isCurrentSessionUser,
+        evidence: {
+          roleHierarchy: [key, card.detectedSpecialty, card.detectedTendency]
+            .filter(Boolean)
+            .join(' ← '),
+          aiConfidencePercent: verdict?.confidencePercent || card.aiConfidencePercent,
+          aiReasoning: verdict?.reasoning || card.aiReasoning,
+          documentName: verdict?.submittedDocumentName,
+          documentUrl: verdict?.submittedDocumentUrl,
+          activityTitle: card.title,
+        },
+      };
+      items.push(applyOverride(roleItem, overrides));
+    }
+
+    for (const skillName of card.detectedSkills || []) {
+      const key = skillName.trim();
+      if (!key || seenSkills.has(key)) continue;
+      seenSkills.add(key);
+
+      const verdict = (card.roleSkillVerdicts || []).find(
+        (v) => v.itemType === 'skill' && v.name === key
+      );
+      const skillStatus: AdminVerificationStatus =
+        verdict?.status === 'user_claimed_needs_docs'
+          ? 'unverified'
+          : verdict?.status === 'rejected_ai'
+          ? 'rejected'
+          : 'pending';
+      const skillNote =
+        verdict?.reasoning || 'مهارت استخراج‌شده از فعالیت کاربر در نوبت ارزیابی.';
+      const skillItem: AdminVerificationItem = {
+        id: `live-skill-${card.id}-${key}`,
+        userId: user.id,
+        userFullName: fullName,
+        userUsername: user.phone,
+        userInitials: initials,
+        userProvince: user.province || 'ثبت نشده',
+        userPhone: user.phone,
+        userNationalCode: user.identifierValue || 'ثبت نشده',
+        activityTitle: card.title,
+        stage: 'skills',
+        title: key,
+        subtitle: `مستخرج از فعالیت «${card.title}»`,
+        status: skillStatus,
+        latestNote: skillNote,
+        notesHistory: createInitialAuditNote(
+          `live-skill-${card.id}-${key}`,
+          skillStatus,
+          skillNote,
+          card.createdAt
+        ),
+        submittedAt: card.createdAt,
+        updatedAt: card.updatedAt,
+        isLiveCurrentUser: isCurrentSessionUser,
+        evidence: {
+          aiConfidencePercent: verdict?.confidencePercent || card.aiConfidencePercent,
+          aiReasoning: verdict?.reasoning || card.summary,
+          documentName:
+            verdict?.submittedDocumentName || card.mediaAttachments?.[0]?.name,
+          documentUrl: verdict?.submittedDocumentUrl || card.environments?.[0]?.url,
+          activityTitle: card.title,
+        },
+      };
+      items.push(applyOverride(skillItem, overrides));
+    }
+  }
+
+  return {
+    userId: user.id,
+    fullName,
+    username: user.phone,
+    initials,
+    province: user.province || 'ثبت نشده',
+    phone: user.phone,
+    nationalCode: user.identifierValue || 'ثبت نشده',
+    education,
+    groupName: isCurrentSessionUser
+      ? 'حساب فعال فعلی (زنده)'
+      : 'ثبت‌شده در دیتابیس مرکزی',
+    activitiesCount: cards.length,
+    submittedAt,
+    isLiveCurrentUser: isCurrentSessionUser,
+    items,
+  };
+}
+
 export function buildAdminDossiers(
   currentUser: UserProfile | null,
   currentUserActivity: ActivityRecord,
-  overrides: AdminReviewStore
+  overrides: AdminReviewStore,
+  dbUsers: DbUserActivityPair[] = []
 ): AdminUserDossier[] {
   const dossiers: AdminUserDossier[] = [];
+  const seenPhones = new Set<string>();
+  const seenUserIds = new Set<string>();
 
-  // 1. Include current logged-in user if they have registered at least one activity
-  if (currentUser && currentUserActivity.profileCards.length > 0) {
-    const fullName =
-      `${currentUser.firstName} ${currentUser.lastName}`.trim() || 'کنشگر اشراق';
-    const initials =
-      `${currentUser.firstName?.[0] || ''}${currentUser.lastName?.[0] || ''}`.trim() || 'ا';
-    const education =
-      currentUser.seminaryStatus === 'seminary'
-        ? [currentUser.seminaryLevel, currentUser.seminaryDegreeStatus]
-            .filter(Boolean)
-            .join(' · ') || 'حوزوی'
-        : [currentUser.nonSeminaryEducation, currentUser.alternativeCertificate]
-            .filter(Boolean)
-            .join(' · ') || 'غیرحوزوی';
-    const submittedAt =
-      currentUserActivity.profileCards[0]?.createdAt ||
-      currentUserActivity.updatedAt ||
-      new Date().toISOString();
-    const primaryCardTitle =
-      currentUserActivity.profileCards[0]?.title || 'فعالیت ثبت‌شده کاربر';
+  // 1. Include current logged-in user (even if they haven't registered a card yet, identity is verifiable)
+  if (currentUser) {
+    seenUserIds.add(currentUser.id);
+    if (currentUser.phone) seenPhones.add(currentUser.phone.trim());
+    dossiers.push(
+      buildLiveUserDossier(currentUser, currentUserActivity, overrides, true)
+    );
+  }
 
-    const items: AdminVerificationItem[] = [];
-
-    // Identity row
-    const idStatus: AdminVerificationStatus = currentUser.shahkarVerified
-      ? 'verified'
-      : 'pending';
-    const idNote = currentUser.shahkarVerified
-      ? 'استعلام شاهکار به‌صورت خودکار تأیید شده است.'
-      : 'در انتظار بررسی و تأیید اطلاعات هویتی توسط کارشناس.';
-    const identityItem: AdminVerificationItem = {
-      id: `live-identity-${currentUser.id}`,
-      userId: currentUser.id,
-      userFullName: fullName,
-      userUsername: currentUser.phone,
-      userInitials: initials,
-      userProvince: currentUser.province || 'ثبت نشده',
-      userPhone: currentUser.phone,
-      userNationalCode: currentUser.identifierValue || 'ثبت نشده',
-      activityTitle: primaryCardTitle,
-      stage: 'identity',
-      title:
-        currentUser.nationality === 'foreign'
-          ? 'احراز هویت اتباع (کد یکتا و سیم‌کارت)'
-          : 'احراز هویت حقیقی (کد ملی و شاهکار)',
-      subtitle: `${currentUser.province || 'استان ثبت نشده'} · ${education}`,
-      status: idStatus,
-      latestNote: idNote,
-      notesHistory: createInitialAuditNote(
-        `live-identity-${currentUser.id}`,
-        idStatus,
-        idNote,
-        submittedAt
-      ),
-      submittedAt,
-      updatedAt: currentUser.updatedAt || submittedAt,
-      isLiveCurrentUser: true,
-      evidence: {
-        nationalCode: currentUser.identifierValue,
-        phone: currentUser.phone,
-        province: currentUser.province,
-        education,
-        shahkarMatched: Boolean(currentUser.shahkarVerified),
-        shahkarTrackingId: currentUser.shahkarTrackingId,
-        activityTitle: primaryCardTitle,
-      },
-    };
-    items.push(applyOverride(identityItem, overrides));
-
-    // Ownership, Roles, Skills from live registered cards
-    const seenRoles = new Set<string>();
-    const seenSkills = new Set<string>();
-
-    for (const card of currentUserActivity.profileCards) {
-      for (const env of card.environments) {
-        const envStatus: AdminVerificationStatus =
-          env.verificationStatus === 'verified' ? 'verified' : 'pending';
-        const envNote =
-          env.verificationStatus === 'verified'
-            ? 'مالکیت محیط توسط سامانه احراز شده است.'
-            : 'در انتظار راستی‌آزمایی کد احراز در محیط فعالیت.';
-        const envItem: AdminVerificationItem = {
-          id: `live-env-${env.id}`,
-          userId: currentUser.id,
-          userFullName: fullName,
-          userUsername: currentUser.phone,
-          userInitials: initials,
-          userProvince: currentUser.province || 'ثبت نشده',
-          userPhone: currentUser.phone,
-          userNationalCode: currentUser.identifierValue || 'ثبت نشده',
-          activityTitle: card.title,
-          stage: 'ownership',
-          title: env.title,
-          subtitle: `${env.platformLabel} · ${env.handleOrDomain}`,
-          status: envStatus,
-          latestNote: envNote,
-          notesHistory: createInitialAuditNote(
-            `live-env-${env.id}`,
-            envStatus,
-            envNote,
-            card.createdAt
-          ),
-          submittedAt: card.createdAt,
-          updatedAt: env.verifiedAt || card.updatedAt,
-          isLiveCurrentUser: true,
-          evidence: {
-            platform: env.platform,
-            platformLabel: env.platformLabel,
-            url: env.url,
-            handleOrDomain: env.handleOrDomain,
-            verificationCode: env.verificationCode,
-            verificationMethodLabel:
-              env.verificationMethod === 'bio_code'
-                ? 'درج کد در بیوگرافی'
-                : env.verificationMethod === 'meta_tag'
-                ? 'تگ متای وب‌سایت'
-                : 'احراز دستی / کد تأیید',
-            membersCount: env.metrics?.membersCount || card.channelMetrics?.membersCount,
-            avgViews:
-              env.metrics?.avgViewsLast30Posts ||
-              card.channelMetrics?.avgViewsLast30Posts,
-            weeklyPosts:
-              env.metrics?.avgPostsLastWeek || card.channelMetrics?.avgPostsLastWeek,
-            metricsHistory: getNormalizedMetricsHistory(
-              env.metrics || card.channelMetrics,
-              env.id
-            ),
-            activityTitle: card.title,
-          },
-        };
-        items.push(applyOverride(envItem, overrides));
-      }
-
-      const rolesList =
-        card.detectedRoles && card.detectedRoles.length > 0
-          ? card.detectedRoles
-          : [card.detectedRole].filter(Boolean);
-      for (const roleName of rolesList) {
-        const key = roleName.trim();
-        if (!key || seenRoles.has(key)) continue;
-        seenRoles.add(key);
-
-        const verdict = (card.roleSkillVerdicts || []).find(
-          (v) => v.itemType === 'role' && v.name === key
-        );
-        const roleStatus: AdminVerificationStatus =
-          verdict?.status === 'confirmed_ai'
-            ? 'pending'
-            : verdict?.status === 'user_claimed_needs_docs'
-            ? 'unverified'
-            : verdict?.status === 'rejected_ai'
-            ? 'rejected'
-            : 'pending';
-        const roleNote =
-          verdict?.reasoning ||
-          'تشخیص اولیه هوش مصنوعی انجام شده و منتظر تأیید نهایی کارشناس است.';
-        const roleItem: AdminVerificationItem = {
-          id: `live-role-${card.id}-${key}`,
-          userId: currentUser.id,
-          userFullName: fullName,
-          userUsername: currentUser.phone,
-          userInitials: initials,
-          userProvince: currentUser.province || 'ثبت نشده',
-          userPhone: currentUser.phone,
-          userNationalCode: currentUser.identifierValue || 'ثبت نشده',
-          activityTitle: card.title,
-          stage: 'roles',
-          title: key,
-          subtitle: [card.detectedSpecialty, card.detectedTendency]
-            .filter(Boolean)
-            .join(' · ') || card.title,
-          status: roleStatus,
-          latestNote: roleNote,
-          notesHistory: createInitialAuditNote(
-            `live-role-${card.id}-${key}`,
-            roleStatus,
-            roleNote,
-            card.createdAt
-          ),
-          submittedAt: card.createdAt,
-          updatedAt: card.updatedAt,
-          isLiveCurrentUser: true,
-          evidence: {
-            roleHierarchy: [key, card.detectedSpecialty, card.detectedTendency]
-              .filter(Boolean)
-              .join(' ← '),
-            aiConfidencePercent: verdict?.confidencePercent || card.aiConfidencePercent,
-            aiReasoning: verdict?.reasoning || card.aiReasoning,
-            documentName: verdict?.submittedDocumentName,
-            documentUrl: verdict?.submittedDocumentUrl,
-            activityTitle: card.title,
-          },
-        };
-        items.push(applyOverride(roleItem, overrides));
-      }
-
-      for (const skillName of card.detectedSkills || []) {
-        const key = skillName.trim();
-        if (!key || seenSkills.has(key)) continue;
-        seenSkills.add(key);
-
-        const verdict = (card.roleSkillVerdicts || []).find(
-          (v) => v.itemType === 'skill' && v.name === key
-        );
-        const skillStatus: AdminVerificationStatus =
-          verdict?.status === 'user_claimed_needs_docs'
-            ? 'unverified'
-            : verdict?.status === 'rejected_ai'
-            ? 'rejected'
-            : 'pending';
-        const skillNote =
-          verdict?.reasoning || 'مهارت استخراج‌شده از فعالیت کاربر در نوبت ارزیابی.';
-        const skillItem: AdminVerificationItem = {
-          id: `live-skill-${card.id}-${key}`,
-          userId: currentUser.id,
-          userFullName: fullName,
-          userUsername: currentUser.phone,
-          userInitials: initials,
-          userProvince: currentUser.province || 'ثبت نشده',
-          userPhone: currentUser.phone,
-          userNationalCode: currentUser.identifierValue || 'ثبت نشده',
-          activityTitle: card.title,
-          stage: 'skills',
-          title: key,
-          subtitle: `مستخرج از فعالیت «${card.title}»`,
-          status: skillStatus,
-          latestNote: skillNote,
-          notesHistory: createInitialAuditNote(
-            `live-skill-${card.id}-${key}`,
-            skillStatus,
-            skillNote,
-            card.createdAt
-          ),
-          submittedAt: card.createdAt,
-          updatedAt: card.updatedAt,
-          isLiveCurrentUser: true,
-          evidence: {
-            aiConfidencePercent: verdict?.confidencePercent || card.aiConfidencePercent,
-            aiReasoning: verdict?.reasoning || card.summary,
-            documentName:
-              verdict?.submittedDocumentName || card.mediaAttachments?.[0]?.name,
-            documentUrl: verdict?.submittedDocumentUrl || card.environments?.[0]?.url,
-            activityTitle: card.title,
-          },
-        };
-        items.push(applyOverride(skillItem, overrides));
-      }
+  // 2. Include all other real users stored in server SQLite database
+  for (const entry of dbUsers) {
+    if (!entry?.profile?.id) continue;
+    const phoneKey = String(entry.profile.phone || '').trim();
+    if (seenUserIds.has(entry.profile.id) || (phoneKey && seenPhones.has(phoneKey))) {
+      continue;
     }
-
-    dossiers.push({
-      userId: currentUser.id,
-      fullName,
-      username: currentUser.phone,
-      initials,
-      province: currentUser.province || 'ثبت نشده',
-      phone: currentUser.phone,
-      nationalCode: currentUser.identifierValue || 'ثبت نشده',
-      education,
-      groupName: 'حساب فعال فعلی (زنده)',
-      activitiesCount: currentUserActivity.profileCards.length,
-      submittedAt,
-      isLiveCurrentUser: true,
-      items,
-    });
+    seenUserIds.add(entry.profile.id);
+    if (phoneKey) seenPhones.add(phoneKey);
+    const fallbackActivity: ActivityRecord = entry.activity || {
+      ...createEmptyActivityRecord(),
+      updatedAt: entry.profile.updatedAt || new Date().toISOString(),
+    };
+    dossiers.push(
+      buildLiveUserDossier(entry.profile, fallbackActivity, overrides, false)
+    );
   }
 
   // 2. Active registered users from community catalog

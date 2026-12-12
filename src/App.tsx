@@ -43,6 +43,7 @@ import {
 import {
   clearAuthSession,
   getAuthSession,
+  saveAuthSession,
   setRegisteredUserProfile,
   updateUserLifecycleStatus,
 } from './services/auth.service';
@@ -63,8 +64,16 @@ import {
   syncLiveUserToGamification,
 } from './services/gamification.service';
 import { fetchRoleSkillsCatalog } from './services/role-skills.service';
+import {
+  hydrateAccountStateFromDb,
+  hydrateGlobalStateFromDb,
+  initDatabaseStateSync,
+} from './services/state-sync.service';
 import { ActivityRecord, QuickActivityDraft } from './types/activity';
 import { AuthSession, UserProfile } from './types/user';
+
+// Initialize automatic write-through persistence to server SQLite immediately
+initDatabaseStateSync();
 
 type AppPage = AppPageKey;
 
@@ -214,9 +223,46 @@ export default function App() {
     };
   }, [session.isAuthenticated]);
 
+  const hydrateAccountFromServerDb = useCallback(
+    async (user: UserProfile, scopeKey: string) => {
+      const result = await hydrateAccountStateFromDb(user, scopeKey);
+      if (result.profile) {
+        setSession((prev) => {
+          if (!prev.isAuthenticated) return prev;
+          const nextSession: AuthSession = { ...prev, user: result.profile };
+          saveAuthSession(nextSession);
+          return nextSession;
+        });
+        setRegisteredUserProfile(result.profile);
+      }
+      if (result.activity) {
+        const mergedActivity: ActivityRecord = {
+          ...createEmptyActivityRecord(),
+          ...result.activity,
+        };
+        setActivity(mergedActivity);
+        setLastSavedAt(
+          mergedActivity.profileCards.length > 0 || mergedActivity.description
+            ? mergedActivity.updatedAt || null
+            : null
+        );
+      }
+      setUnreadDirectCount(getUnreadDirectCount(scopeKey));
+    },
+    []
+  );
+
   useEffect(() => {
     void fetchRoleSkillsCatalog();
-  }, []);
+    void hydrateGlobalStateFromDb();
+    const initialAuth = getAuthSession();
+    if (initialAuth.isAuthenticated && initialAuth.user) {
+      void hydrateAccountFromServerDb(
+        initialAuth.user,
+        getAccountScopeKey(initialAuth.user)
+      );
+    }
+  }, [hydrateAccountFromServerDb]);
 
   useEffect(() => {
     void fetchGamificationState().then(() => {
@@ -297,6 +343,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     if (nextSession.user) {
+      void hydrateAccountFromServerDb(nextSession.user, nextScopeKey);
       void hydrateFromCloudIfPresent(nextSession.user, nextScopeKey);
       void syncLiveUserToGamification(nextSession.user, nextActivity).then(() => {
         if (nextSession.user) {

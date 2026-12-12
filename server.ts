@@ -21,6 +21,7 @@ import { createFeedbackRouter } from './server/feedback/router';
 import { createGamificationRouter } from './server/gamification/router';
 import { getRoleSkillsRepository } from './server/role-skills/database';
 import { createRoleSkillsRouter } from './server/role-skills/router';
+import { createStateRouter } from './server/state/router';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,6 +32,7 @@ app.use('/api/ai-models', createAiModelsRouter());
 app.use('/api/feedback', createFeedbackRouter());
 app.use('/api/gamification', createGamificationRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());
+app.use('/api/state', createStateRouter());
 
 const PORT = Number(process.env.PORT) || 6500;
 
