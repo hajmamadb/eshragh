@@ -1,0 +1,74 @@
+{
+  "id": "/",
+  "name": "اشراق — شبکه کنشگری دینی در رسانه‌های نوین",
+  "short_name": "اشراق",
+  "description": "شبکه کنشگری دینی در رسانه‌های نوین: ثبت فعالیت، پایش رشد محیط‌های رسانه‌ای، احراز و سطح‌بندی نقش‌ها و مهارت‌ها.",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "portrait",
+  "theme_color": "#080A4F",
+  "background_color": "#FFFFFF",
+  "categories": ["social", "productivity", "education"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "ثبت فعالیت جدید",
+      "short_name": "ثبت فعالیت",
+      "url": "/activity?source=pwa-shortcut",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "صفحه من",
+      "short_name": "صفحه من",
+      "url": "/my-page?source=pwa-shortcut",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "اکسپلور فعالیت‌ها",
+      "short_name": "اکسپلور",
+      "url": "/explore?source=pwa-shortcut",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "پیام‌های دایرکت",
+      "short_name": "دایرکت",
+      "url": "/direct?source=pwa-shortcut",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

@@ -6,6 +6,7 @@
 import './lib/firebase';
 import { useCallback, useEffect, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
+import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
 import {
   MobileAppShell,
   MobileNavTab,
@@ -681,6 +682,9 @@ export default function App() {
           )}
         </MobileAppShell>
       )}
+
+      {/* Global PWA Install Banner & iOS Guide */}
+      <PwaInstallPrompt onNotify={pushToast} />
 
       {/* Global Right-Click & 7-Second Touch-Hold Feedback / Bug Report System */}
       <GlobalFeedbackOverlay

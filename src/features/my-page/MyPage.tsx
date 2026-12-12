@@ -42,6 +42,7 @@ import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
 import { RoleSkillsCarousel } from '../../components/profile/RoleSkillsCarousel';
 import { RoleSkillDetailModal } from '../../components/profile/RoleSkillDetailModal';
+import { PwaSettingsInstallRow } from '../../components/pwa/PwaInstallPrompt';
 import { OfficialOrgIcon } from '../../components/ui/EntityAvatar';
 import { IRAN_PROVINCES } from '../../data/activity-catalog';
 import { resolveGroupProfile } from '../../data/groups-catalog';
@@ -1080,6 +1081,12 @@ export const MyPage: React.FC<MyPageProps> = ({
           </section>
 
           {/* Section 3: Support & About (پشتیبانی و راهنما) */}
+          <section className="space-y-2">
+            <h3 className="px-1 text-[13px] font-extrabold text-[#111322]">نسخه اپلیکیشن (PWA)</h3>
+            <PwaSettingsInstallRow onNotify={onNotify} />
+          </section>
+
+          {/* Section 4: Support & About (پشتیبانی و راهنما) */}
           <section className="space-y-2">
             <h3 className="px-1 text-[13px] font-extrabold text-[#111322]">پشتیبانی و درباره اشراق</h3>
             <div className="rounded-[12px] bg-[#F4F4F7] px-3.5 py-2 space-y-0.5">
