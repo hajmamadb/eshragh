@@ -37,6 +37,7 @@ import { ActivityCardSpecs } from '../../components/activity/ActivityCardSpecs';
 import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPreview';
 import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart';
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
+import { RoleSkillsCarousel } from '../../components/profile/RoleSkillsCarousel';
 import { RoleSkillDetailModal } from '../../components/profile/RoleSkillDetailModal';
 import { OfficialOrgIcon } from '../../components/ui/EntityAvatar';
 import { IRAN_PROVINCES } from '../../data/activity-catalog';
@@ -1305,66 +1306,10 @@ export const MyPage: React.FC<MyPageProps> = ({
                 می‌شود.
               </p>
             ) : (
-              (() => {
-                const repeatFactor = Math.max(1, Math.ceil(6 / resolvedRoleSkills.length));
-                const carouselUnit = Array.from({ length: repeatFactor }).flatMap((_, repIdx) =>
-                  resolvedRoleSkills.map((rs, idx) => ({
-                    rs,
-                    key: `${repIdx}-${idx}-${rs.id}`,
-                  }))
-                );
-                const durationSeconds = Math.max(28, Math.round(carouselUnit.length * 7));
-
-                return (
-                  <div
-                    dir="ltr"
-                    className="skills-carousel-viewport w-full py-0.5"
-                    aria-label="کاروسل نقش مهارت"
-                  >
-                    <div
-                      className="skills-carousel-track"
-                      style={
-                        {
-                          '--skills-carousel-duration': `${durationSeconds}s`,
-                        } as React.CSSProperties
-                      }
-                    >
-                      <div className="flex shrink-0 items-center gap-1.5 pe-1.5">
-                        {carouselUnit.map(({ rs, key }) => (
-                          <button
-                            key={`a-${key}`}
-                            type="button"
-                            dir="rtl"
-                            onClick={() => setSelectedRoleSkill(rs)}
-                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs hover:bg-[#ECEEF6] transition-colors cursor-pointer"
-                          >
-                            <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                            <span>{rs.displayName}</span>
-                          </button>
-                        ))}
-                      </div>
-                      <div
-                        className="flex shrink-0 items-center gap-1.5 pe-1.5"
-                        aria-hidden="true"
-                      >
-                        {carouselUnit.map(({ rs, key }) => (
-                          <button
-                            key={`b-${key}`}
-                            type="button"
-                            tabIndex={-1}
-                            dir="rtl"
-                            onClick={() => setSelectedRoleSkill(rs)}
-                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs hover:bg-[#ECEEF6] transition-colors cursor-pointer"
-                          >
-                            <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                            <span>{rs.displayName}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()
+              <RoleSkillsCarousel
+                items={resolvedRoleSkills}
+                onSelect={(rs) => setSelectedRoleSkill(rs)}
+              />
             )}
           </div>
 

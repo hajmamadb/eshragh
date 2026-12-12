@@ -329,16 +329,6 @@
   .ai-thinking-cursor {
     animation: none;
   }
-
-  .skills-carousel-viewport {
-    overflow-x: auto;
-    mask-image: none;
-    -webkit-mask-image: none;
-  }
-
-  .skills-carousel-track {
-    animation: none;
-  }
 }
 
 /* Subtle scrollbar using token colors */
