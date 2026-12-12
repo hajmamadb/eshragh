@@ -1050,11 +1050,11 @@ export const MyPage: React.FC<MyPageProps> = ({
       {hiddenMediaInputs}
 
       {/* =====================================================================
-          HERO COVER BANNER + ARCHED WHITE DOME + CIRCULAR RINGED AVATAR
+          HERO COVER BANNER + CONCENTRIC ARCHED WHITE DOME + RINGED AVATAR
          ===================================================================== */}
       <section aria-label="هدر صفحه شخصی" className="relative bg-white">
         {/* Full-bleed Top Cover Image / Architectural Gradient */}
-        <div className="relative h-[154px] w-full overflow-hidden bg-[#1D2356]">
+        <div className="relative h-[182px] w-full overflow-hidden bg-[#1D2356]">
           {social.coverDataUrl ? (
             <img
               src={social.coverDataUrl}
@@ -1066,7 +1066,7 @@ export const MyPage: React.FC<MyPageProps> = ({
               {/* Subtle architectural arches overlay echoing clean modern editorial cover */}
               <svg
                 aria-hidden="true"
-                viewBox="0 0 450 160"
+                viewBox="0 0 450 182"
                 preserveAspectRatio="none"
                 className="h-full w-full opacity-20"
               >
@@ -1077,9 +1077,9 @@ export const MyPage: React.FC<MyPageProps> = ({
                   </linearGradient>
                 </defs>
                 <circle cx="85" cy="30" r="95" fill="url(#eshraghCoverGlow)" />
-                <circle cx="385" cy="115" r="110" fill="url(#eshraghCoverGlow)" />
+                <circle cx="385" cy="125" r="110" fill="url(#eshraghCoverGlow)" />
                 <path
-                  d="M 40 160 L 40 70 Q 95 20 150 70 L 150 160 M 300 160 L 300 60 Q 355 10 410 60 L 410 160"
+                  d="M 40 182 L 40 76 Q 95 26 150 76 L 150 182 M 300 182 L 300 66 Q 355 16 410 66 L 410 182"
                   fill="none"
                   stroke="#FFFFFF"
                   strokeWidth="1.2"
@@ -1139,37 +1139,36 @@ export const MyPage: React.FC<MyPageProps> = ({
             </div>
           </div>
 
-          {/* Centered Concave-Shouldered White Arch Cutout rising into cover photo */}
+          {/* Exact Concentric Circular White Arch Cutout (center=(225,84), R=74, smooth r=26 fillets, never stretches) */}
           <svg
             aria-hidden="true"
-            viewBox="0 0 450 64"
-            preserveAspectRatio="none"
-            className="pointer-events-none absolute -bottom-px left-0 h-[64px] w-full"
+            viewBox="0 0 450 86"
+            className="pointer-events-none absolute bottom-0 left-1/2 h-[86px] w-[450px] max-w-none -translate-x-1/2"
           >
             <path
-              d="M 0,64 L 0,62 L 122,62 C 154,62 162,4 225,4 C 288,4 296,62 328,62 L 450,62 L 450,64 Z"
+              d="M 0,86 L 127.92,86 A 26,26 0 0,0 153.16,66.24 A 74,74 0 0,1 296.84,66.24 A 26,26 0 0,0 322.08,86 L 450,86 L 450,88 L 0,88 Z"
               fill="#FFFFFF"
             />
           </svg>
         </div>
 
-        {/* Centered Circular Avatar Nested Inside the White Arch */}
-        <div className="relative -mt-[62px] flex flex-col items-center px-5">
+        {/* Centered Circular Avatar Concentric Inside the White Arch (124px box + 1.5px ring -> exact 10.5px uniform white band) */}
+        <div className="relative -mt-[64px] flex flex-col items-center px-5">
           <button
             type="button"
             onClick={openEditProfileScreen}
             aria-label="مشاهده یا ویرایش عکس پروفایل"
             title="ویرایش پروفایل"
-            className="relative rounded-full bg-white p-[4px] ring-[1.5px] ring-[#242760]/80 shadow-sm transition-transform active:scale-[0.98]"
+            className="relative h-[124px] w-[124px] rounded-full bg-white p-[4px] ring-[1.5px] ring-[#242760]/85 transition-transform active:scale-[0.98]"
           >
             {social.avatarDataUrl ? (
               <img
                 src={social.avatarDataUrl}
                 alt={`عکس پروفایل ${fullName}`}
-                className="h-[112px] w-[112px] rounded-full object-cover"
+                className="h-full w-full rounded-full object-cover"
               />
             ) : (
-              <div className="flex h-[112px] w-[112px] items-center justify-center rounded-full bg-brand-gradient text-3xl font-extrabold text-white">
+              <div className="flex h-full w-full items-center justify-center rounded-full bg-brand-gradient text-3xl font-extrabold text-white">
                 {initials}
               </div>
             )}
