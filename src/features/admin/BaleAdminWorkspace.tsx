@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   BalePublicSettings,
+  DEFAULT_OTP_MESSAGE_TEMPLATE,
   fetchBaleSettings,
   rotateBaleWebhookSecret,
   saveBaleSettings,
@@ -27,6 +28,7 @@ export const BaleAdminWorkspace: React.FC<BaleAdminWorkspaceProps> = ({ onNotify
   const [botUsername, setBotUsername] = useState('');
   const [botToken, setBotToken] = useState('');
   const [webhookSecret, setWebhookSecret] = useState('');
+  const [otpMessageTemplate, setOtpMessageTemplate] = useState(DEFAULT_OTP_MESSAGE_TEMPLATE);
   const [clearBotToken, setClearBotToken] = useState(false);
   const [clearWebhookSecret, setClearWebhookSecret] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -40,6 +42,7 @@ export const BaleAdminWorkspace: React.FC<BaleAdminWorkspaceProps> = ({ onNotify
       const current = await fetchBaleSettings();
       setSettings(current);
       setBotUsername(current.botUsername);
+      setOtpMessageTemplate(current.otpMessageTemplate || DEFAULT_OTP_MESSAGE_TEMPLATE);
     } catch (error) {
       setSettings(null);
       setLoadError(
@@ -66,12 +69,14 @@ export const BaleAdminWorkspace: React.FC<BaleAdminWorkspaceProps> = ({ onNotify
     try {
       const updated = await saveBaleSettings({
         botUsername,
+        otpMessageTemplate,
         ...(botToken.trim() ? { botToken: botToken.trim() } : {}),
         ...(webhookSecret.trim() ? { webhookSecret: webhookSecret.trim() } : {}),
         ...(clearBotToken ? { clearBotToken: true } : {}),
         ...(clearWebhookSecret ? { clearWebhookSecret: true } : {}),
       });
       setSettings(updated);
+      setOtpMessageTemplate(updated.otpMessageTemplate || DEFAULT_OTP_MESSAGE_TEMPLATE);
       setBotToken('');
       setWebhookSecret('');
       setClearBotToken(false);
@@ -277,6 +282,39 @@ export const BaleAdminWorkspace: React.FC<BaleAdminWorkspaceProps> = ({ onNotify
               </label>
             )}
           </label>
+
+          <div className="space-y-2 rounded-xl border border-ui-border bg-brand-bg/50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="bale-otp-template" className="text-sm font-bold text-brand-text">
+                متن پیام ارسال کد ورود (OTP)
+              </label>
+              <button
+                type="button"
+                onClick={() => setOtpMessageTemplate(DEFAULT_OTP_MESSAGE_TEMPLATE)}
+                className="text-xs font-medium text-brand-primary underline"
+              >
+                بازگردانی متن پیش‌فرض
+              </button>
+            </div>
+            <textarea
+              id="bale-otp-template"
+              rows={3}
+              maxLength={500}
+              value={otpMessageTemplate}
+              onChange={(event) => setOtpMessageTemplate(event.target.value)}
+              className="w-full rounded-xl border border-ui-border-strong bg-brand-surface p-3 text-sm leading-6"
+              placeholder={DEFAULT_OTP_MESSAGE_TEMPLATE}
+            />
+            <p className="text-xs text-status-gray">
+              عبارت <code dir="ltr">{'{otp}'}</code> به‌صورت خودکار با کد ۶ رقمی جایگزین می‌شود. این متن برای ارسال در ربات بله و پیامک استفاده می‌شود.
+            </p>
+            <div className="rounded-lg border border-dashed border-ui-border-strong bg-brand-surface p-3">
+              <span className="block text-[11px] font-bold text-status-gray">پیش‌نمایش پیام ارسالی:</span>
+              <pre className="mt-1 whitespace-pre-wrap font-sans text-xs leading-6 text-brand-text">
+                {(otpMessageTemplate.trim() || DEFAULT_OTP_MESSAGE_TEMPLATE).replace(/\{otp\}/gi, '482915')}
+              </pre>
+            </div>
+          </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button

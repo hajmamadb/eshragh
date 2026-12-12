@@ -15,7 +15,7 @@ export function createTsmsAdminRouter(): express.Router {
   router.get('/', (_req, res) => res.json(getTsmsPublicSettings()));
 
   router.put('/', (req, res) => {
-    const { username, password, sender } = req.body || {};
+    const { username, password, sender, otpMessageTemplate } = req.body || {};
     if (
       (username !== undefined && (typeof username !== 'string' || username.length > 120)) ||
       (password !== undefined && (typeof password !== 'string' || password.length > 240)) ||
@@ -24,8 +24,19 @@ export function createTsmsAdminRouter(): express.Router {
       res.status(400).json({ message: 'مقادیر تنظیمات TSMS معتبر نیستند.' });
       return;
     }
+    if (
+      otpMessageTemplate !== undefined &&
+      (typeof otpMessageTemplate !== 'string' ||
+        otpMessageTemplate.length > 500 ||
+        (otpMessageTemplate.trim() !== '' && !/\{otp\}/i.test(otpMessageTemplate)))
+    ) {
+      res.status(400).json({
+        message: 'متن پیام کد ورود باید حداکثر ۵۰۰ نویسه و شامل عبارت {otp} باشد.',
+      });
+      return;
+    }
     try {
-      res.json(updateTsmsSettings({ username, password, sender }));
+      res.json(updateTsmsSettings({ username, password, sender, otpMessageTemplate }));
     } catch {
       res.status(500).json({ message: 'ذخیره تنظیمات TSMS انجام نشد.' });
     }

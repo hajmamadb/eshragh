@@ -1,6 +1,7 @@
 import { randomInt } from 'crypto';
 import { getCoreDatabase } from '../database/core';
 import { BaleBotError, getBaleBotUrl, sendBaleMessage } from '../bale/client';
+import { getBaleSettingsRepository, renderOtpMessage } from '../bale/settings';
 import { getTsmsSettingsRepository, TsmsSettings } from './settings';
 
 const TSMS_SEND_URL = 'http://tsms.ir/url/tsmshttp.php';
@@ -39,21 +40,31 @@ function credentials() {
 
 export function getTsmsPublicSettings() {
   const current = credentials();
+  const otpMessageTemplate = getBaleSettingsRepository().get().otpMessageTemplate;
   return {
     configured: Boolean(current),
     username: current?.username || '',
     sender: current?.sender || '',
     hasPassword: Boolean(current?.password),
+    otpMessageTemplate,
   };
 }
 
-export function updateTsmsSettings(patch: Partial<TsmsSettings>) {
-  const saved = getTsmsSettingsRepository().save(patch);
+export function updateTsmsSettings(
+  patch: Partial<TsmsSettings> & { otpMessageTemplate?: string }
+) {
+  const { otpMessageTemplate, ...tsmsPatch } = patch;
+  const saved = getTsmsSettingsRepository().save(tsmsPatch);
+  const baleSaved =
+    otpMessageTemplate !== undefined
+      ? getBaleSettingsRepository().save({ otpMessageTemplate })
+      : getBaleSettingsRepository().get();
   return {
     configured: Boolean(saved.username && saved.password && saved.sender),
     username: saved.username,
     sender: saved.sender,
     hasPassword: Boolean(saved.password),
+    otpMessageTemplate: baleSaved.otpMessageTemplate,
   };
 }
 
@@ -135,7 +146,8 @@ export async function sendOtp(phone: string): Promise<OtpDeliveryResult> {
   }
 
   const code = String(randomInt(100_000, 1_000_000));
-  const message = `کد ورود اشراق: ${code}`;
+  const template = getBaleSettingsRepository().get().otpMessageTemplate;
+  const message = renderOtpMessage(template, code);
   const chatId = getCoreDatabase().getBaleChatId(phone);
   const channels = await deliverOtpMessage(phone, message, chatId);
   const delivery: SmsDelivery =

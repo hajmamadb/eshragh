@@ -1,10 +1,14 @@
 const TOKEN_KEY = 'eshragh_tsms_admin_token';
 
+export const DEFAULT_OTP_MESSAGE_TEMPLATE =
+  'کد ورود شما به اشراق:{otp}\nwww.masalname.ir';
+
 export interface TsmsPublicSettings {
   configured: boolean;
   username: string;
   sender: string;
   hasPassword: boolean;
+  otpMessageTemplate: string;
 }
 
 export interface BalePublicSettings {
@@ -14,6 +18,7 @@ export interface BalePublicSettings {
   hasBotToken: boolean;
   hasWebhookSecret: boolean;
   webhookPath: string | null;
+  otpMessageTemplate: string;
 }
 
 function getToken(): string {
@@ -55,6 +60,7 @@ export function saveTsmsSettings(patch: {
   username: string;
   password?: string;
   sender: string;
+  otpMessageTemplate?: string;
 }): Promise<TsmsPublicSettings> {
   return request('/api/admin/tsms', 'PUT', patch);
 }
@@ -69,6 +75,7 @@ export function saveBaleSettings(patch: {
   webhookSecret?: string;
   clearBotToken?: boolean;
   clearWebhookSecret?: boolean;
+  otpMessageTemplate?: string;
 }): Promise<BalePublicSettings> {
   return request('/api/admin/bale', 'PUT', patch);
 }

@@ -29,6 +29,7 @@ function publicSettings(repository: BaleSettingsRepository) {
     webhookPath: validWebhookSecret
       ? `/api/bale/webhook/${settings.webhookSecret}`
       : null,
+    otpMessageTemplate: settings.otpMessageTemplate,
   };
 }
 
@@ -65,6 +66,15 @@ function validateSettingsBody(body: JsonRecord): string | null {
   ) {
     return 'درخواست پاک‌کردن تنظیمات معتبر نیست.';
   }
+  if (
+    body.otpMessageTemplate !== undefined &&
+    (typeof body.otpMessageTemplate !== 'string' ||
+      body.otpMessageTemplate.length > 500 ||
+      (body.otpMessageTemplate.trim() !== '' &&
+        !/\{otp\}/i.test(body.otpMessageTemplate)))
+  ) {
+    return 'متن پیام کد ورود باید حداکثر ۵۰۰ نویسه و شامل عبارت {otp} باشد.';
+  }
   return null;
 }
 
@@ -80,6 +90,9 @@ function settingsPatch(body: JsonRecord): Partial<BaleSettings> {
   if (body.clearWebhookSecret === true) patch.webhookSecret = '';
   else if (typeof body.webhookSecret === 'string' && body.webhookSecret.trim()) {
     patch.webhookSecret = body.webhookSecret.trim();
+  }
+  if (typeof body.otpMessageTemplate === 'string') {
+    patch.otpMessageTemplate = body.otpMessageTemplate.trim();
   }
   return patch;
 }
