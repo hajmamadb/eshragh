@@ -665,7 +665,8 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
                       <span className="text-[11px] font-bold text-rose-700">راکد و بسته‌شده</span>
                     ) : (
                       <span className="text-[11px] font-extrabold text-brand-primary tabular-nums">
-                        این فعالیت تا {toPersianDigits(lc.remainingDays)} روز دیگر فعال خواهد بود
+                        این نقش-مهارت در این فعالیت تا {toPersianDigits(lc.remainingDays)} روز دیگر
+                        فعال است
                       </span>
                     )}
                   </div>

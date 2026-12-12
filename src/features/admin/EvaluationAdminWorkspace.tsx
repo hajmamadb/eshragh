@@ -708,7 +708,8 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                       <span>کارت فعالیت راکد و بسته‌شده (پاسخ «خیر» کاربر)</span>
                     ) : activeLifecycle.remainingDays > 0 ? (
                       <span>
-                        این فعالیت تا {toPersianDigits(activeLifecycle.remainingDays)} روز دیگر فعال است
+                        این نقش-مهارت در این فعالیت تا{' '}
+                        {toPersianDigits(activeLifecycle.remainingDays)} روز دیگر فعال است
                       </span>
                     ) : (
                       <span>مهلت اعتبار به پایان رسیده (در انتظار تعیین وضعیت)</span>

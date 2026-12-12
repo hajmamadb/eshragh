@@ -214,11 +214,29 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
           </div>
         </div>
 
-        {/* User Proficiency Level (4-Tier Scale: ضعیف / متوسط / خوب / خیلی خوب) */}
+        {/* User Proficiency Level (4-Tier Scale synced with official SQLite evaluation when available) */}
         {(() => {
-          const currentLevel = roleSkill.proficiencyLevel;
+          const gradeToStep: Record<'A' | 'B' | 'C' | 'D', (typeof PROFICIENCY_STEPS)[number]> = {
+            A: PROFICIENCY_STEPS[3], // خیلی خوب (۴ از ۴)
+            B: PROFICIENCY_STEPS[2], // خوب (۳ از ۴)
+            C: PROFICIENCY_STEPS[1], // متوسط (۲ از ۴)
+            D: PROFICIENCY_STEPS[0], // ضعیف / رد شده (۱ از ۴)
+          };
           const activeStep =
-            PROFICIENCY_STEPS.find((s) => s.tier === currentLevel.tier) || PROFICIENCY_STEPS[2];
+            officialEvaluation && officialEvaluation.grade !== 'pending'
+              ? gradeToStep[officialEvaluation.grade]
+              : PROFICIENCY_STEPS.find((s) => s.tier === roleSkill.proficiencyLevel.tier) ||
+                PROFICIENCY_STEPS[2];
+          const currentLevel =
+            officialEvaluation && officialEvaluation.grade !== 'pending'
+              ? {
+                  tier: activeStep.tier,
+                  levelNumber: activeStep.levelNumber,
+                  label:
+                    officialEvaluation.grade === 'D' ? 'رد شده (سطح د)' : activeStep.label,
+                  isDefaultEstimate: false,
+                }
+              : roleSkill.proficiencyLevel;
 
           return (
             <div className="space-y-2">
@@ -299,8 +317,8 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
                               <span className="text-rose-700">فعالیت راکد و بسته‌شده</span>
                             ) : (
                               <span>
-                                این فعالیت تا {toPersianDigits(officialLifecycle.remainingDays)} روز
-                                دیگر فعال است
+                                این نقش-مهارت در این فعالیت تا{' '}
+                                {toPersianDigits(officialLifecycle.remainingDays)} روز دیگر فعال است
                               </span>
                             )}
                           </span>
