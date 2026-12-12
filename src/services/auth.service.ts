@@ -9,6 +9,10 @@ import {
   writeStorage,
 } from '../lib/storage';
 import {
+  getDiagnosticRequestHeaders,
+  reportDiagnosticEvent,
+} from '../lib/diagnostics';
+import {
   FOREIGN_UNIQUE_CODE_LENGTH,
   normalizePhone,
   sanitizeDigitsOnly,
@@ -161,23 +165,58 @@ export interface OtpRequestResponse {
   message?: string;
 }
 
-async function postOtpRequest(path: string, payload: Record<string, string>): Promise<OtpRequestResponse> {
+async function postOtpRequest(
+  path: string,
+  payload: {
+    phone: string;
+    channel?: OtpChannelPreference;
+    code?: string;
+  },
+  operation: 'send' | 'verify'
+): Promise<OtpRequestResponse> {
+  const traceId = getDiagnosticRequestHeaders()['X-Diagnostic-Id'];
+  const startedEvent =
+    operation === 'send' ? 'auth.otp.send.started' : 'auth.otp.verify.started';
+  const succeededEvent =
+    operation === 'send' ? 'auth.otp.send.succeeded' : 'auth.otp.verify.succeeded';
+  const failedEvent =
+    operation === 'send' ? 'auth.otp.send.failed' : 'auth.otp.verify.failed';
+  reportDiagnosticEvent(startedEvent, {
+    traceId,
+    otpChannel: operation === 'send' ? payload.channel : undefined,
+  });
   try {
     const response = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...getDiagnosticRequestHeaders(),
+      },
       body: JSON.stringify(payload),
     });
     const data = (await response.json().catch(() => ({}))) as OtpRequestResponse;
     if (!response.ok || !data.ok) {
+      reportDiagnosticEvent(failedEvent, {
+        traceId,
+        httpStatus: response.status,
+        errorName: 'OtpRequestError',
+      });
       return {
         ok: false,
         message: data.message || 'درخواست کد تأیید انجام نشد.',
         botUrl: data.botUrl ?? null,
       };
     }
+    reportDiagnosticEvent(succeededEvent, {
+      traceId,
+      httpStatus: response.status,
+    });
     return data;
-  } catch {
+  } catch (error) {
+    reportDiagnosticEvent(failedEvent, {
+      traceId,
+      errorName: error instanceof Error ? error.name : 'NetworkError',
+    });
     return { ok: false, message: 'ارتباط با سرور برای کد تأیید برقرار نشد.' };
   }
 }
@@ -186,14 +225,19 @@ export function requestOtp(
   phone: string,
   channel: OtpChannelPreference = 'both'
 ): Promise<OtpRequestResponse> {
-  return postOtpRequest('/api/auth/send-otp', {
-    phone: normalizePhone(phone),
-    channel,
-  });
+  return postOtpRequest(
+    '/api/auth/send-otp',
+    { phone: normalizePhone(phone), channel },
+    'send'
+  );
 }
 
 export function verifyOtpCode(phone: string, code: string): Promise<OtpRequestResponse> {
-  return postOtpRequest('/api/auth/verify-otp', { phone: normalizePhone(phone), code });
+  return postOtpRequest(
+    '/api/auth/verify-otp',
+    { phone: normalizePhone(phone), code },
+    'verify'
+  );
 }
 
 function getRegisteredUsers(): StoredUserEntry[] {
@@ -291,55 +335,82 @@ export function removeQuickLoginCredential(profile: UserProfile): void {
 }
 
 export async function registerQuickLoginCredential(profile: UserProfile): Promise<void> {
-  if (!hasConfiguredPassword(profile)) {
-    throw new Error('برای فعال‌کردن ورود سریع، ابتدا رمز عبور حساب را تنظیم کنید.');
-  }
-  if (
-    !window.isSecureContext ||
-    !navigator.credentials ||
-    !window.PublicKeyCredential
-  ) {
-    throw new Error('ورود سریع در این مرورگر یا اتصال امن پشتیبانی نمی‌شود.');
-  }
+  reportDiagnosticEvent('auth.passkey.register.started');
+  try {
+    if (!hasConfiguredPassword(profile)) {
+      throw new Error('برای فعال‌کردن ورود سریع، ابتدا رمز عبور حساب را تنظیم کنید.');
+    }
+    if (
+      !window.isSecureContext ||
+      !navigator.credentials ||
+      !window.PublicKeyCredential
+    ) {
+      throw new Error('ورود سریع در این مرورگر یا اتصال امن پشتیبانی نمی‌شود.');
+    }
 
-  const userId = new TextEncoder().encode(profile.id);
-  if (userId.length > 64) {
-    throw new Error('شناسه کاربری برای ثبت ورود سریع معتبر نیست.');
-  }
+    const userId = new TextEncoder().encode(profile.id);
+    if (userId.length > 64) {
+      throw new Error('شناسه کاربری برای ثبت ورود سریع معتبر نیست.');
+    }
 
-  const credential = await navigator.credentials.create({
-    publicKey: {
-      challenge: createWebAuthnChallenge(),
-      rp: { name: 'سامانه اشراق', id: window.location.hostname },
-      user: {
-        id: userId,
-        name: profile.phone,
-        displayName: `${profile.firstName} ${profile.lastName}`.trim(),
-      },
-      pubKeyCredParams: [
-        { type: 'public-key', alg: -7 },
-        { type: 'public-key', alg: -257 },
-      ],
-      authenticatorSelection: {
-        residentKey: 'preferred',
-        userVerification: 'preferred',
-      },
-      timeout: 60_000,
-      attestation: 'none',
-    },
-  });
+    let credential: Credential | null;
+    try {
+      credential = await navigator.credentials.create({
+        publicKey: {
+          challenge: createWebAuthnChallenge(),
+          rp: { name: 'سامانه اشراق', id: window.location.hostname },
+          user: {
+            id: userId,
+            name: profile.phone,
+            displayName: `${profile.firstName} ${profile.lastName}`.trim(),
+          },
+          pubKeyCredParams: [
+            { type: 'public-key', alg: -7 },
+            { type: 'public-key', alg: -257 },
+          ],
+          authenticatorSelection: {
+            authenticatorAttachment: 'platform',
+            residentKey: 'required',
+            userVerification: 'required',
+          },
+          timeout: 120_000,
+          attestation: 'none',
+        },
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotAllowedError') {
+        const translated = new Error(
+          'تأیید دستگاه انجام نشد یا مهلت آن پایان یافت. قفل صفحه/اثر انگشت را فعال کنید و دوباره تلاش کنید.'
+        );
+        translated.name = error.name;
+        throw translated;
+      }
+      if (error instanceof DOMException && error.name === 'NotSupportedError') {
+        const translated = new Error('این دستگاه از Passkey بیومتریک پشتیبانی نمی‌کند.');
+        translated.name = error.name;
+        throw translated;
+      }
+      throw error;
+    }
 
-  if (!(credential instanceof PublicKeyCredential)) {
-    throw new Error('ثبت ورود سریع در دستگاه انجام نشد.');
-  }
+    if (!(credential instanceof PublicKeyCredential)) {
+      throw new Error('ثبت ورود سریع در دستگاه انجام نشد.');
+    }
 
-  const saved = writeScopedStorage(
-    STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
-    { credentialId: credential.id },
-    getAccountScopeKey(profile)
-  );
-  if (!saved) {
-    throw new Error('ذخیره تنظیم ورود سریع در این دستگاه انجام نشد.');
+    const saved = writeScopedStorage(
+      STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
+      { credentialId: credential.id },
+      getAccountScopeKey(profile)
+    );
+    if (!saved) {
+      throw new Error('ذخیره تنظیم ورود سریع در این دستگاه انجام نشد.');
+    }
+    reportDiagnosticEvent('auth.passkey.register.succeeded');
+  } catch (error) {
+    reportDiagnosticEvent('auth.passkey.register.failed', {
+      errorName: error instanceof Error ? error.name : 'PasskeyRegistrationError',
+    });
+    throw error;
   }
 }
 
@@ -362,54 +433,77 @@ export async function loginWithQuickPasskeyMock(
   profile: UserProfile,
   rememberMe: boolean
 ): Promise<AuthSession> {
-  if (!navigator.credentials || !window.PublicKeyCredential) {
-    throw new Error('ورود سریع در این مرورگر پشتیبانی نمی‌شود.');
-  }
-  const stored = readScopedStorage<{ credentialId?: string } | null>(
-    STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
-    null,
-    getAccountScopeKey(profile)
-  );
-  if (!stored?.credentialId) {
-    throw new Error('برای این حساب ورود سریعی در این دستگاه ثبت نشده است.');
-  }
+  reportDiagnosticEvent('auth.passkey.login.started');
+  try {
+    if (!navigator.credentials || !window.PublicKeyCredential) {
+      throw new Error('ورود سریع در این مرورگر پشتیبانی نمی‌شود.');
+    }
+    const stored = readScopedStorage<{ credentialId?: string } | null>(
+      STORAGE_KEYS.QUICK_LOGIN_CREDENTIAL,
+      null,
+      getAccountScopeKey(profile)
+    );
+    if (!stored?.credentialId) {
+      throw new Error('برای این حساب ورود سریعی در این دستگاه ثبت نشده است.');
+    }
 
-  const credential = await navigator.credentials.get({
-    publicKey: {
-      challenge: createWebAuthnChallenge(),
-      rpId: window.location.hostname,
-      allowCredentials: [
-        {
-          type: 'public-key',
-          id: decodeBase64Url(stored.credentialId),
+    let credential: Credential | null;
+    try {
+      credential = await navigator.credentials.get({
+        publicKey: {
+          challenge: createWebAuthnChallenge(),
+          rpId: window.location.hostname,
+          allowCredentials: [
+            {
+              type: 'public-key',
+              id: decodeBase64Url(stored.credentialId),
+            },
+          ],
+          userVerification: 'required',
+          timeout: 120_000,
         },
-      ],
-      userVerification: 'preferred',
-      timeout: 60_000,
-    },
-  });
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotAllowedError') {
+        const translated = new Error(
+          'تأیید بیومتریک انجام نشد یا مهلت آن پایان یافت. دوباره تلاش کنید و درخواست گوشی را تأیید کنید.'
+        );
+        translated.name = error.name;
+        throw translated;
+      }
+      throw error;
+    }
 
-  if (
-    !(credential instanceof PublicKeyCredential) ||
-    credential.id !== stored.credentialId
-  ) {
-    throw new Error('تأیید ورود سریع انجام نشد.');
+    if (
+      !(credential instanceof PublicKeyCredential) ||
+      credential.id !== stored.credentialId
+    ) {
+      throw new Error('تأیید ورود سریع انجام نشد.');
+    }
+
+    const user: UserProfile = {
+      ...profile,
+      rememberMe,
+      updatedAt: new Date().toISOString(),
+    };
+    upsertRegisteredUser(user);
+    const session: AuthSession = {
+      isAuthenticated: true,
+      authMethod: 'passkey',
+      user,
+      lastLoginAt: new Date().toISOString(),
+    };
+    saveAuthSession(session);
+    reportDiagnosticEvent('auth.passkey.login.succeeded', {
+      authMethod: 'passkey',
+    });
+    return session;
+  } catch (error) {
+    reportDiagnosticEvent('auth.passkey.login.failed', {
+      errorName: error instanceof Error ? error.name : 'PasskeyLoginError',
+    });
+    throw error;
   }
-
-  const user: UserProfile = {
-    ...profile,
-    rememberMe,
-    updatedAt: new Date().toISOString(),
-  };
-  upsertRegisteredUser(user);
-  const session: AuthSession = {
-    isAuthenticated: true,
-    authMethod: 'passkey',
-    user,
-    lastLoginAt: new Date().toISOString(),
-  };
-  saveAuthSession(session);
-  return session;
 }
 
 export function setRegisteredUserProfile(profile: UserProfile): void {

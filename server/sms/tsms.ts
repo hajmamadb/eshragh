@@ -19,15 +19,21 @@ export interface OtpDeliveryResult {
     bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
   };
   botUrl: string | null;
+  diagnosticCodes?: { sms?: string; bale?: string };
 }
 
 export interface OtpChannelResults {
   sms: SmsDelivery | 'failed' | 'skipped';
   bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
+  diagnosticCodes?: { sms?: string; bale?: string };
 }
 
 export class SmsServiceError extends Error {
-  constructor(message: string, readonly statusCode = 502) {
+  constructor(
+    message: string,
+    readonly statusCode = 502,
+    readonly diagnosticCode = 'SMS_SERVICE_FAILED'
+  ) {
     super(message);
     this.name = 'SmsServiceError';
   }
@@ -73,7 +79,7 @@ async function sendTextSms(phone: string, message: string): Promise<SmsDelivery>
   const account = credentials();
   if (!account) {
     if (process.env.NODE_ENV === 'production') {
-      throw new SmsServiceError('سرویس پیامک تنظیم نشده است.', 503);
+      throw new SmsServiceError('سرویس پیامک تنظیم نشده است.', 503, 'TSMS_NOT_CONFIGURED');
     }
     return 'simulated';
   }
@@ -89,17 +95,35 @@ async function sendTextSms(phone: string, message: string): Promise<SmsDelivery>
   try {
     response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   } catch {
-    throw new SmsServiceError('ارتباط با سرویس پیامک برقرار نشد.');
+    throw new SmsServiceError('ارتباط با سرویس پیامک برقرار نشد.', 502, 'TSMS_NETWORK_ERROR');
   }
 
-  if (!response.ok) throw new SmsServiceError('سرویس پیامک پاسخ ناموفق داد.');
+  if (!response.ok) {
+    throw new SmsServiceError(
+      'سرویس پیامک پاسخ ناموفق داد.',
+      502,
+      `TSMS_HTTP_${response.status}`
+    );
+  }
 
   const result = (await response.text()).trim();
   // TSMS returns a positive message id for an accepted send and documented
   // negative codes for failures. Do not treat an empty/unknown response as sent.
   const messageIds = result.split(/[\s,;]+/);
-  if (!/^\d+(?:[\s,;]+\d+)*$/.test(result) || messageIds.some((id) => Number(id) <= 14)) {
-    throw new SmsServiceError('سرویس پیامک، ارسال را تأیید نکرد.');
+  if (!/^-?\d+(?:[\s,;]+-?\d+)*$/.test(result)) {
+    throw new SmsServiceError(
+      'سرویس پیامک، ارسال را تأیید نکرد.',
+      502,
+      'TSMS_NON_NUMERIC_RESPONSE'
+    );
+  }
+  const rejectedCode = messageIds.find((id) => Number(id) <= 14);
+  if (rejectedCode) {
+    throw new SmsServiceError(
+      'سرویس پیامک، ارسال را تأیید نکرد.',
+      502,
+      `TSMS_CODE_${rejectedCode}`
+    );
   }
   return 'sent';
 }
@@ -119,7 +143,8 @@ export async function deliverOtpMessage(
     if (!chatId) {
       throw new SmsServiceError(
         'این شماره همراه هنوز به ربات بله متصل نیست. ابتدا وارد ربات بله شوید، شروع (Start) را بزنید و شمارهٔ خود را به اشتراک بگذارید.',
-        400
+        400,
+        'BALE_CHAT_NOT_LINKED'
       );
     }
     try {
@@ -130,7 +155,10 @@ export async function deliverOtpMessage(
         error instanceof BaleBotError
           ? error.message
           : 'ارسال کد ورود از طریق ربات بله انجام نشد.',
-        error instanceof BaleBotError ? error.statusCode : 502
+        error instanceof BaleBotError ? error.statusCode : 502,
+        error instanceof BaleBotError
+          ? `BALE_HTTP_${error.statusCode}`
+          : 'BALE_SEND_FAILED'
       );
     }
   }
@@ -148,21 +176,50 @@ export async function deliverOtpMessage(
       : 'failed';
 
   if (sms === 'failed' && bale !== 'sent') {
-    const error =
+    const smsError =
       smsResult.status === 'rejected' && smsResult.reason instanceof SmsServiceError
         ? smsResult.reason
-        : baleResult.status === 'rejected' && baleResult.reason instanceof BaleBotError
-          ? baleResult.reason
           : null;
+    const baleError =
+      baleResult.status === 'rejected'
+        ? baleResult.reason instanceof BaleBotError
+          ? `BALE_HTTP_${baleResult.reason.statusCode}`
+          : 'BALE_SEND_FAILED'
+        : null;
     throw new SmsServiceError(
       chatId
         ? 'ارسال کد از طریق پیامک و ربات بله انجام نشد.'
         : 'ارسال پیامک انجام نشد و ربات بله هنوز به این شماره متصل نیست.',
-      error?.statusCode || 502
+      smsError?.statusCode || 502,
+      [smsError?.diagnosticCode, baleError].filter(Boolean).join('_AND_') ||
+        'OTP_ALL_CHANNELS_FAILED'
     );
   }
 
-  return { sms, bale };
+  const smsDiagnosticCode =
+    smsResult.status === 'rejected'
+      ? smsResult.reason instanceof SmsServiceError
+        ? smsResult.reason.diagnosticCode
+        : 'SMS_SEND_FAILED'
+      : undefined;
+  const baleDiagnosticCode =
+    baleResult.status === 'rejected'
+      ? baleResult.reason instanceof BaleBotError
+        ? `BALE_HTTP_${baleResult.reason.statusCode}`
+        : 'BALE_SEND_FAILED'
+      : undefined;
+  return {
+    sms,
+    bale,
+    ...(smsDiagnosticCode || baleDiagnosticCode
+      ? {
+          diagnosticCodes: {
+            ...(smsDiagnosticCode ? { sms: smsDiagnosticCode } : {}),
+            ...(baleDiagnosticCode ? { bale: baleDiagnosticCode } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 export async function sendOtp(
@@ -191,6 +248,9 @@ export async function sendOtp(
     delivery,
     channels,
     botUrl: getBaleBotUrl(),
+    ...(channels.diagnosticCodes
+      ? { diagnosticCodes: channels.diagnosticCodes }
+      : {}),
   };
 }
 

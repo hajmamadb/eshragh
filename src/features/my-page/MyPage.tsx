@@ -68,7 +68,9 @@ import {
   hasQuickLoginCredential,
   registerQuickLoginCredential,
   removeQuickLoginCredential,
+  setUserPassword,
 } from '../../services/auth.service';
+import { reportDiagnosticEvent } from '../../lib/diagnostics';
 import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
   resolveUserRoleSkills,
@@ -84,12 +86,13 @@ import {
 import { ActivityRecord, ProfileActivityCard } from '../../types/activity';
 import { ActivityRenewalNotification, SkillEvaluationStore } from '../../types/admin';
 import { ResolvedUserRoleSkill } from '../../types/role';
-import { UserProfile } from '../../types/user';
+import { AuthSession, UserProfile } from '../../types/user';
 import { renderPlatformIcon } from '../activity-registration/LinkActivityIntroSection';
 import { ActivityDetailPage } from './ActivityDetailPage';
 
 interface MyPageProps {
   user: UserProfile | null;
+  authMethod?: AuthSession['authMethod'];
   activity: ActivityRecord;
   onChangeActivity: (next: ActivityRecord) => void;
   onUpdateProfile?: (
@@ -222,6 +225,7 @@ function compressImageFile(
 
 export const MyPage: React.FC<MyPageProps> = ({
   user,
+  authMethod,
   activity,
   onChangeActivity,
   onUpdateProfile,
@@ -297,13 +301,27 @@ export const MyPage: React.FC<MyPageProps> = ({
     }
 
     setIsChangingPassword(true);
+    reportDiagnosticEvent('auth.password.change.started', {
+      authMethod: authMethod === 'otp' ? 'otp' : 'password',
+    });
     try {
-      await changeUserPassword(user, currentPassword, newPassword);
+      if (hasConfiguredPassword(user) && authMethod !== 'otp') {
+        await changeUserPassword(user, currentPassword, newPassword);
+      } else {
+        await setUserPassword(user, newPassword);
+      }
       setCurrentPassword('');
       setNewPassword('');
       setPasswordConfirmation('');
+      reportDiagnosticEvent('auth.password.change.succeeded', {
+        authMethod: authMethod === 'otp' ? 'otp' : 'password',
+      });
       onNotify('success', 'رمز عبور با موفقیت تغییر کرد');
     } catch (error) {
+      reportDiagnosticEvent('auth.password.change.failed', {
+        authMethod: authMethod === 'otp' ? 'otp' : 'password',
+        errorName: error instanceof Error ? error.name : 'PasswordChangeError',
+      });
       onNotify(
         'error',
         'تغییر رمز انجام نشد',
@@ -1115,20 +1133,22 @@ export const MyPage: React.FC<MyPageProps> = ({
                     <LockKeyhole className="h-5 w-5 shrink-0 text-[#2E3142]" />
                     <div>
                       <h4 className="text-[13px] font-extrabold text-[#111322]">
-                        {hasConfiguredPassword(user)
+                        {hasConfiguredPassword(user) && authMethod !== 'otp'
                           ? 'تغییر رمز عبور'
                           : 'تنظیم رمز عبور'}
                       </h4>
                       <p className="text-[11px] text-[#6C7182]">
-                        {hasConfiguredPassword(user)
+                        {hasConfiguredPassword(user) && authMethod !== 'otp'
                           ? 'برای تغییر، رمز فعلی را هم وارد کنید.'
+                          : authMethod === 'otp'
+                          ? 'ورود شما با کد یک‌بارمصرف تأیید شده است؛ رمز جدید را ثبت کنید.'
                           : 'برای این حساب هنوز رمزی ثبت نشده است.'}{' '}
                         رمز جدید باید حداقل ۸ نویسه داشته باشد.
                       </p>
                     </div>
                   </div>
 
-                  {hasConfiguredPassword(user) && (
+                  {hasConfiguredPassword(user) && authMethod !== 'otp' && (
                     <label className="block space-y-1">
                       <span className="text-xs font-semibold text-[#2E3142]">
                         رمز عبور فعلی
@@ -1182,7 +1202,9 @@ export const MyPage: React.FC<MyPageProps> = ({
                     {isChangingPassword && (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     )}
-                    {hasConfiguredPassword(user) ? 'ثبت رمز جدید' : 'ثبت رمز عبور'}
+                    {hasConfiguredPassword(user) && authMethod !== 'otp'
+                      ? 'ثبت رمز جدید'
+                      : 'ثبت رمز عبور'}
                   </button>
                 </form>
 

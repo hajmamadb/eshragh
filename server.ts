@@ -21,6 +21,11 @@ import { createBaleAdminRouter } from './server/bale/admin-router';
 import { createBaleRouter } from './server/bale/router';
 import { createCatalogRouter } from './server/catalog/router';
 import { createFeedbackRouter } from './server/feedback/router';
+import { createDiagnosticsRouter } from './server/diagnostics/router';
+import {
+  makeTraceId,
+  reportServerDiagnostic,
+} from './server/diagnostics/logger';
 import { createGamificationRouter } from './server/gamification/router';
 import { getRoleSkillsRepository } from './server/role-skills/database';
 import { createRoleSkillsRouter } from './server/role-skills/router';
@@ -38,6 +43,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.use(
+  '/api/diagnostics',
+  express.json({ limit: '4kb' }),
+  createDiagnosticsRouter()
+);
 app.use(express.json({ limit: '16mb' }));
 app.use('/api/ai-models', createAiModelsRouter());
 app.use('/api/bale', createBaleRouter());
@@ -50,8 +60,20 @@ app.use('/api/admin/bale', createBaleAdminRouter());
 app.use('/api/admin/tsms', createTsmsAdminRouter());
 
 app.post('/api/auth/send-otp', async (req, res) => {
+  const traceId = makeTraceId(req.get('x-diagnostic-id'));
+  reportServerDiagnostic({
+    traceId,
+    event: 'server.otp.send.started',
+    context: { route: '/api/auth/send-otp' },
+  });
   const phone = toEnglishDigitsServer(String(req.body?.phone || '')).trim();
   if (!isValidIranianMobileServer(phone)) {
+    reportServerDiagnostic({
+      traceId,
+      event: 'server.otp.send.failed',
+      errorCode: 'INVALID_PHONE',
+      context: { route: '/api/auth/send-otp' },
+    });
     res.status(400).json({ ok: false, message: 'شماره همراه معتبر نیست.' });
     return;
   }
@@ -62,9 +84,59 @@ app.post('/api/auth/send-otp', async (req, res) => {
 
   try {
     const delivery = await sendOtp(phone, channel);
-    res.json({ ok: true, ...delivery });
+    if (
+      delivery.channels.sms === 'failed' ||
+      delivery.channels.bale === 'failed'
+    ) {
+      reportServerDiagnostic({
+        traceId,
+        event: 'server.otp.send.partial_failure',
+        errorCode:
+          delivery.diagnosticCodes?.sms ||
+          delivery.diagnosticCodes?.bale ||
+          'OTP_CHANNEL_PARTIAL_FAILURE',
+        context: {
+          route: '/api/auth/send-otp',
+          otpChannel: channel,
+          smsResult: delivery.channels.sms,
+          baleResult: delivery.channels.bale,
+        },
+      });
+    } else {
+      reportServerDiagnostic({
+        traceId,
+        event: 'server.otp.send.succeeded',
+        context: {
+          route: '/api/auth/send-otp',
+          otpChannel: channel,
+          smsResult: delivery.channels.sms,
+          baleResult: delivery.channels.bale,
+        },
+      });
+    }
+    res.json({
+      ok: true,
+      delivery: delivery.delivery,
+      channels: {
+        sms: delivery.channels.sms,
+        bale: delivery.channels.bale,
+      },
+      botUrl: delivery.botUrl,
+    });
   } catch (error) {
     const statusCode = error instanceof SmsServiceError ? error.statusCode : 502;
+    reportServerDiagnostic({
+      traceId,
+      event: 'server.otp.send.failed',
+      httpStatus: statusCode,
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+      errorCode:
+        error instanceof SmsServiceError ? error.diagnosticCode : 'OTP_SEND_FAILED',
+      context: {
+        route: '/api/auth/send-otp',
+        otpChannel: channel,
+      },
+    });
     res.status(statusCode).json({
       ok: false,
       message: error instanceof Error ? error.message : 'ارسال کد تأیید انجام نشد.',
@@ -74,16 +146,41 @@ app.post('/api/auth/send-otp', async (req, res) => {
 });
 
 app.post('/api/auth/verify-otp', (req, res) => {
+  const traceId = makeTraceId(req.get('x-diagnostic-id'));
+  reportServerDiagnostic({
+    traceId,
+    event: 'server.otp.verify.started',
+    context: { route: '/api/auth/verify-otp' },
+  });
   const phone = toEnglishDigitsServer(String(req.body?.phone || '')).trim();
   const code = toEnglishDigitsServer(String(req.body?.code || '')).trim();
   if (!isValidIranianMobileServer(phone) || !/^\d{6}$/.test(code)) {
+    reportServerDiagnostic({
+      traceId,
+      event: 'server.otp.verify.failed',
+      httpStatus: 400,
+      errorCode: 'INVALID_INPUT',
+      context: { route: '/api/auth/verify-otp' },
+    });
     res.status(400).json({ ok: false, message: 'شماره همراه یا کد تأیید معتبر نیست.' });
     return;
   }
   if (!verifyOtp(phone, code)) {
+    reportServerDiagnostic({
+      traceId,
+      event: 'server.otp.verify.failed',
+      httpStatus: 400,
+      errorCode: 'OTP_REJECTED',
+      context: { route: '/api/auth/verify-otp' },
+    });
     res.status(400).json({ ok: false, message: 'کد تأیید اشتباه است یا اعتبار آن پایان یافته است.' });
     return;
   }
+  reportServerDiagnostic({
+    traceId,
+    event: 'server.otp.verify.succeeded',
+    context: { route: '/api/auth/verify-otp' },
+  });
   res.json({ ok: true });
 });
 

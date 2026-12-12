@@ -1,3 +1,5 @@
+import { reportDiagnosticEvent } from './diagnostics';
+
 export interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
   readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
@@ -113,6 +115,7 @@ export function initPwaSupport(): void {
   });
 
   window.addEventListener('appinstalled', () => {
+    reportDiagnosticEvent('pwa.installed');
     deferredPrompt = null;
     updateState({
       canPromptInstall: false,
@@ -141,17 +144,21 @@ export function initPwaSupport(): void {
       }
       if (isReloadingForUpdate) return;
       isReloadingForUpdate = true;
+      reportDiagnosticEvent('pwa.sw.controller_changed');
       window.location.reload();
     });
 
     window.addEventListener('load', () => {
+      reportDiagnosticEvent('pwa.sw.register.started');
       void navigator.serviceWorker
         .register(`/sw.js?build=${encodeURIComponent(__APP_BUILD_ID__)}`, {
           scope: '/',
         })
         .then((reg) => {
+          reportDiagnosticEvent('pwa.sw.register.succeeded');
           updateState({ isSwReady: true });
           reg.addEventListener('updatefound', () => {
+            reportDiagnosticEvent('pwa.update.found');
             const nextWorker = reg.installing;
             if (!nextWorker) return;
             nextWorker.addEventListener('statechange', () => {
@@ -163,9 +170,16 @@ export function initPwaSupport(): void {
 
           const checkForUpdate = () => {
             if (document.visibilityState !== 'visible') return;
-            void reg.update().catch((error: unknown) => {
-              console.error('PWA update check failed.', error);
-            });
+            reportDiagnosticEvent('pwa.update.check.started');
+            void reg
+              .update()
+              .then(() => reportDiagnosticEvent('pwa.update.check.succeeded'))
+              .catch((error: unknown) => {
+                console.error('PWA update check failed.', error);
+                reportDiagnosticEvent('pwa.update.check.failed', {
+                  errorName: error instanceof Error ? error.name : 'UpdateError',
+                });
+              });
           };
           window.addEventListener('focus', checkForUpdate);
           document.addEventListener('visibilitychange', checkForUpdate);
@@ -173,23 +187,37 @@ export function initPwaSupport(): void {
         })
         .catch((error: unknown) => {
           console.error('PWA service worker registration failed.', error);
+          reportDiagnosticEvent('pwa.sw.register.failed', {
+            errorName: error instanceof Error ? error.name : 'ServiceWorkerError',
+          });
         });
     });
+  } else {
+    reportDiagnosticEvent('pwa.sw.unsupported');
   }
 }
 
 export async function promptPwaInstall(): Promise<'accepted' | 'dismissed' | 'unavailable'> {
-  if (!deferredPrompt) return 'unavailable';
+  if (!deferredPrompt) {
+    reportDiagnosticEvent('pwa.install_prompt.unavailable');
+    return 'unavailable';
+  }
+  reportDiagnosticEvent('pwa.install_prompt.started');
   try {
     await deferredPrompt.prompt();
     const choice = await deferredPrompt.userChoice;
     if (choice.outcome === 'accepted') {
       deferredPrompt = null;
       updateState({ canPromptInstall: false, isInstalled: true });
+      reportDiagnosticEvent('pwa.install_prompt.accepted');
       return 'accepted';
     }
+    reportDiagnosticEvent('pwa.install_prompt.dismissed');
     return 'dismissed';
-  } catch {
+  } catch (error) {
+    reportDiagnosticEvent('pwa.install_prompt.failed', {
+      errorName: error instanceof Error ? error.name : 'InstallPromptError',
+    });
     return 'unavailable';
   }
 }

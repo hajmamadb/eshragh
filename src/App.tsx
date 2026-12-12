@@ -69,6 +69,7 @@ import {
 } from './services/gamification.service';
 import { fetchRoleSkillsCatalog } from './services/role-skills.service';
 import { hydrateReferenceCatalogsFromDb } from './services/catalog.service';
+import { reportDiagnosticEvent } from './lib/diagnostics';
 import {
   hydrateAccountStateFromDb,
   hydrateGlobalStateFromDb,
@@ -96,6 +97,20 @@ interface ToastMessage {
   type: 'success' | 'info' | 'error';
   title: string;
   description?: string;
+}
+
+function diagnosticAuthMethod(
+  method: AuthSession['authMethod']
+): 'otp' | 'password' | 'passkey' | 'registration' | undefined {
+  if (
+    method === 'otp' ||
+    method === 'password' ||
+    method === 'passkey' ||
+    method === 'registration'
+  ) {
+    return method;
+  }
+  return undefined;
 }
 
 export default function App() {
@@ -405,11 +420,19 @@ export default function App() {
       postSetupPage === 'group-profile' ? postSetupRoute.groupName || null : null
     );
     setPendingActivityDraft(null);
-    setCurrentPage(
-      nextSession.user && !hasConfiguredPassword(nextSession.user)
-        ? 'security-setup'
-        : postSetupPage
-    );
+    const needsPasswordSetup =
+      nextSession.user && !hasConfiguredPassword(nextSession.user);
+    if (needsPasswordSetup) {
+      reportDiagnosticEvent('auth.password_setup.required', {
+        authMethod: diagnosticAuthMethod(nextSession.authMethod),
+        route: '/security-setup',
+      });
+    } else {
+      reportDiagnosticEvent('auth.password_setup.not_required', {
+        authMethod: diagnosticAuthMethod(nextSession.authMethod),
+      });
+    }
+    setCurrentPage(needsPasswordSetup ? 'security-setup' : postSetupPage);
     pushToast('success', message);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -432,12 +455,25 @@ export default function App() {
 
   const handleSetUserPassword = async (password: string) => {
     if (!session.user) return;
-    const user = await setUserPassword(session.user, password);
-    const nextSession: AuthSession = { ...session, user };
-    setSession(nextSession);
-    saveAuthSession(nextSession);
-    setRegisteredUserProfile(user);
-    scheduleCloudSync(user, activity);
+    try {
+      const user = await setUserPassword(session.user, password);
+      const nextSession: AuthSession = { ...session, user };
+      setSession(nextSession);
+      saveAuthSession(nextSession);
+      setRegisteredUserProfile(user);
+      scheduleCloudSync(user, activity);
+      reportDiagnosticEvent('auth.password_setup.succeeded', {
+        authMethod: diagnosticAuthMethod(session.authMethod),
+        route: '/security-setup',
+      });
+    } catch (error) {
+      reportDiagnosticEvent('auth.password_setup.failed', {
+        authMethod: diagnosticAuthMethod(session.authMethod),
+        errorName: error instanceof Error ? error.name : 'PasswordSetupError',
+        route: '/security-setup',
+      });
+      throw error;
+    }
   };
 
   const handleLogout = () => {
@@ -699,6 +735,7 @@ export default function App() {
             <MyPage
               key={accountScopeKey}
               user={session.user}
+              authMethod={session.authMethod}
               activity={activity}
               onChangeActivity={handleChangeActivity}
               onUpdateProfile={handleUpdateUserProfile}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   changeUserPassword,
   hasConfiguredPassword,
+  loginWithOtpMock,
   loginWithPasswordMock,
   registerMockUser,
   setUserPassword,
@@ -85,6 +86,9 @@ async function run() {
     { profile: legacyProfile, passwordMock: 'eshragh1404' },
   ]);
   assert.equal(hasConfiguredPassword(legacyProfile), false);
+  const otpSession = loginWithOtpMock('09123456780');
+  assert.equal(otpSession.authMethod, 'otp');
+  assert.equal(otpSession.user && hasConfiguredPassword(otpSession.user), false);
 
   assert.equal(
     parseAppLocation({

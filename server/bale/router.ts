@@ -59,6 +59,14 @@ async function handleUpdate(
   if (!chatId || !senderId || chatId !== senderId) return;
 
   const text = typeof message.text === 'string' ? message.text.trim() : '';
+  if (/^\/id(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) {
+    await sendBaleMessage(chatId, `شناسه گفت‌وگوی شما: ${chatId}`);
+    return;
+  }
+  if (/^\/id(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) {
+    await sendBaleMessage(chatId, `شناسه گفت‌وگوی شما: ${chatId}`);
+    return;
+  }
   if (/^\/stop(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) {
     database.unlinkBaleChat(chatId);
     await sendBaleMessage(chatId, 'اتصال ربات بله لغو شد.');

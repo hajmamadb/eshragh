@@ -86,6 +86,16 @@ async function run() {
     );
 
     await postJson(address.port, `/api/bale/webhook/${webhookSecret}`, {
+      update_id: 5,
+      message: {
+        chat: { id: 987654321, type: 'private' },
+        from: { id: 987654321 },
+        text: '/id',
+      },
+    });
+    assert.equal(sentMessages[1].text, 'شناسه گفت‌وگوی شما: 987654321');
+
+    await postJson(address.port, `/api/bale/webhook/${webhookSecret}`, {
       update_id: 2,
       message: {
         chat: { id: 987654321, type: 'private' },

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeBaleSettingsRepository } from '../server/bale/settings';
 import { closeTsmsSettingsRepository } from '../server/sms/settings';
-import { deliverOtpMessage } from '../server/sms/tsms';
+import { deliverOtpMessage, SmsServiceError } from '../server/sms/tsms';
 
 async function run() {
   const envKeys = [
@@ -51,6 +51,27 @@ async function run() {
     const smsOnly = await deliverOtpMessage('09123456789', 'کد ورود', null);
     assert.deepEqual(smsOnly, { sms: 'sent', bale: 'not_linked' });
     assert.deepEqual(requestedHosts, ['tsms.ir']);
+
+    globalThis.fetch = async (input) => {
+      if (String(input).includes('tsms.ir')) return new Response('-1', { status: 200 });
+      return new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 });
+    };
+    const partialFailure = await deliverOtpMessage(
+      '09123456789',
+      'کد ورود',
+      '987654321'
+    );
+    assert.deepEqual(partialFailure, {
+      sms: 'failed',
+      bale: 'sent',
+      diagnosticCodes: { sms: 'TSMS_CODE_-1' },
+    });
+    await assert.rejects(
+      () => deliverOtpMessage('09123456789', 'کد ورود', null, 'sms'),
+      (error: unknown) =>
+        error instanceof SmsServiceError &&
+        error.diagnosticCode === 'TSMS_CODE_-1'
+    );
 
     console.log('Dual-channel OTP delivery verification passed.');
   } finally {
