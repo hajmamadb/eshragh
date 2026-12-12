@@ -51,12 +51,14 @@ export function clearAuthSession(): void {
   removeStorage(STORAGE_KEYS.AUTH_SESSION);
 }
 
+export type OtpChannelPreference = 'both' | 'sms' | 'bale';
+
 export interface OtpRequestResponse {
   ok: boolean;
   delivery?: 'sent' | 'simulated';
   channels?: {
-    sms: 'sent' | 'simulated' | 'failed';
-    bale: 'sent' | 'failed' | 'not_linked';
+    sms: 'sent' | 'simulated' | 'failed' | 'skipped';
+    bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
   };
   botUrl?: string | null;
   message?: string;
@@ -71,7 +73,11 @@ async function postOtpRequest(path: string, payload: Record<string, string>): Pr
     });
     const data = (await response.json().catch(() => ({}))) as OtpRequestResponse;
     if (!response.ok || !data.ok) {
-      return { ok: false, message: data.message || 'درخواست کد تأیید انجام نشد.' };
+      return {
+        ok: false,
+        message: data.message || 'درخواست کد تأیید انجام نشد.',
+        botUrl: data.botUrl ?? null,
+      };
     }
     return data;
   } catch {
@@ -79,8 +85,14 @@ async function postOtpRequest(path: string, payload: Record<string, string>): Pr
   }
 }
 
-export function requestOtp(phone: string): Promise<OtpRequestResponse> {
-  return postOtpRequest('/api/auth/send-otp', { phone: normalizePhone(phone) });
+export function requestOtp(
+  phone: string,
+  channel: OtpChannelPreference = 'both'
+): Promise<OtpRequestResponse> {
+  return postOtpRequest('/api/auth/send-otp', {
+    phone: normalizePhone(phone),
+    channel,
+  });
 }
 
 export function verifyOtpCode(phone: string, code: string): Promise<OtpRequestResponse> {

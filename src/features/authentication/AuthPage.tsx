@@ -43,6 +43,7 @@ import {
   loginWithForeignUniqueCodeMock,
   loginWithOtpMock,
   loginWithPasswordMock,
+  OtpChannelPreference,
   requestOtp,
   registerMockUser,
   verifyShahkarBackend,
@@ -62,7 +63,7 @@ interface AuthPageProps {
 }
 
 type AuthTab = 'login' | 'register';
-type LoginMode = 'password' | 'otp' | 'forgot';
+type LoginMode = 'password' | 'otp' | 'bale_otp' | 'forgot';
 type RegisterStep = 1 | 2;
 
 export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
@@ -77,6 +78,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginBotUrl, setLoginBotUrl] = useState<string | null>(null);
   const [isRequestingOtp, setIsRequestingOtp] = useState(false);
   const [activeSsoProvider, setActiveSsoProvider] =
     useState<ExternalAuthProvider | null>(null);
@@ -115,9 +117,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     phone: string;
     context: 'login_otp' | 'forgot_password' | 'register';
     simulated: boolean;
+    channel?: OtpChannelPreference;
     channels?: {
-      sms: 'sent' | 'simulated' | 'failed';
-      bale: 'sent' | 'failed' | 'not_linked';
+      sms: 'sent' | 'simulated' | 'failed' | 'skipped';
+      bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
     };
     botUrl?: string | null;
   }>({
@@ -125,6 +128,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     phone: '',
     context: 'login_otp',
     simulated: false,
+    channel: 'both',
   });
 
   const handleNationalityChange = (next: Nationality) => {
@@ -171,9 +175,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     onAuthSuccess(result.session, 'ورود به سامانه اشراق با موفقیت انجام شد.');
   };
 
-  const handleOtpOrForgotSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const sendLoginOtp = async (
+    channel: OtpChannelPreference,
+    context: 'login_otp' | 'forgot_password'
+  ) => {
     setLoginError(null);
+    setLoginBotUrl(null);
     const phoneErr = validateIranianMobile(loginPhone);
     if (phoneErr) {
       setLoginError(phoneErr);
@@ -181,20 +188,31 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     }
     setIsRequestingOtp(true);
     const phone = normalizePhone(loginPhone);
-    const result = await requestOtp(phone);
+    const result = await requestOtp(phone, channel);
     setIsRequestingOtp(false);
     if (!result.ok) {
       setLoginError(result.message || 'ارسال کد تأیید انجام نشد.');
+      if (channel === 'bale' && result.botUrl) {
+        setLoginBotUrl(result.botUrl);
+      }
       return;
     }
     setOtpModal({
       open: true,
       phone,
-      context: loginMode === 'forgot' ? 'forgot_password' : 'login_otp',
+      context,
       simulated: result.delivery === 'simulated',
+      channel,
       channels: result.channels,
       botUrl: result.botUrl,
     });
+  };
+
+  const handleOtpOrForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const channel: OtpChannelPreference =
+      loginMode === 'bale_otp' ? 'bale' : loginMode === 'otp' ? 'sms' : 'both';
+    await sendLoginOtp(channel, loginMode === 'forgot' ? 'forgot_password' : 'login_otp');
   };
 
   const handleRegStep1Continue = async (e: React.FormEvent) => {
@@ -577,10 +595,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                     {loginError && (
                       <div
                         role="alert"
-                        className="flex items-start gap-2 rounded-[12px] border border-status-red/30 bg-ui-red-soft px-3.5 py-2.5 text-xs font-medium text-status-red"
+                        className="flex flex-col gap-2 rounded-[12px] border border-status-red/30 bg-ui-red-soft px-3.5 py-2.5 text-xs font-medium text-status-red"
                       >
-                        <AlertCircle className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>{loginError}</span>
+                        <div className="flex items-start gap-2">
+                          <AlertCircle className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{loginError}</span>
+                        </div>
+                        {loginBotUrl && (
+                          <a
+                            href={loginBotUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-brand-primary px-3 py-1.5 text-xs font-bold text-white"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>بازکردن ربات بله و اتصال شماره</span>
+                          </a>
+                        )}
                       </div>
                     )}
 
@@ -613,11 +644,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                         <div className="grid grid-cols-2 gap-2.5">
                           <button
                             type="button"
+                            disabled={isRequestingOtp}
                             onClick={() => {
-                              setLoginMode('otp');
                               setLoginError(null);
+                              setLoginBotUrl(null);
+                              if (!validateIranianMobile(loginPhone)) {
+                                void sendLoginOtp('sms', 'login_otp');
+                              } else {
+                                setLoginMode('otp');
+                              }
                             }}
-                            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap"
+                            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap disabled:opacity-60"
                           >
                             <Smartphone className="h-4 w-4 shrink-0 text-brand-tertiary" />
                             <span className="truncate">رمز یک‌بارمصرف</span>
@@ -625,11 +662,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
 
                           <button
                             type="button"
-                            onClick={() => setActiveSsoProvider('howzeh_sso')}
-                            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap"
+                            disabled={isRequestingOtp}
+                            onClick={() => {
+                              setLoginError(null);
+                              setLoginBotUrl(null);
+                              if (!validateIranianMobile(loginPhone)) {
+                                void sendLoginOtp('bale', 'login_otp');
+                              } else {
+                                setLoginMode('bale_otp');
+                              }
+                            }}
+                            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap disabled:opacity-60"
                           >
-                            <BookOpen className="h-4 w-4 shrink-0 text-brand-tertiary" />
-                            <span className="truncate">مرکز خدمات حوزه</span>
+                            <Send className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                            <span className="truncate">ورود با بله</span>
                           </button>
 
                           <button
@@ -643,11 +689,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
 
                           <button
                             type="button"
-                            onClick={() => setActiveSsoProvider('eitaa_sso')}
+                            onClick={() => setActiveSsoProvider('howzeh_sso')}
                             className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap"
                           >
-                            <Send className="h-4 w-4 shrink-0 text-brand-tertiary" />
-                            <span className="truncate">ورود با ایتا</span>
+                            <BookOpen className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                            <span className="truncate">مرکز خدمات حوزه</span>
                           </button>
                         </div>
                       </>
@@ -660,18 +706,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                   </form>
                 )}
 
-                {(loginMode === 'otp' || loginMode === 'forgot') && (
+                {(loginMode === 'otp' || loginMode === 'bale_otp' || loginMode === 'forgot') && (
                   <form onSubmit={handleOtpOrForgotSubmit} className="space-y-4">
                     <div>
                       <h2 className="text-base font-bold text-brand-primary">
                         {loginMode === 'forgot'
                           ? 'بازیابی دسترسی با کد تأیید'
-                          : 'ورود با رمز یک‌بارمصرف'}
+                          : loginMode === 'bale_otp'
+                          ? 'ورود با بله'
+                          : 'ورود با رمز یک‌بارمصرف پیامکی'}
                       </h2>
                       <p className="mt-1 text-xs font-normal text-status-gray">
                         {loginMode === 'forgot'
                           ? 'شماره همراه ثبت‌شده خود را وارد کنید تا کد تأیید شش‌رقمی ارسال شود.'
-                          : 'شماره همراه خود را وارد کنید تا بدون نیاز به رمز عبور وارد شوید.'}
+                          : loginMode === 'bale_otp'
+                          ? 'شماره همراه متصل به ربات بله را وارد کنید تا کد ورود در بله برایتان ارسال شود.'
+                          : 'شماره همراه خود را وارد کنید تا کد تأیید از طریق پیامک ارسال شود.'}
                       </p>
                     </div>
 
@@ -715,19 +765,40 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                     {loginError && (
                       <div
                         role="alert"
-                        className="flex items-start gap-2 rounded-[12px] border border-status-red/30 bg-ui-red-soft px-3.5 py-2.5 text-xs font-medium text-status-red"
+                        className="flex flex-col gap-2 rounded-[12px] border border-status-red/30 bg-ui-red-soft px-3.5 py-2.5 text-xs font-medium text-status-red"
                       >
-                        <AlertCircle className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>{loginError}</span>
+                        <div className="flex items-start gap-2">
+                          <AlertCircle className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{loginError}</span>
+                        </div>
+                        {loginBotUrl && (
+                          <a
+                            href={loginBotUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-brand-primary px-3 py-1.5 text-xs font-bold text-white"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>بازکردن ربات بله و اتصال شماره</span>
+                          </a>
+                        )}
                       </div>
                     )}
 
                     <button
                       type="submit"
                       disabled={isRequestingOtp}
-                      className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
+                      className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface disabled:opacity-60"
                     >
-                      <span>دریافت کد تأیید شش‌رقمی</span>
+                      <span>
+                        {isRequestingOtp
+                          ? 'در حال ارسال کد…'
+                          : loginMode === 'bale_otp'
+                          ? 'دریافت کد ورود در بله'
+                          : loginMode === 'otp'
+                          ? 'دریافت کد پیامکی'
+                          : 'دریافت کد تأیید شش‌رقمی'}
+                      </span>
                       <ArrowLeft className="h-4 w-4" />
                     </button>
 
@@ -736,6 +807,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                       onClick={() => {
                         setLoginMode('password');
                         setLoginError(null);
+                        setLoginBotUrl(null);
                       }}
                       className="flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-[12px] border border-ui-border bg-ui-subtle px-4 text-xs font-bold text-brand-primary"
                     >
@@ -1196,6 +1268,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
           open={otpModal.open}
           phone={otpModal.phone}
           simulated={otpModal.simulated}
+          channel={otpModal.channel}
           channels={otpModal.channels}
           botUrl={otpModal.botUrl}
           title={
@@ -1203,7 +1276,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
               ? 'تأیید شماره همراه برای تکمیل ثبت‌نام'
               : otpModal.context === 'forgot_password'
               ? 'تأیید شماره همراه برای بازیابی دسترسی'
-              : 'ورود با رمز یک‌بارمصرف'
+              : otpModal.channel === 'bale'
+              ? 'ورود با بله'
+              : 'ورود با رمز یک‌بارمصرف پیامکی'
           }
           onClose={() => setOtpModal((prev) => ({ ...prev, open: false }))}
           onVerified={handleOtpVerified}

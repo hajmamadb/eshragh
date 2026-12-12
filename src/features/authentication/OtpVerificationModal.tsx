@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { formatPhoneDisplay, toEnglishDigits, toPersianDigits } from '../../lib/normalization';
-import { requestOtp, verifyOtpCode } from '../../services/auth.service';
+import {
+  OtpChannelPreference,
+  requestOtp,
+  verifyOtpCode,
+} from '../../services/auth.service';
 
 interface OtpVerificationModalProps {
   open: boolean;
@@ -9,9 +13,10 @@ interface OtpVerificationModalProps {
   title?: string;
   subtitle?: string;
   simulated?: boolean;
+  channel?: OtpChannelPreference;
   channels?: {
-    sms: 'sent' | 'simulated' | 'failed';
-    bale: 'sent' | 'failed' | 'not_linked';
+    sms: 'sent' | 'simulated' | 'failed' | 'skipped';
+    bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
   };
   botUrl?: string | null;
   onClose: () => void;
@@ -24,6 +29,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   title = 'تأیید شماره تلفن همراه',
   subtitle,
   simulated = false,
+  channel = 'both',
   channels,
   botUrl,
   onClose,
@@ -118,6 +124,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   const deliveryMessage = (() => {
     if (!deliveryChannels) return null;
     const { sms, bale } = deliveryChannels;
+    if (sms === 'sent' && bale === 'skipped') return 'کد ورود از طریق پیامک ارسال شد.';
+    if (sms === 'skipped' && bale === 'sent') return 'کد ورود از طریق ربات بله ارسال شد.';
     if (sms === 'sent' && bale === 'sent') return 'کد ورود از طریق پیامک و ربات بله ارسال شد.';
     if (sms === 'sent' && bale === 'not_linked') {
       return activeBotUrl
@@ -147,7 +155,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   const handleResend = async () => {
     setError(null);
     setIsResending(true);
-    const result = await requestOtp(phone);
+    const result = await requestOtp(phone, channel);
     setIsResending(false);
     if (!result.ok) {
       setError(result.message || 'ارسال دوباره کد انجام نشد.');

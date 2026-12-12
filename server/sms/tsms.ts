@@ -10,19 +10,20 @@ const OTP_RESEND_DELAY_MS = 60 * 1000;
 const otpChallenges = new Map<string, { code: string; expiresAt: number; nextSendAt: number }>();
 
 export type SmsDelivery = 'sent' | 'simulated';
+export type OtpChannelPreference = 'both' | 'sms' | 'bale';
 
 export interface OtpDeliveryResult {
   delivery: SmsDelivery;
   channels: {
-    sms: SmsDelivery | 'failed';
-    bale: 'sent' | 'failed' | 'not_linked';
+    sms: SmsDelivery | 'failed' | 'skipped';
+    bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
   };
   botUrl: string | null;
 }
 
 export interface OtpChannelResults {
-  sms: SmsDelivery | 'failed';
-  bale: 'sent' | 'failed' | 'not_linked';
+  sms: SmsDelivery | 'failed' | 'skipped';
+  bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
 }
 
 export class SmsServiceError extends Error {
@@ -106,15 +107,41 @@ async function sendTextSms(phone: string, message: string): Promise<SmsDelivery>
 export async function deliverOtpMessage(
   phone: string,
   message: string,
-  chatId: string | null
+  chatId: string | null,
+  channel: OtpChannelPreference = 'both'
 ): Promise<OtpChannelResults> {
+  if (channel === 'sms') {
+    const sms = await sendTextSms(phone, message);
+    return { sms, bale: 'skipped' };
+  }
+
+  if (channel === 'bale') {
+    if (!chatId) {
+      throw new SmsServiceError(
+        'این شماره همراه هنوز به ربات بله متصل نیست. ابتدا وارد ربات بله شوید، شروع (Start) را بزنید و شمارهٔ خود را به اشتراک بگذارید.',
+        400
+      );
+    }
+    try {
+      await sendBaleMessage(chatId, message);
+      return { sms: 'skipped', bale: 'sent' };
+    } catch (error) {
+      throw new SmsServiceError(
+        error instanceof BaleBotError
+          ? error.message
+          : 'ارسال کد ورود از طریق ربات بله انجام نشد.',
+        error instanceof BaleBotError ? error.statusCode : 502
+      );
+    }
+  }
+
   const [smsResult, baleResult] = await Promise.allSettled([
     sendTextSms(phone, message),
     chatId ? sendBaleMessage(chatId, message) : Promise.resolve(),
   ]);
-  const sms: SmsDelivery | 'failed' =
+  const sms: OtpChannelResults['sms'] =
     smsResult.status === 'fulfilled' ? smsResult.value : 'failed';
-  const bale: OtpDeliveryResult['channels']['bale'] = !chatId
+  const bale: OtpChannelResults['bale'] = !chatId
     ? 'not_linked'
     : baleResult.status === 'fulfilled'
       ? 'sent'
@@ -138,7 +165,10 @@ export async function deliverOtpMessage(
   return { sms, bale };
 }
 
-export async function sendOtp(phone: string): Promise<OtpDeliveryResult> {
+export async function sendOtp(
+  phone: string,
+  channel: OtpChannelPreference = 'both'
+): Promise<OtpDeliveryResult> {
   const now = Date.now();
   const previous = otpChallenges.get(phone);
   if (previous && previous.nextSendAt > now) {
@@ -149,7 +179,7 @@ export async function sendOtp(phone: string): Promise<OtpDeliveryResult> {
   const template = getBaleSettingsRepository().get().otpMessageTemplate;
   const message = renderOtpMessage(template, code);
   const chatId = getCoreDatabase().getBaleChatId(phone);
-  const channels = await deliverOtpMessage(phone, message, chatId);
+  const channels = await deliverOtpMessage(phone, message, chatId, channel);
   const delivery: SmsDelivery =
     channels.sms === 'sent' || channels.bale === 'sent' ? 'sent' : 'simulated';
   otpChallenges.set(phone, {

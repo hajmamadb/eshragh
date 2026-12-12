@@ -26,7 +26,13 @@ import { getRoleSkillsRepository } from './server/role-skills/database';
 import { createRoleSkillsRouter } from './server/role-skills/router';
 import { createStateRouter } from './server/state/router';
 import { createTsmsAdminRouter } from './server/sms/router';
-import { sendOtp, SmsServiceError, verifyOtp } from './server/sms/tsms';
+import { getBaleBotUrl } from './server/bale/client';
+import {
+  OtpChannelPreference,
+  sendOtp,
+  SmsServiceError,
+  verifyOtp,
+} from './server/sms/tsms';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,14 +56,19 @@ app.post('/api/auth/send-otp', async (req, res) => {
     return;
   }
 
+  const rawChannel = String(req.body?.channel || 'both').trim().toLowerCase();
+  const channel: OtpChannelPreference =
+    rawChannel === 'sms' || rawChannel === 'bale' ? rawChannel : 'both';
+
   try {
-    const delivery = await sendOtp(phone);
+    const delivery = await sendOtp(phone, channel);
     res.json({ ok: true, ...delivery });
   } catch (error) {
     const statusCode = error instanceof SmsServiceError ? error.statusCode : 502;
     res.status(statusCode).json({
       ok: false,
       message: error instanceof Error ? error.message : 'ارسال کد تأیید انجام نشد.',
+      botUrl: getBaleBotUrl(),
     });
   }
 });
