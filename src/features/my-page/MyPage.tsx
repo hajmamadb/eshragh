@@ -88,8 +88,7 @@ interface StoredSocialProfile {
 }
 
 type ProfileScreenView = 'profile' | 'edit_profile' | 'settings';
-type ProfileTabKey = 'activities' | 'about';
-type ActivityLayoutMode = 'grid' | 'cards';
+type ProfileTabKey = 'grid' | 'details';
 
 const SYNERGY_TOPICS = [
   'تولید و انتشار پویش رسانه‌ای مشترک',
@@ -239,8 +238,7 @@ export const MyPage: React.FC<MyPageProps> = ({
 
   // Figma 3-screen state: main Profile, Edit Profile, and Settings
   const [screenView, setScreenView] = useState<ProfileScreenView>('profile');
-  const [activeTab, setActiveTab] = useState<ProfileTabKey>('activities');
-  const [activityLayout, setActivityLayout] = useState<ActivityLayoutMode>('grid');
+  const [activeTab, setActiveTab] = useState<ProfileTabKey>('grid');
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [selectedRoleSkill, setSelectedRoleSkill] = useState<ResolvedUserRoleSkill | null>(
@@ -1245,285 +1243,12 @@ export const MyPage: React.FC<MyPageProps> = ({
           </div>
         </div>
 
-        {/* Horizontal 2-Tab Switcher over Full-Width Hairline Divider (Figma Style) */}
-        <div className="mt-6 border-b border-[#E6E7EE] px-5">
-          <div className="grid grid-cols-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('activities')}
-              className={`relative pb-2.5 text-center text-[13px] transition-colors ${
-                activeTab === 'activities'
-                  ? 'font-extrabold text-[#242760]'
-                  : 'font-semibold text-[#8E93A4] hover:text-[#242760]/75'
-              }`}
-            >
-              <span>فعالیت‌ها</span>
-              {activeTab === 'activities' && (
-                <span className="absolute bottom-0 left-1/2 h-[2.5px] w-16 -translate-x-1/2 rounded-full bg-[#242760]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('about')}
-              className={`relative pb-2.5 text-center text-[13px] transition-colors ${
-                activeTab === 'about'
-                  ? 'font-extrabold text-[#242760]'
-                  : 'font-semibold text-[#8E93A4] hover:text-[#242760]/75'
-              }`}
-            >
-              <span>مهارت‌ها و پیوندها</span>
-              {activeTab === 'about' && (
-                <span className="absolute bottom-0 left-1/2 h-[2.5px] w-24 -translate-x-1/2 rounded-full bg-[#242760]" />
-              )}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* =====================================================================
-          TAB 1: ACTIVITIES GALLERY (3-Column Figma Photo Grid + Card List Toggle)
-         ===================================================================== */}
-      {activeTab === 'activities' && (
-        <section aria-label="فعالیت‌های صفحه من" className="px-4 pt-4 space-y-3.5">
-          {activity.profileCards.length === 0 ? (
-            <div className="rounded-[14px] bg-[#F4F4F7] p-6 text-center space-y-2.5">
-              <Sparkles className="mx-auto h-7 w-7 text-[#242760]" />
-              <div className="text-sm font-bold text-[#242760]">
-                هنوز کارت فعالیتی در صفحه شما منتشر نشده است
-              </div>
-              <p className="text-xs leading-6 text-[#6C7182]">
-                از دکمه «افزودن فعالیت» لینک‌ها و پیوست‌های رسانه‌ای خود را ثبت کنید تا در گالری
-                فعالیت‌های صفحه شما نمایش داده شود.
-              </p>
-              <button
-                type="button"
-                onClick={onNavigateToAddActivity}
-                className="mt-1 inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-4 text-xs font-bold text-white"
-              >
-                <Plus className="h-4 w-4" />
-                <span>ثبت اولین فعالیت</span>
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* Subtle View Switcher (3-Col Figma Grid vs Detailed Cards) */}
-              <div className="flex items-center justify-between gap-2 px-0.5">
-                <span className="text-[11px] font-semibold text-[#757B8C]">
-                  {toPersianDigits(activity.profileCards.length)} فعالیت منتشرشده · برای جزئیات لمس کنید
-                </span>
-                <div className="inline-flex rounded-[9px] bg-[#F4F4F7] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setActivityLayout('grid')}
-                    aria-label="نمای شبکه‌ای ۳ ستونه"
-                    title="نمای شبکه‌ای"
-                    className={`flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors ${
-                      activityLayout === 'grid'
-                        ? 'bg-white text-[#242760] shadow-xs'
-                        : 'text-[#8E93A4]'
-                    }`}
-                  >
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActivityLayout('cards')}
-                    aria-label="نمای کارتی کامل"
-                    title="نمای کارتی کامل"
-                    className={`flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors ${
-                      activityLayout === 'cards'
-                        ? 'bg-white text-[#242760] shadow-xs'
-                        : 'text-[#8E93A4]'
-                    }`}
-                  >
-                    <List className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {activityLayout === 'grid' ? (
-                /* 3-Column Rounded Visual Grid matching Figma Photos Grid */
-                <div className="grid grid-cols-3 gap-2">
-                  {activity.profileCards.map((card, idx) => {
-                    const grad =
-                      COVER_FALLBACK_GRADIENTS[idx % COVER_FALLBACK_GRADIENTS.length];
-                    const firstPlatform = card.environments[0]?.platform;
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedCardId(card.id);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="group relative aspect-[3/3.6] w-full overflow-hidden rounded-[12px] bg-[#F4F4F7] text-start shadow-xs ring-1 ring-black/5 transition-transform active:scale-[0.98]"
-                      >
-                        {card.coverImageDataUrl ? (
-                          <img
-                            src={card.coverImageDataUrl}
-                            alt={card.title}
-                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                          />
-                        ) : (
-                          <div
-                            className={`flex h-full w-full flex-col justify-between bg-gradient-to-br ${grad} p-2.5 text-white`}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 backdrop-blur-xs">
-                                {firstPlatform ? (
-                                  renderPlatformIcon(firstPlatform, 'h-3.5 w-3.5 text-white')
-                                ) : (
-                                  <Sparkles className="h-3.5 w-3.5 text-white" />
-                                )}
-                              </span>
-                              <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] font-bold tabular-nums">
-                                {toPersianDigits(card.environments.length)} محیط
-                              </span>
-                            </div>
-                            <div>
-                              <div className="line-clamp-2 text-[11px] font-extrabold leading-4">
-                                {card.title}
-                              </div>
-                              <div className="mt-1 line-clamp-1 text-[9px] text-white/80">
-                                {card.detectedRole || card.roleHint || 'فعالیت رسانه‌ای'}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        {card.coverImageDataUrl && (
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent p-2 pt-6">
-                            <div className="line-clamp-2 text-[10px] font-bold leading-3.5 text-white">
-                              {card.title}
-                            </div>
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-
-                  {/* Quick + Add Activity Tile inside the 3-column grid */}
-                  <button
-                    type="button"
-                    onClick={onNavigateToAddActivity}
-                    className="flex aspect-[3/3.6] w-full flex-col items-center justify-center gap-1.5 rounded-[12px] border border-dashed border-[#242760]/30 bg-[#F4F4F7] p-2 text-center text-[#242760] hover:bg-[#ECEEF6] transition-colors"
-                  >
-                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#242760] text-white shadow-xs">
-                      <Plus className="h-5 w-5" />
-                    </span>
-                    <span className="text-[10px] font-bold">فعالیت جدید</span>
-                  </button>
-                </div>
-              ) : (
-                /* Detailed Activity Cards List View */
-                <div className="space-y-3">
-                  {activity.profileCards.map((card) => {
-                    const cardRoles =
-                      card.detectedRoles && card.detectedRoles.length > 0
-                        ? card.detectedRoles
-                        : [card.detectedRole || card.roleHint || 'کنشگر رسانه‌ای'];
-
-                    return (
-                      <article
-                        key={card.id}
-                        onClick={() => {
-                          setSelectedCardId(card.id);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedCardId(card.id);
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          }
-                        }}
-                        className="cursor-pointer rounded-[14px] border border-[#E6E7EE] bg-white p-3.5 space-y-3 hover:border-[#242760]/40 transition-colors"
-                      >
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#757B8C] tabular-nums">
-                            <span>
-                              {card.source === 'ai_approved'
-                                ? 'تأییدشده از پیشنهاد هوشمند'
-                                : 'تکمیل و منتشرشده توسط کاربر'}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              {toPersianDigits(cardRoles.length)} نقش ·{' '}
-                              {toPersianDigits(card.detectedSkills.length)} مهارت ·{' '}
-                              {toPersianDigits(card.environments.length)} محیط
-                            </span>
-                          </div>
-                          <h4 className="text-[14px] font-bold text-[#242760] leading-6">
-                            {card.title}
-                          </h4>
-                        </div>
-
-                        {card.coverImageDataUrl && (
-                          <ActivityCoverPreview
-                            src={card.coverImageDataUrl}
-                            title={card.title}
-                            heightClassName="h-40"
-                            onZoom={(src, title) => setLightboxImage({ src, title })}
-                          />
-                        )}
-
-                        <p className="text-xs font-normal text-[#2D3142] leading-6 line-clamp-3">
-                          {card.summary}
-                        </p>
-
-                        <ActivityCardSpecs card={card} showSkillsInline />
-
-                        {card.environments.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                            {card.environments.map((env) => (
-                              <a
-                                key={env.id}
-                                href={env.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex min-h-[30px] items-center gap-1.5 font-medium text-[#242760] hover:underline"
-                              >
-                                {renderPlatformIcon(
-                                  env.platform,
-                                  'h-3.5 w-3.5 text-brand-tertiary shrink-0'
-                                )}
-                                <span className="font-bold">{env.platformLabel}</span>
-                                <bdi dir="ltr" className="max-w-[130px] truncate text-[#757B8C]">
-                                  {env.handleOrDomain}
-                                </bdi>
-                                <ExternalLink className="h-3 w-3 shrink-0 text-[#757B8C]" />
-                              </a>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between gap-2 border-t border-[#ECEEF4] pt-2.5 text-xs">
-                          <span className="inline-flex items-center gap-1.5 font-bold text-[#242760]">
-                            <Edit3 className="h-3.5 w-3.5" />
-                            <span>مشاهده جزئیات کامل و ویرایش</span>
-                          </span>
-                          <ChevronLeft className="h-4 w-4 text-[#242760] shrink-0" />
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-        </section>
-      )}
-
-      {/* =====================================================================
-          TAB 2: ROLE-SKILLS, LINKS, GROUPS, INTERACTIONS & GROWTH CHART
-         ===================================================================== */}
-      {activeTab === 'about' && (
-        <section aria-label="مهارت‌ها و پیوندهای صفحه من" className="px-4 pt-4 space-y-4">
-          {/* Quick Interactive Social Actions Bar (Soft Figma Grouped Surface) */}
+        {/* Profile Actions, Role-Skills, Primary Environment & Groups (Directly below stats & CTAs) */}
+        <section
+          aria-label="مهارت‌ها و پیوندهای صفحه من"
+          className="mt-5 px-4 space-y-3"
+        >
+          {/* Quick Interactive Social Actions Bar */}
           <div className="grid grid-cols-4 gap-2">
             <button
               type="button"
@@ -1754,41 +1479,274 @@ export const MyPage: React.FC<MyPageProps> = ({
               </div>
             )}
           </div>
-
-          {/* Metrics Growth Chart if available */}
-          {(() => {
-            const trackedEnvs = activity.profileCards.flatMap((card) =>
-              card.environments
-                .map((env) => {
-                  const m = env.metrics || card.channelMetrics;
-                  const history = getNormalizedMetricsHistory(m, env.id);
-                  return history.length > 0 ? { env, history } : null;
-                })
-                .filter(
-                  (
-                    x
-                  ): x is {
-                    env: (typeof card.environments)[number];
-                    history: ReturnType<typeof getNormalizedMetricsHistory>;
-                  } => Boolean(x)
-                )
-            );
-            if (trackedEnvs.length === 0) return null;
-            return (
-              <div className="space-y-2.5">
-                {trackedEnvs.slice(0, 2).map(({ env, history }) => (
-                  <MetricsGrowthChart
-                    key={env.id}
-                    history={history}
-                    title={`روند رشد ${env.title}`}
-                    compact
-                  />
-                ))}
-              </div>
-            );
-          })()}
         </section>
-      )}
+
+        {/* Horizontal 2-Tab Switcher over Full-Width Hairline Divider (Figma Style) */}
+        <div className="mt-5 border-b border-[#E6E7EE] px-5">
+          <div className="grid grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('grid')}
+              className={`relative inline-flex items-center justify-center gap-1.5 pb-2.5 text-center text-[13px] transition-colors ${
+                activeTab === 'grid'
+                  ? 'font-extrabold text-[#242760]'
+                  : 'font-semibold text-[#8E93A4] hover:text-[#242760]/75'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span>فعالیت‌ها</span>
+              {activeTab === 'grid' && (
+                <span className="absolute bottom-0 left-1/2 h-[2.5px] w-20 -translate-x-1/2 rounded-full bg-[#242760]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('details')}
+              className={`relative inline-flex items-center justify-center gap-1.5 pb-2.5 text-center text-[13px] transition-colors ${
+                activeTab === 'details'
+                  ? 'font-extrabold text-[#242760]'
+                  : 'font-semibold text-[#8E93A4] hover:text-[#242760]/75'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              <span>نمای کامل و آمار</span>
+              {activeTab === 'details' && (
+                <span className="absolute bottom-0 left-1/2 h-[2.5px] w-24 -translate-x-1/2 rounded-full bg-[#242760]" />
+              )}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* =====================================================================
+          ACTIVITIES GALLERY & DETAILED VIEW WITH GROWTH CHARTS
+         ===================================================================== */}
+      <section aria-label="فعالیت‌های صفحه من" className="px-4 pt-4 space-y-3.5">
+        {activity.profileCards.length === 0 ? (
+          <div className="rounded-[14px] bg-[#F4F4F7] p-6 text-center space-y-2.5">
+            <Sparkles className="mx-auto h-7 w-7 text-[#242760]" />
+            <div className="text-sm font-bold text-[#242760]">
+              هنوز کارت فعالیتی در صفحه شما منتشر نشده است
+            </div>
+            <p className="text-xs leading-6 text-[#6C7182]">
+              از دکمه «افزودن فعالیت» لینک‌ها و پیوست‌های رسانه‌ای خود را ثبت کنید تا در گالری
+              فعالیت‌های صفحه شما نمایش داده شود.
+            </p>
+            <button
+              type="button"
+              onClick={onNavigateToAddActivity}
+              className="mt-1 inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-4 text-xs font-bold text-white"
+            >
+              <Plus className="h-4 w-4" />
+              <span>ثبت اولین فعالیت</span>
+            </button>
+          </div>
+        ) : activeTab === 'grid' ? (
+          /* 3-Column Rounded Visual Grid matching Figma Photos Grid */
+          <div className="grid grid-cols-3 gap-2">
+            {activity.profileCards.map((card, idx) => {
+              const grad = COVER_FALLBACK_GRADIENTS[idx % COVER_FALLBACK_GRADIENTS.length];
+              const firstPlatform = card.environments[0]?.platform;
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCardId(card.id);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="group relative aspect-[3/3.6] w-full overflow-hidden rounded-[12px] bg-[#F4F4F7] text-start shadow-xs ring-1 ring-black/5 transition-transform active:scale-[0.98]"
+                >
+                  {card.coverImageDataUrl ? (
+                    <img
+                      src={card.coverImageDataUrl}
+                      alt={card.title}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div
+                      className={`flex h-full w-full flex-col justify-between bg-gradient-to-br ${grad} p-2.5 text-white`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 backdrop-blur-xs">
+                          {firstPlatform ? (
+                            renderPlatformIcon(firstPlatform, 'h-3.5 w-3.5 text-white')
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5 text-white" />
+                          )}
+                        </span>
+                        <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] font-bold tabular-nums">
+                          {toPersianDigits(card.environments.length)} محیط
+                        </span>
+                      </div>
+                      <div>
+                        <div className="line-clamp-2 text-[11px] font-extrabold leading-4">
+                          {card.title}
+                        </div>
+                        <div className="mt-1 line-clamp-1 text-[9px] text-white/80">
+                          {card.detectedRole || card.roleHint || 'فعالیت رسانه‌ای'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {card.coverImageDataUrl && (
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent p-2 pt-6">
+                      <div className="line-clamp-2 text-[10px] font-bold leading-3.5 text-white">
+                        {card.title}
+                      </div>
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+
+            {/* Quick + Add Activity Tile inside the 3-column grid */}
+            <button
+              type="button"
+              onClick={onNavigateToAddActivity}
+              className="flex aspect-[3/3.6] w-full flex-col items-center justify-center gap-1.5 rounded-[12px] border border-dashed border-[#242760]/30 bg-[#F4F4F7] p-2 text-center text-[#242760] hover:bg-[#ECEEF6] transition-colors"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#242760] text-white shadow-xs">
+                <Plus className="h-5 w-5" />
+              </span>
+              <span className="text-[10px] font-bold">فعالیت جدید</span>
+            </button>
+          </div>
+        ) : (
+          /* Detailed Activity Cards + Metrics Growth Charts */
+          <div className="space-y-3.5">
+            {(() => {
+              const trackedEnvs = activity.profileCards.flatMap((card) =>
+                card.environments
+                  .map((env) => {
+                    const m = env.metrics || card.channelMetrics;
+                    const history = getNormalizedMetricsHistory(m, env.id);
+                    return history.length > 0 ? { env, history } : null;
+                  })
+                  .filter(
+                    (
+                      x
+                    ): x is {
+                      env: (typeof card.environments)[number];
+                      history: ReturnType<typeof getNormalizedMetricsHistory>;
+                    } => Boolean(x)
+                  )
+              );
+              if (trackedEnvs.length === 0) return null;
+              return (
+                <div className="space-y-2.5">
+                  {trackedEnvs.slice(0, 2).map(({ env, history }) => (
+                    <MetricsGrowthChart
+                      key={env.id}
+                      history={history}
+                      title={`روند رشد ${env.title}`}
+                      compact
+                    />
+                  ))}
+                </div>
+              );
+            })()}
+
+            <div className="space-y-3">
+              {activity.profileCards.map((card) => {
+                const cardRoles =
+                  card.detectedRoles && card.detectedRoles.length > 0
+                    ? card.detectedRoles
+                    : [card.detectedRole || card.roleHint || 'کنشگر رسانه‌ای'];
+
+                return (
+                  <article
+                    key={card.id}
+                    onClick={() => {
+                      setSelectedCardId(card.id);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedCardId(card.id);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className="cursor-pointer rounded-[14px] border border-[#E6E7EE] bg-white p-3.5 space-y-3 hover:border-[#242760]/40 transition-colors"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#757B8C] tabular-nums">
+                        <span>
+                          {card.source === 'ai_approved'
+                            ? 'تأییدشده از پیشنهاد هوشمند'
+                            : 'تکمیل و منتشرشده توسط کاربر'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {toPersianDigits(cardRoles.length)} نقش ·{' '}
+                          {toPersianDigits(card.detectedSkills.length)} مهارت ·{' '}
+                          {toPersianDigits(card.environments.length)} محیط
+                        </span>
+                      </div>
+                      <h4 className="text-[14px] font-bold text-[#242760] leading-6">
+                        {card.title}
+                      </h4>
+                    </div>
+
+                    {card.coverImageDataUrl && (
+                      <ActivityCoverPreview
+                        src={card.coverImageDataUrl}
+                        title={card.title}
+                        heightClassName="h-40"
+                        onZoom={(src, title) => setLightboxImage({ src, title })}
+                      />
+                    )}
+
+                    <p className="text-xs font-normal text-[#2D3142] leading-6 line-clamp-3">
+                      {card.summary}
+                    </p>
+
+                    <ActivityCardSpecs card={card} showSkillsInline />
+
+                    {card.environments.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                        {card.environments.map((env) => (
+                          <a
+                            key={env.id}
+                            href={env.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex min-h-[30px] items-center gap-1.5 font-medium text-[#242760] hover:underline"
+                          >
+                            {renderPlatformIcon(
+                              env.platform,
+                              'h-3.5 w-3.5 text-brand-tertiary shrink-0'
+                            )}
+                            <span className="font-bold">{env.platformLabel}</span>
+                            <bdi dir="ltr" className="max-w-[130px] truncate text-[#757B8C]">
+                              {env.handleOrDomain}
+                            </bdi>
+                            <ExternalLink className="h-3 w-3 shrink-0 text-[#757B8C]" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 border-t border-[#ECEEF4] pt-2.5 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#242760]">
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>مشاهده جزئیات کامل و ویرایش</span>
+                      </span>
+                      <ChevronLeft className="h-4 w-4 text-[#242760] shrink-0" />
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* =====================================================================
           INTERACTIVE MODALS (DM, SYNERGY, REPORT)
