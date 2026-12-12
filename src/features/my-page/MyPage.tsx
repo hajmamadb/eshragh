@@ -51,6 +51,7 @@ import {
   writeScopedStorage,
 } from '../../lib/storage';
 import { loadAdminReviewStore } from '../../services/admin.service';
+import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
   resolveUserRoleSkills,
   useRoleSkillsCatalog,
@@ -261,11 +262,22 @@ export const MyPage: React.FC<MyPageProps> = ({
 
   const [activeSheet, setActiveSheet] = useState<null | 'dm' | 'synergy' | 'report'>(null);
 
+  const synergyTopics = getReferenceCatalogList<string>('synergy_topics', SYNERGY_TOPICS);
+  const reportReasons = getReferenceCatalogList<string>('report_reasons', REPORT_REASONS);
+  const quickGroupSuggestions = getReferenceCatalogList<string>(
+    'quick_groups_suggestions',
+    QUICK_GROUPS_SUGGESTIONS
+  );
+
   // Modal form states
   const [dmInput, setDmInput] = useState('');
-  const [selectedSynergyTopic, setSelectedSynergyTopic] = useState(SYNERGY_TOPICS[0]);
+  const [selectedSynergyTopic, setSelectedSynergyTopic] = useState(
+    synergyTopics[0] || SYNERGY_TOPICS[0]
+  );
   const [synergyNote, setSynergyNote] = useState('');
-  const [selectedReportReason, setSelectedReportReason] = useState(REPORT_REASONS[0]);
+  const [selectedReportReason, setSelectedReportReason] = useState(
+    reportReasons[0] || REPORT_REASONS[0]
+  );
   const [reportNote, setReportNote] = useState('');
 
   // Edit Profile screen states
@@ -753,7 +765,7 @@ export const MyPage: React.FC<MyPageProps> = ({
               عضویت در گروه‌ها و تشکل‌ها
             </label>
             <div className="flex flex-wrap gap-1.5">
-              {QUICK_GROUPS_SUGGESTIONS.map((grp) => {
+              {quickGroupSuggestions.map((grp) => {
                 const active = editGroups.includes(grp);
                 return (
                   <button
@@ -1782,7 +1794,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                 <div className="text-xs font-bold text-[#242760]">
                   محور هم‌افزایی را انتخاب کنید
                 </div>
-                {SYNERGY_TOPICS.map((topic) => {
+                {synergyTopics.map((topic) => {
                   const selected = selectedSynergyTopic === topic;
                   return (
                     <button
@@ -1853,7 +1865,7 @@ export const MyPage: React.FC<MyPageProps> = ({
             <form onSubmit={handleSendReport} className="p-4 space-y-4">
               <div className="space-y-2">
                 <div className="text-xs font-bold text-[#242760]">علت گزارش را انتخاب کنید</div>
-                {REPORT_REASONS.map((reason) => {
+                {reportReasons.map((reason) => {
                   const selected = selectedReportReason === reason;
                   return (
                     <button

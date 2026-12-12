@@ -26,7 +26,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { COMMUNITY_EXPLORE_ACTIVITIES } from '../../data/explore-activities';
 import { toPersianDigits } from '../../lib/normalization';
 import {
   getAccountScopeKey,
@@ -253,18 +252,6 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
           isVerified: (firstCard?.environments || []).some(
             (e) => e.verificationStatus === 'verified'
           ),
-        });
-      }
-    }
-    for (const item of COMMUNITY_EXPLORE_ACTIVITIES) {
-      if (!map.has(item.ownerUsername)) {
-        map.set(item.ownerUsername, {
-          username: item.ownerUsername,
-          fullName: item.ownerFullName,
-          initials: item.ownerInitials,
-          subtitle: `${item.card.detectedRole} · ${item.ownerCity}`,
-          groupName: item.ownerGroup,
-          isVerified: item.card.environments.some((e) => e.verificationStatus === 'verified'),
         });
       }
     }

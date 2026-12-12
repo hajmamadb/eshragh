@@ -23,7 +23,6 @@ import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPre
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
 import { EXPERIENCE_OPTIONS, PARTICIPATION_OPTIONS } from '../../data/activity-catalog';
 import {
-  COMMUNITY_EXPLORE_ACTIVITIES,
   EXPLORE_FILTERS,
   ExploreActivityItem,
   ExploreComment,
@@ -329,7 +328,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       }
     }
 
-    return [...ownItems, ...dbOtherItems, ...COMMUNITY_EXPLORE_ACTIVITIES];
+    return [...ownItems, ...dbOtherItems];
   }, [
     activity.profileCards,
     user,

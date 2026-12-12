@@ -4,6 +4,10 @@ import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import { APP_PAGES_CATALOG, AppPageDefinition } from '../../src/lib/routes';
 import {
+  INITIAL_GROUPS_REGISTRY,
+  INITIAL_REFERENCE_CATALOGS,
+} from './catalog-seed';
+import {
   DatabaseTableOverview,
   FeedbackAttachmentRecord,
   FeedbackCreatePayload,
@@ -117,6 +121,8 @@ export class EshraghCoreDatabase {
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.initSchema();
     this.syncPagesRegistry();
+    this.seedReferenceCatalogsIfEmpty();
+    this.seedGroupsRegistryIfEmpty();
   }
 
   private initSchema(): void {
@@ -282,6 +288,35 @@ export class EshraghCoreDatabase {
       CREATE TABLE IF NOT EXISTS global_app_state (
         state_key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS reference_catalogs (
+        catalog_key TEXT PRIMARY KEY,
+        title_fa TEXT NOT NULL,
+        items_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS groups_registry (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        handle TEXT NOT NULL,
+        entity_kind TEXT NOT NULL DEFAULT 'group',
+        type_label TEXT NOT NULL DEFAULT 'گروه کنشگری رسانه‌ای',
+        initials TEXT NOT NULL DEFAULT 'گر',
+        tagline TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        province TEXT NOT NULL DEFAULT 'سراسری',
+        city TEXT NOT NULL DEFAULT 'سراسری',
+        established_year TEXT NOT NULL DEFAULT '۱۴۰۴',
+        verified INTEGER NOT NULL DEFAULT 0,
+        focus_areas_json TEXT NOT NULL DEFAULT '[]',
+        official_channels_json TEXT NOT NULL DEFAULT '[]',
+        initiatives_json TEXT NOT NULL DEFAULT '[]',
+        header_data_url TEXT,
+        avatar_data_url TEXT,
+        created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
     `);
@@ -1515,6 +1550,322 @@ export class EshraghCoreDatabase {
     }
 
     return feed;
+  }
+
+  private seedReferenceCatalogsIfEmpty(): void {
+    const now = new Date().toISOString();
+    const stmt = this.db.prepare(`
+      INSERT OR IGNORE INTO reference_catalogs (catalog_key, title_fa, items_json, updated_at)
+      VALUES (?, ?, ?, ?)
+    `);
+    for (const cat of INITIAL_REFERENCE_CATALOGS) {
+      stmt.run(cat.key, cat.titleFa, JSON.stringify(cat.items), now);
+    }
+  }
+
+  private seedGroupsRegistryIfEmpty(): void {
+    const now = new Date().toISOString();
+    const stmt = this.db.prepare(`
+      INSERT OR IGNORE INTO groups_registry (
+        id, name, handle, entity_kind, type_label, initials, tagline, description,
+        province, city, established_year, verified, focus_areas_json,
+        official_channels_json, initiatives_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const g of INITIAL_GROUPS_REGISTRY) {
+      stmt.run(
+        g.id,
+        g.name,
+        g.handle,
+        g.entityKind,
+        g.typeLabel,
+        g.initials,
+        g.tagline,
+        g.description,
+        g.province,
+        g.city,
+        g.establishedYear,
+        g.verified ? 1 : 0,
+        JSON.stringify(g.focusAreas),
+        JSON.stringify(g.officialChannels),
+        JSON.stringify(g.initiatives),
+        now,
+        now
+      );
+    }
+  }
+
+  public getAllReferenceCatalogs(): Record<string, unknown> {
+    const rows = this.db
+      .prepare('SELECT catalog_key, items_json FROM reference_catalogs ORDER BY catalog_key ASC')
+      .all() as Array<{ catalog_key: string; items_json: string }>;
+    const out: Record<string, unknown> = {};
+    for (const row of rows) {
+      out[row.catalog_key] = this.safeJsonParse(row.items_json) ?? [];
+    }
+    return out;
+  }
+
+  public getReferenceCatalog(key: string): { key: string; titleFa: string; items: unknown; updatedAt: string } | null {
+    const row = this.db
+      .prepare('SELECT catalog_key, title_fa, items_json, updated_at FROM reference_catalogs WHERE catalog_key = ?')
+      .get(key) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      key: String(row.catalog_key),
+      titleFa: String(row.title_fa || ''),
+      items: this.safeJsonParse(row.items_json) ?? [],
+      updatedAt: String(row.updated_at || ''),
+    };
+  }
+
+  public upsertReferenceCatalog(key: string, titleFa: string, items: unknown): void {
+    const cleanKey = String(key || '').trim().slice(0, 80);
+    if (!cleanKey) return;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO reference_catalogs (catalog_key, title_fa, items_json, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(catalog_key) DO UPDATE SET
+           title_fa = CASE WHEN excluded.title_fa != '' THEN excluded.title_fa ELSE reference_catalogs.title_fa END,
+           items_json = excluded.items_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(cleanKey, String(titleFa || cleanKey).slice(0, 140), JSON.stringify(items ?? []), now);
+  }
+
+  private normalizeGroupNameKey(name: string): string {
+    return String(name || '')
+      .replace(/ي/g, 'ی')
+      .replace(/ك/g, 'ک')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private computeRealMembersForGroup(groupName: string): {
+    members: Array<{
+      username: string;
+      fullName: string;
+      initials: string;
+      role: string;
+      city: string;
+      isCommunityProfile: boolean;
+    }>;
+    relatedActivities: Array<Record<string, unknown>>;
+  } {
+    const normTarget = this.normalizeGroupNameKey(groupName);
+    const rows = this.db
+      .prepare(
+        `SELECT account_scope_key, user_id, phone, profile_json, activity_json, social_profile_json
+         FROM user_accounts_state
+         ORDER BY updated_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const members: Array<{
+      username: string;
+      fullName: string;
+      initials: string;
+      role: string;
+      city: string;
+      isCommunityProfile: boolean;
+    }> = [];
+    const relatedActivities: Array<Record<string, unknown>> = [];
+
+    for (const r of rows) {
+      const social = this.safeJsonParse<Record<string, unknown>>(r.social_profile_json);
+      const groups = Array.isArray(social?.groups)
+        ? (social.groups as unknown[]).filter((g): g is string => typeof g === 'string')
+        : [];
+      const belongs = groups.some((g) => this.normalizeGroupNameKey(g) === normTarget);
+      if (!belongs) continue;
+
+      const profile = this.safeJsonParse<Record<string, unknown>>(r.profile_json) || {};
+      const activity = this.safeJsonParse<Record<string, unknown>>(r.activity_json);
+      const cards = Array.isArray(activity?.profileCards)
+        ? (activity.profileCards as Array<Record<string, unknown>>)
+        : [];
+
+      const firstName = String(profile.firstName || '').trim();
+      const lastName = String(profile.lastName || '').trim();
+      const fullName = `${firstName} ${lastName}`.trim() || 'کنشگر اشراق';
+      const initials = `${firstName[0] || ''}${lastName[0] || ''}`.trim() || 'ا';
+      const phoneStr = String(profile.phone || r.phone || '');
+      const username =
+        String(social?.username || '').trim() || `eshragh_${phoneStr.slice(-4) || '1404'}`;
+      const province = String(profile.province || '').trim() || 'ثبت نشده';
+      const primaryRole = String(cards[0]?.detectedRole || 'کنشگر رسانه‌ای');
+
+      members.push({
+        username,
+        fullName,
+        initials,
+        role: primaryRole,
+        city: province,
+        isCommunityProfile: true,
+      });
+
+      for (const card of cards) {
+        relatedActivities.push({
+          id: `db-${String(profile.id || r.user_id)}-${String(card.id || '')}`,
+          ownerFullName: fullName,
+          ownerUsername: username,
+          ownerInitials: initials,
+          ownerProvince: province,
+          ownerCity: province,
+          ownerGroup: groupName,
+          followersCount: typeof social?.followersCount === 'number' ? social.followersCount : 0,
+          filterGroups: ['content_tabyin'],
+          synergyRequesters: [],
+          initialComments: [],
+          initialRating: 0,
+          initialRatingsCount: 0,
+          card,
+        });
+      }
+    }
+
+    return { members, relatedActivities };
+  }
+
+  private rowToGroupProfile(row: Record<string, unknown>): Record<string, unknown> {
+    const name = String(row.name || '');
+    const { members, relatedActivities } = this.computeRealMembersForGroup(name);
+    const initiatives = (this.safeJsonParse<unknown[]>(row.initiatives_json) || []) as Array<
+      Record<string, unknown>
+    >;
+    const firstMember = members[0];
+
+    return {
+      id: String(row.id || ''),
+      name,
+      handle: String(row.handle || 'eshragh_group'),
+      entityKind: String(row.entity_kind) === 'official_org' ? 'official_org' : 'group',
+      typeLabel: String(row.type_label || 'گروه کنشگری رسانه‌ای'),
+      initials: String(row.initials || 'گر'),
+      tagline: String(row.tagline || ''),
+      description: String(row.description || ''),
+      province: String(row.province || 'سراسری'),
+      city: String(row.city || 'سراسری'),
+      establishedYear: String(row.established_year || '۱۴۰۴'),
+      verified: Number(row.verified) === 1,
+      membersCount: members.length,
+      activeProjectsCount: initiatives.length,
+      coordinator: firstMember
+        ? {
+            fullName: firstMember.fullName,
+            username: firstMember.username,
+            initials: firstMember.initials,
+            role: firstMember.role,
+          }
+        : {
+            fullName: 'دبیرخانه مجموعه',
+            username: String(row.handle || 'eshragh_group'),
+            initials: String(row.initials || 'گر'),
+            role: 'هماهنگ‌کننده ثبت‌شده در دیتابیس',
+          },
+      focusAreas: this.safeJsonParse<string[]>(row.focus_areas_json) || [],
+      officialChannels: this.safeJsonParse<unknown[]>(row.official_channels_json) || [],
+      initiatives,
+      featuredMembers: members,
+      relatedActivities,
+      headerDataUrl: typeof row.header_data_url === 'string' ? row.header_data_url : null,
+      avatarDataUrl: typeof row.avatar_data_url === 'string' ? row.avatar_data_url : null,
+    };
+  }
+
+  public listGroupsFromDb(): Array<Record<string, unknown>> {
+    const rows = this.db
+      .prepare('SELECT * FROM groups_registry ORDER BY verified DESC, name ASC')
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => this.rowToGroupProfile(r));
+  }
+
+  public ensureAndGetGroupByName(groupName: string): Record<string, unknown> {
+    const cleanName = this.normalizeGroupNameKey(groupName);
+    const existing = this.db
+      .prepare('SELECT * FROM groups_registry WHERE name = ?')
+      .get(cleanName) as Record<string, unknown> | undefined;
+    if (existing) {
+      return this.rowToGroupProfile(existing);
+    }
+
+    const now = new Date().toISOString();
+    const id = `grp-custom-${crypto.createHash('md5').update(cleanName).digest('hex').slice(0, 10)}`;
+    const isOfficial = /اتحادیه|نهضت|شبکه|قرارگاه|بنیاد|مؤسسه|موسسه|سازمان|مرکز/.test(cleanName);
+    const words = cleanName.split(' ').filter(Boolean);
+    const initials =
+      words.length >= 2
+        ? `${words[0][0] || ''}${words[1][0] || ''}`
+        : cleanName.slice(0, 2) || 'گر';
+    const handle = `eshragh_${id.slice(-6)}`;
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO groups_registry (
+          id, name, handle, entity_kind, type_label, initials, tagline, description,
+          province, city, established_year, verified, focus_areas_json,
+          official_channels_json, initiatives_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        cleanName,
+        handle,
+        isOfficial ? 'official_org' : 'group',
+        isOfficial ? 'تشکل رسمی · ثبت‌شده توسط اعضا' : 'گروه کنشگری رسانه‌ای',
+        initials,
+        'گروه و مجموعه هم‌افزایی ثبت‌شده در دیتابیس سامانه اشراق',
+        `مجموعه «${cleanName}» توسط کنشگران شبکه اشراق ثبت شده است و فعالیت‌ها و اعضای آن به‌صورت زنده از دیتابیس نمایش داده می‌شوند.`,
+        'سراسری',
+        'سراسری',
+        '۱۴۰۴',
+        0,
+        JSON.stringify(['هم‌افزایی رسانه‌ای', 'تولید محتوا']),
+        '[]',
+        '[]',
+        now,
+        now
+      );
+
+    const inserted = this.db
+      .prepare('SELECT * FROM groups_registry WHERE name = ?')
+      .get(cleanName) as Record<string, unknown>;
+    return this.rowToGroupProfile(inserted);
+  }
+
+  public updateGroupMedia(
+    groupId: string,
+    media: { headerDataUrl?: string | null; avatarDataUrl?: string | null }
+  ): boolean {
+    const cleanId = String(groupId || '').trim();
+    if (!cleanId) return false;
+    const existing = this.db
+      .prepare('SELECT id, header_data_url, avatar_data_url FROM groups_registry WHERE id = ?')
+      .get(cleanId) as Record<string, unknown> | undefined;
+    if (!existing) return false;
+
+    const nextHeader =
+      media.headerDataUrl !== undefined
+        ? media.headerDataUrl
+        : (existing.header_data_url as string | null);
+    const nextAvatar =
+      media.avatarDataUrl !== undefined
+        ? media.avatarDataUrl
+        : (existing.avatar_data_url as string | null);
+
+    this.db
+      .prepare(
+        'UPDATE groups_registry SET header_data_url = ?, avatar_data_url = ?, updated_at = ? WHERE id = ?'
+      )
+      .run(
+        nextHeader ? String(nextHeader).slice(0, 2_000_000) : null,
+        nextAvatar ? String(nextAvatar).slice(0, 1_000_000) : null,
+        new Date().toISOString(),
+        cleanId
+      );
+    return true;
   }
 
   public getUnifiedDatabaseOverview(): UnifiedDatabaseOverview {

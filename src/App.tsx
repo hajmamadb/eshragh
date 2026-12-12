@@ -64,6 +64,7 @@ import {
   syncLiveUserToGamification,
 } from './services/gamification.service';
 import { fetchRoleSkillsCatalog } from './services/role-skills.service';
+import { hydrateReferenceCatalogsFromDb } from './services/catalog.service';
 import {
   hydrateAccountStateFromDb,
   hydrateGlobalStateFromDb,
@@ -254,6 +255,7 @@ export default function App() {
 
   useEffect(() => {
     void fetchRoleSkillsCatalog();
+    void hydrateReferenceCatalogsFromDb();
     void hydrateGlobalStateFromDb();
     const initialAuth = getAuthSession();
     if (initialAuth.isAuthenticated && initialAuth.user) {

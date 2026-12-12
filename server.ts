@@ -17,6 +17,7 @@ import {
   buildDeterministicRoleDiagnosis,
 } from './server/ai-models/fallback-engine';
 import { createAiModelsRouter } from './server/ai-models/router';
+import { createCatalogRouter } from './server/catalog/router';
 import { createFeedbackRouter } from './server/feedback/router';
 import { createGamificationRouter } from './server/gamification/router';
 import { getRoleSkillsRepository } from './server/role-skills/database';
@@ -29,6 +30,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: '16mb' }));
 app.use('/api/ai-models', createAiModelsRouter());
+app.use('/api/catalog', createCatalogRouter());
 app.use('/api/feedback', createFeedbackRouter());
 app.use('/api/gamification', createGamificationRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());

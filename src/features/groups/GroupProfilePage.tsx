@@ -21,9 +21,13 @@ import {
 } from 'lucide-react';
 import { EntityAvatar, OfficialOrgIcon } from '../../components/ui/EntityAvatar';
 import { D4StatusChip } from '../../components/ui/StatusBadge';
-import { resolveGroupProfile } from '../../data/groups-catalog';
+import { GroupProfile, resolveGroupProfile } from '../../data/groups-catalog';
 import { toPersianDigits } from '../../lib/normalization';
-import { readStorage, writeStorage } from '../../lib/storage';
+import {
+  fetchGroupProfileFromDb,
+  getReferenceCatalogList,
+  saveGroupMediaToDb,
+} from '../../services/catalog.service';
 import { renderPlatformIcon } from '../activity-registration/LinkActivityIntroSection';
 
 interface GroupProfilePageProps {
@@ -135,37 +139,52 @@ export const GroupProfilePage: React.FC<GroupProfilePageProps> = ({
   onOpenDirectWithCoordinator,
   onNotify,
 }) => {
-  const group = useMemo(() => resolveGroupProfile(groupName), [groupName]);
-  const mediaStorageKey = `eshragh_group_media_${group.id}`;
-
-  const [media, setMedia] = useState<StoredGroupMedia>(() =>
-    readStorage<StoredGroupMedia>(mediaStorageKey, {
-      headerDataUrl: null,
-      avatarDataUrl: null,
-    })
-  );
+  const initialGroup = useMemo(() => resolveGroupProfile(groupName), [groupName]);
+  const [group, setGroup] = useState<GroupProfile>(initialGroup);
+  const [media, setMedia] = useState<StoredGroupMedia>({
+    headerDataUrl: initialGroup.headerDataUrl || null,
+    avatarDataUrl: initialGroup.avatarDataUrl || null,
+  });
   const [activeTab, setActiveTab] = useState<GroupTabId>('posts');
   const [showSynergySheet, setShowSynergySheet] = useState(false);
-  const [selectedTopic, setSelectedTopic] = useState(GROUP_SYNERGY_TOPICS[0]);
+  const synergyTopics = getReferenceCatalogList<string>(
+    'group_synergy_topics',
+    GROUP_SYNERGY_TOPICS
+  );
+  const [selectedTopic, setSelectedTopic] = useState(synergyTopics[0] || GROUP_SYNERGY_TOPICS[0]);
   const [synergyNote, setSynergyNote] = useState('');
 
   const headerInputRef = useRef<HTMLInputElement | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setMedia(
-      readStorage<StoredGroupMedia>(mediaStorageKey, {
-        headerDataUrl: null,
-        avatarDataUrl: null,
-      })
-    );
+    let active = true;
+    const fallback = resolveGroupProfile(groupName);
+    setGroup(fallback);
+    setMedia({
+      headerDataUrl: fallback.headerDataUrl || null,
+      avatarDataUrl: fallback.avatarDataUrl || null,
+    });
     setActiveTab('posts');
-  }, [mediaStorageKey]);
+
+    void fetchGroupProfileFromDb(groupName).then((remote) => {
+      if (!active || !remote) return;
+      setGroup(remote);
+      setMedia({
+        headerDataUrl: remote.headerDataUrl || null,
+        avatarDataUrl: remote.avatarDataUrl || null,
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [groupName, isMember]);
 
   const updateMedia = (patch: Partial<StoredGroupMedia>) => {
     setMedia((prev) => {
       const next = { ...prev, ...patch };
-      writeStorage(mediaStorageKey, next);
+      void saveGroupMediaToDb(group.id, next);
       return next;
     });
   };
@@ -204,7 +223,7 @@ export const GroupProfilePage: React.FC<GroupProfilePageProps> = ({
     onNotify('success', 'تصویر نمایه گروه به‌روزرسانی شد');
   };
 
-  const displayedMembersCount = group.membersCount + (isMember ? 1 : 0);
+  const displayedMembersCount = Math.max(group.membersCount, isMember ? 1 : 0);
   const primaryChannel = group.officialChannels[0] || null;
 
   const handleSubmitSynergy = (e: React.FormEvent) => {
