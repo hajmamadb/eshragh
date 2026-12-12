@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import {
   BalePublicSettings,
-  clearTsmsAdminToken,
   fetchBaleSettings,
   rotateBaleWebhookSecret,
   saveBaleSettings,
@@ -295,16 +294,6 @@ export const BaleAdminWorkspace: React.FC<BaleAdminWorkspaceProps> = ({ onNotify
             >
               <RefreshCw className="h-4 w-4" />
               ساخت کلید webhook
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clearTsmsAdminToken();
-                setSettings(null);
-              }}
-              className="min-h-11 rounded-xl border border-ui-border px-4 text-sm font-medium text-status-gray"
-            >
-              قفل تنظیمات
             </button>
           </div>
         </form>

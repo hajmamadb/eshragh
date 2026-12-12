@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, KeyRound, Loader2, LockKeyhole, Save, ShieldAlert, Smartphone } from 'lucide-react';
 import {
-  clearTsmsAdminToken,
   fetchTsmsSettings,
   saveTsmsSettings,
   setTsmsAdminToken,
@@ -87,7 +86,7 @@ export const TsmsAdminWorkspace: React.FC<TsmsAdminWorkspaceProps> = ({ onNotify
           <label className="block space-y-1.5"><span className="text-sm font-bold text-brand-text">نام کاربری پنل TSMS</span><input required autoComplete="username" maxLength={120} value={username} onChange={(event) => setUsername(event.target.value)} className="min-h-11 w-full rounded-xl border border-ui-border-strong px-3 text-sm" /></label>
           <label className="block space-y-1.5"><span className="flex items-center gap-2 text-sm font-bold text-brand-text"><KeyRound className="h-4 w-4" />رمز عبور پنل TSMS</span><input type="password" autoComplete="new-password" maxLength={240} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={settings.hasPassword ? 'برای حفظ رمز ذخیره‌شده خالی بگذارید' : 'رمز عبور TSMS'} className="min-h-11 w-full rounded-xl border border-ui-border-strong px-3 text-sm" /><span className="text-xs text-status-gray">رمز فقط سمت سرور ذخیره می‌شود و دوباره در داشبورد نمایش داده نمی‌شود.</span></label>
           <label className="block space-y-1.5"><span className="text-sm font-bold text-brand-text">شماره خط ارسال‌کننده</span><input required maxLength={40} value={sender} onChange={(event) => setSender(event.target.value)} dir="ltr" className="min-h-11 w-full rounded-xl border border-ui-border-strong px-3 text-sm" placeholder="شماره اختصاصی ارسال پیامک" /></label>
-          <div className="flex flex-wrap items-center gap-3 pt-2"><button disabled={saving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-bold text-white disabled:opacity-60">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}ذخیره تنظیمات</button><button type="button" onClick={() => { clearTsmsAdminToken(); setSettings(null); setError('توکن مدیریت پاک شد. برای ادامه دوباره وارد کنید.'); }} className="min-h-11 rounded-xl border border-ui-border px-4 text-sm font-medium text-status-gray">قفل تنظیمات</button></div>
+          <div className="flex flex-wrap items-center gap-3 pt-2"><button disabled={saving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-bold text-white disabled:opacity-60">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}ذخیره تنظیمات</button></div>
         </form>
       </section>
 

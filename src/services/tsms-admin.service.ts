@@ -33,10 +33,11 @@ async function request<T>(
   method: 'GET' | 'PUT' | 'POST',
   body?: Record<string, string | boolean>
 ): Promise<T> {
+  const token = getToken();
   const response = await fetch(path, {
     method,
     headers: {
-      Authorization: `Bearer ${getToken()}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
