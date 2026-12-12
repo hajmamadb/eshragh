@@ -1,17 +1,13 @@
 import React from 'react';
 import {
   CloudCheck,
-  LayoutDashboard,
   LogOut,
-  MessageCircle,
-  PlusCircle,
-  Search,
   ShieldCheck,
-  UserCircle2,
 } from 'lucide-react';
-import { formatPersianTime, toPersianDigits } from '../../lib/normalization';
+import { formatPersianTime } from '../../lib/normalization';
 import { UserProfile } from '../../types/user';
 import { EshraghLogo } from '../brand/EshraghLogo';
+import { SmartFooterMenu } from './SmartFooterMenu';
 
 export type MobileNavTab = 'my-page' | 'explore' | 'direct' | 'dashboard' | 'activity';
 
@@ -104,103 +100,19 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               ? 'p-0'
               : hideBottomNav
               ? 'px-4 pt-4 pb-4'
-              : 'px-4 pt-4 pb-24'
+              : 'px-4 pt-4 pb-28'
           }`}
         >
           {children}
         </main>
 
-        {/* Fixed Thumb-Zone Bottom Tab Bar (450px mobile container, 5 balanced tabs, 48px+ touch targets) */}
+        {/* Smart Animate Curved-Notch Bottom Footer Menu (450px mobile container, same 5 tabs) */}
         {!hideBottomNav && (
-          <nav
-            aria-label="ناوبری اصلی سامانه"
-            className="fixed bottom-0 inset-x-0 z-40 mx-auto w-full max-w-[450px] border-t border-ui-border bg-brand-surface/95 backdrop-blur-md"
-          >
-            <div className="grid grid-cols-5 h-16 px-1.5 gap-1 items-center">
-              <button
-                type="button"
-                onClick={() => onSelectTab('my-page')}
-                aria-current={activeTab === 'my-page' ? 'page' : undefined}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-[12px] transition-colors duration-200 ${
-                  activeTab === 'my-page'
-                    ? 'bg-ui-primary-soft text-brand-primary font-bold'
-                    : 'text-status-gray font-medium hover:text-brand-primary'
-                }`}
-              >
-                <UserCircle2 className="h-5 w-5" strokeWidth={activeTab === 'my-page' ? 2.4 : 1.9} />
-                <span className="text-[10px] leading-none whitespace-nowrap">صفحه من</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onSelectTab('explore')}
-                aria-current={activeTab === 'explore' ? 'page' : undefined}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-[12px] transition-colors duration-200 ${
-                  activeTab === 'explore'
-                    ? 'bg-ui-primary-soft text-brand-primary font-bold'
-                    : 'text-status-gray font-medium hover:text-brand-primary'
-                }`}
-              >
-                <Search className="h-5 w-5" strokeWidth={activeTab === 'explore' ? 2.6 : 1.9} />
-                <span className="text-[10px] leading-none whitespace-nowrap">اکسپلور</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onSelectTab('direct')}
-                aria-current={activeTab === 'direct' ? 'page' : undefined}
-                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-[12px] transition-colors duration-200 ${
-                  activeTab === 'direct'
-                    ? 'bg-ui-primary-soft text-brand-primary font-bold'
-                    : 'text-status-gray font-medium hover:text-brand-primary'
-                }`}
-              >
-                <div className="relative">
-                  <MessageCircle
-                    className="h-5 w-5"
-                    strokeWidth={activeTab === 'direct' ? 2.4 : 1.9}
-                  />
-                  {unreadDirectCount > 0 && (
-                    <span className="absolute -top-1.5 -end-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-status-red px-1 text-[9px] font-bold text-brand-surface tabular-nums">
-                      {toPersianDigits(unreadDirectCount > 9 ? '۹+' : unreadDirectCount)}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[10px] leading-none whitespace-nowrap">دایرکت</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onSelectTab('dashboard')}
-                aria-current={activeTab === 'dashboard' ? 'page' : undefined}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-[12px] transition-colors duration-200 ${
-                  activeTab === 'dashboard'
-                    ? 'bg-ui-primary-soft text-brand-primary font-bold'
-                    : 'text-status-gray font-medium hover:text-brand-primary'
-                }`}
-              >
-                <LayoutDashboard
-                  className="h-5 w-5"
-                  strokeWidth={activeTab === 'dashboard' ? 2.4 : 1.9}
-                />
-                <span className="text-[10px] leading-none whitespace-nowrap">داشبورد</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onSelectTab('activity')}
-                aria-current={activeTab === 'activity' ? 'page' : undefined}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-[12px] transition-colors duration-200 ${
-                  activeTab === 'activity'
-                    ? 'bg-ui-primary-soft text-brand-primary font-bold'
-                    : 'text-status-gray font-medium hover:text-brand-primary'
-                }`}
-              >
-                <PlusCircle className="h-5 w-5" strokeWidth={activeTab === 'activity' ? 2.4 : 1.9} />
-                <span className="text-[10px] leading-none whitespace-nowrap">ثبت فعالیت</span>
-              </button>
-            </div>
-          </nav>
+          <SmartFooterMenu
+            activeTab={activeTab}
+            unreadDirectCount={unreadDirectCount}
+            onSelectTab={onSelectTab}
+          />
         )}
       </div>
     </div>
