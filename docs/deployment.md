@@ -10,7 +10,7 @@
    - `DEPLOY_SSH_KEY`: کلید خصوصی اختصاصی deploy.
    - `DEPLOY_KNOWN_HOSTS`: خط `known_hosts` سرور روی پورت SSH تنظیم‌شده. fingerprint را پیش از ثبت، از پنل معتبر میزبان تأیید کنید.
 4. این repository variables برای مقصد تنظیم شده‌اند: `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER`. در صورت تغییر میزبان، آن‌ها را در همین بخش به‌روز کنید.
-5. سرور باید Node.js `24.22.3`، pnpm `12.25.1` و PM2 داشته باشد. فرایند PM2 باید از یک checkout تمیز همین مخزن روی شاخهٔ `main` اجرا شود و `origin` آن به `hajmamadb/eshragh` اشاره کند؛ سرور نیز باید بتواند بدون prompt شاخهٔ `main` را از GitHub دریافت کند.
+5. سرور باید Node.js `24.22.3`، pnpm `12.25.1` و PM2 داشته باشد. نصب وابستگی‌ها فقط lifecycle scriptهای صریحاً مجاز در `pnpm-workspace.yaml` را اجرا می‌کند. فرایند PM2 باید از یک checkout تمیز همین مخزن روی شاخهٔ `main` اجرا شود و `origin` آن به `hajmamadb/eshragh` اشاره کند؛ سرور نیز باید بتواند بدون prompt شاخهٔ `main` را از GitHub دریافت کند.
 6. پس از چرخاندن گذرواژه، نصب کلید و ثبت secrets، متغیر repository با نام `DEPLOY_ENABLED` و مقدار `true` را اضافه کنید. برای توقف deploy آن را به `false` تغییر دهید.
 
 ## جلوگیری از به‌روزرسانی سرویس اشتباه

@@ -1,3 +1,8 @@
+allowBuilds:
+  '@firebase/util': true
+  '@google/genai': false
+  esbuild: true
+  protobufjs: true
 minimumReleaseAgeExclude:
   - '@firebase/ai@3.2.0'
   - '@firebase/analytics-compat@0.2.33'
