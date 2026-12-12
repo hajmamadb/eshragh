@@ -119,11 +119,19 @@ export type AdminReviewStore = Record<string, AdminReviewOverride>;
 
 export type SkillEvaluationGrade = 'A' | 'B' | 'C' | 'D' | 'pending';
 
+export type SkillEvaluationLifecycleStatus =
+  | 'active'
+  | 'expiring_soon'
+  | 'expired'
+  | 'stagnant_closed'
+  | 'rejected'
+  | 'pending';
+
 export interface SkillEvaluationCriteriaScores {
-  outputQuality: number; // 0..25 کیفیت محصولات و نمونه‌کارهای تولیدی
-  consistency: number; // 0..25 تداوم و نظم در فعالیت مهارتی
-  audienceImpact: number; // 0..25 اثرگذاری، مخاطب و بازخورد واقعی
-  evidenceDepth: number; // 0..25 کامل‌بودن مستندات، لینک‌ها و پیوست‌ها
+  quantity: number; // ۰ تا ۲۵ — ۱- کمیت: مولفه‌های کمی در اثر، فعالیت و تولیدات
+  quality: number; // ۰ تا ۲۵ — ۲- کیفیت: مهارت و تکنیک‌های مهارتی در اثر و تولیدات
+  content: number; // ۰ تا ۲۵ — ۳- محتوا: ارتباط با تبلیغ دینی و موضوعات دینی و فرهنگی
+  environment: number; // ۰ تا ۲۵ — ۴- محیط: رعایت اقتضائات محیطی، مخاطب و جامعه هدف
 }
 
 export interface SkillEvaluationHistoryEntry {
@@ -138,6 +146,7 @@ export interface SkillEvaluationHistoryEntry {
 
 export interface SkillEvaluationRecord {
   itemId: string;
+  cardId: string;
   userId: string;
   userPhone: string;
   skillName: string;
@@ -147,12 +156,55 @@ export interface SkillEvaluationRecord {
   criteriaScores: SkillEvaluationCriteriaScores;
   evaluatorNote: string;
   evaluatedBy: string;
+  validityDays: number;
+  reminderDaysBefore: number;
+  validUntil: string;
+  reminderAt: string;
+  lifecycleStatus: SkillEvaluationLifecycleStatus;
+  reminderSentAt: string;
+  reminderResponse: '' | 'yes' | 'no';
+  renewalCount: number;
+  lastRenewedAt: string;
+  continuationNote: string;
+  closedAt: string;
   history: SkillEvaluationHistoryEntry[];
   evaluatedAt: string;
   updatedAt: string;
 }
 
 export type SkillEvaluationStore = Record<string, SkillEvaluationRecord>;
+
+export interface RenewalNotificationChannelLog {
+  channel: 'in_app' | 'sms' | 'social_bot';
+  labelFa: string;
+  destination: string;
+  status: 'delivered' | 'queued';
+  sentAt: string;
+}
+
+export interface ActivityRenewalNotification {
+  id: string;
+  itemId: string;
+  cardId: string;
+  userId: string;
+  userPhone: string;
+  skillName: string;
+  activityTitle: string;
+  grade: SkillEvaluationGrade;
+  notificationType:
+    | 'initial_grant'
+    | 'pre_expiry_reminder'
+    | 'renewal_confirmed'
+    | 'activity_closed';
+  channels: RenewalNotificationChannelLog[];
+  messageFa: string;
+  validityDays: number;
+  remainingDays: number;
+  requiresAction: boolean;
+  actionStatus: 'pending' | 'confirmed_yes' | 'declined_no' | 'dismissed';
+  createdAt: string;
+  respondedAt: string;
+}
 
 export interface AdminDashboardProps {
   currentUser: UserProfile | null;

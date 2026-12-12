@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  Bell,
   Building2,
+  CalendarClock,
   Camera,
   Check,
   CheckCircle2,
@@ -32,6 +34,7 @@ import {
   UserPlus,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import { ActivityCardSpecs } from '../../components/activity/ActivityCardSpecs';
 import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPreview';
@@ -45,6 +48,10 @@ import { resolveGroupProfile } from '../../data/groups-catalog';
 import { getNormalizedMetricsHistory } from '../../lib/metrics-history';
 import { toPersianDigits } from '../../lib/normalization';
 import {
+  computeEvaluationLifecycle,
+  findEvaluationsForCard,
+} from '../../lib/skill-evaluation';
+import {
   getAccountScopeKey,
   readScopedStorage,
   STORAGE_KEYS,
@@ -56,7 +63,15 @@ import {
   resolveUserRoleSkills,
   useRoleSkillsCatalog,
 } from '../../services/role-skills.service';
+import {
+  dismissRenewalNotificationInDb,
+  fetchRenewalNotificationsFromDb,
+  fetchSkillEvaluationsFromDb,
+  getCachedSkillEvaluations,
+  respondToSkillRenewalInDb,
+} from '../../services/state-sync.service';
 import { ActivityRecord, ProfileActivityCard } from '../../types/activity';
+import { ActivityRenewalNotification, SkillEvaluationStore } from '../../types/admin';
 import { ResolvedUserRoleSkill } from '../../types/role';
 import { UserProfile } from '../../types/user';
 import { renderPlatformIcon } from '../activity-registration/LinkActivityIntroSection';
@@ -243,6 +258,15 @@ export const MyPage: React.FC<MyPageProps> = ({
   const [activeTab, setActiveTab] = useState<ProfileTabKey>('grid');
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [openRenewalFormOnCard, setOpenRenewalFormOnCard] = useState(false);
+  const [initialRenewalItemId, setInitialRenewalItemId] = useState<string | null>(null);
+  const [skillEvaluations, setSkillEvaluations] = useState<SkillEvaluationStore>(() =>
+    getCachedSkillEvaluations()
+  );
+  const [renewalNotifications, setRenewalNotifications] = useState<ActivityRenewalNotification[]>(
+    []
+  );
+  const [respondingNotifId, setRespondingNotifId] = useState<string | null>(null);
   const [selectedRoleSkill, setSelectedRoleSkill] = useState<ResolvedUserRoleSkill | null>(
     null
   );
@@ -250,6 +274,24 @@ export const MyPage: React.FC<MyPageProps> = ({
     null
   );
   const { entries: catalogEntries } = useRoleSkillsCatalog();
+
+  const reloadEvaluationsAndNotifications = () => {
+    void fetchSkillEvaluationsFromDb().then((store) => setSkillEvaluations(store));
+    if (user?.id || user?.phone) {
+      void fetchRenewalNotificationsFromDb({
+        userId: user.id,
+        phone: user.phone,
+        limit: 20,
+      }).then((list) => setRenewalNotifications(list));
+    }
+  };
+
+  useEffect(() => {
+    reloadEvaluationsAndNotifications();
+    const onUpdated = () => reloadEvaluationsAndNotifications();
+    window.addEventListener('eshragh:evaluations-updated', onUpdated);
+    return () => window.removeEventListener('eshragh:evaluations-updated', onUpdated);
+  }, [user?.id, user?.phone]);
 
   const resolvedRoleSkills = useMemo(() => {
     const reviewStore = loadAdminReviewStore();
@@ -582,15 +624,93 @@ export const MyPage: React.FC<MyPageProps> = ({
         ownerUsername={social.username}
         hasSentCollaboration={social.collaboratedCardIds.includes(selectedCard.id)}
         isOwner
+        openRenewalFormInitially={openRenewalFormOnCard}
+        initialRenewalItemId={initialRenewalItemId}
         onBack={() => {
           setSelectedCardId(null);
+          setOpenRenewalFormOnCard(false);
+          setInitialRenewalItemId(null);
+          reloadEvaluationsAndNotifications();
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onUpdateCard={handleUpdateCard}
+        onRenewalCompleted={reloadEvaluationsAndNotifications}
+        onNotify={onNotify}
         onSubmitCollaboration={handleSubmitCollaboration}
       />
     );
   }
+
+  const actionableRenewalNotifications = renewalNotifications.filter(
+    (n) => n.notificationType === 'pre_expiry_reminder' && n.actionStatus === 'pending'
+  );
+  const visibleInfoNotifications = renewalNotifications
+    .filter((n) => n.notificationType === 'initial_grant' && n.actionStatus !== 'dismissed')
+    .slice(0, 2);
+
+  const handleNotificationYes = (notif: ActivityRenewalNotification) => {
+    const targetCard =
+      activity.profileCards.find((c) => notif.cardId && c.id === notif.cardId) ||
+      activity.profileCards.find(
+        (c) => c.title.trim().toLowerCase() === (notif.activityTitle || '').trim().toLowerCase()
+      ) ||
+      activity.profileCards[0];
+    if (!targetCard) {
+      onNotify('error', 'کارت فعالیت مرتبط یافت نشد');
+      return;
+    }
+    setInitialRenewalItemId(notif.itemId);
+    setOpenRenewalFormOnCard(true);
+    setSelectedCardId(targetCard.id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNotificationNo = async (notif: ActivityRenewalNotification) => {
+    if (respondingNotifId) return;
+    setRespondingNotifId(notif.id);
+    try {
+      const res = await respondToSkillRenewalInDb(notif.itemId, {
+        response: 'no',
+        actorName: fullName,
+      });
+      if (!res) {
+        onNotify('error', 'خطا در ثبت وضعیت راکد فعالیت', 'لطفاً دوباره تلاش کنید.');
+        return;
+      }
+      const now = new Date().toISOString();
+      onChangeActivity({
+        ...activity,
+        profileCards: activity.profileCards.map((c) => {
+          const isTarget =
+            (notif.cardId && c.id === notif.cardId) ||
+            c.title.trim().toLowerCase() === (notif.activityTitle || '').trim().toLowerCase();
+          if (!isTarget) return c;
+          return {
+            ...c,
+            lifecycleStatus: 'stagnant_closed',
+            closedAt: now,
+            updatedAt: now,
+          };
+        }),
+        updatedAt: now,
+      });
+      reloadEvaluationsAndNotifications();
+      onNotify(
+        'info',
+        'کارت فعالیت راکد و بسته شد',
+        `کارت فعالیت «${notif.activityTitle}» بر اساس پاسخ «خیر» شما بسته شد.`
+      );
+    } finally {
+      setRespondingNotifId(null);
+    }
+  };
+
+  const handleDismissInfoNotif = async (notifId: string) => {
+    setRenewalNotifications((prev) =>
+      prev.map((n) => (n.id === notifId ? { ...n, actionStatus: 'dismissed' } : n))
+    );
+    await dismissRenewalNotificationInDb(notifId);
+  };
 
   // =========================================================================
   // VIEW 2: FIGMA-MODELED EDIT PROFILE SCREEN (ویرایش پروفایل)
@@ -1320,10 +1440,80 @@ export const MyPage: React.FC<MyPageProps> = ({
             ) : (
               <RoleSkillsCarousel
                 items={resolvedRoleSkills}
+                evaluations={skillEvaluations}
                 onSelect={(rs) => setSelectedRoleSkill(rs)}
               />
             )}
           </div>
+
+          {/* Multi-Channel Validity & Pre-Expiry Renewal Notifications */}
+          {(actionableRenewalNotifications.length > 0 || visibleInfoNotifications.length > 0) && (
+            <div className="space-y-2">
+              {actionableRenewalNotifications.map((notif) => (
+                <div
+                  key={notif.id}
+                  className="rounded-[12px] border border-amber-300 bg-amber-50 p-3 text-xs space-y-2.5 shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-extrabold text-amber-950">
+                      <Bell className="h-4 w-4 shrink-0 text-amber-700" />
+                      <span>استعلام استمرار فعالیت ({notif.skillName})</span>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-amber-200/80 px-2 py-0.5 text-[9.5px] font-bold text-amber-950">
+                      درون‌برنامه‌ای · پیامک · ربات
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] leading-5 text-amber-950">{notif.messageFa}</p>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={respondingNotifId === notif.id}
+                      onClick={() => handleNotificationYes(notif)}
+                      className="flex h-9 flex-1 items-center justify-center gap-1 rounded-[9px] bg-emerald-600 px-3 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>بله، ادامه دارد</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={respondingNotifId === notif.id}
+                      onClick={() => void handleNotificationNo(notif)}
+                      className="flex h-9 flex-1 items-center justify-center gap-1 rounded-[9px] border border-rose-300 bg-white px-3 text-xs font-extrabold text-rose-700 hover:bg-rose-50 transition-colors"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>خیر، پایان یافته</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {visibleInfoNotifications.map((notif) => (
+                <div
+                  key={notif.id}
+                  className="rounded-[12px] border border-sky-200 bg-sky-50/85 p-3 text-xs space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-bold text-sky-950">
+                      <CalendarClock className="h-4 w-4 shrink-0 text-sky-700" />
+                      <span>اعلام مدت اعتبار مهارتی</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDismissInfoNotif(notif.id)}
+                      aria-label="بستن اعلان"
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-sky-700 hover:bg-sky-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-[11px] leading-5 text-sky-900">{notif.messageFa}</p>
+                  <div className="text-[9.5px] font-medium text-sky-700">
+                    اطلاع‌رسانی‌شده در: اعلان درون نرم‌افزاری، پیامک و ربات شبکه‌های اجتماعی
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Primary Activity Environment Link */}
           <div className="space-y-1.5 rounded-[11px] bg-[#F4F4F7] p-2.5">
@@ -1488,16 +1678,43 @@ export const MyPage: React.FC<MyPageProps> = ({
             {activity.profileCards.map((card, idx) => {
               const grad = COVER_FALLBACK_GRADIENTS[idx % COVER_FALLBACK_GRADIENTS.length];
               const firstPlatform = card.environments[0]?.platform;
+              const cardEvals = findEvaluationsForCard(card, skillEvaluations).filter((e) =>
+                ['A', 'B', 'C'].includes(e.grade)
+              );
+              const primaryEval = cardEvals[0] || null;
+              const primaryLc = primaryEval ? computeEvaluationLifecycle(primaryEval) : null;
+              const isStagnant =
+                card.lifecycleStatus === 'stagnant_closed' || Boolean(primaryLc?.isStagnantClosed);
+
               return (
                 <button
                   key={card.id}
                   type="button"
                   onClick={() => {
+                    setOpenRenewalFormOnCard(false);
+                    setInitialRenewalItemId(null);
                     setSelectedCardId(card.id);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="group relative aspect-[3/3.6] w-full overflow-hidden rounded-[12px] bg-[#F4F4F7] text-start shadow-xs ring-1 ring-black/5 transition-transform active:scale-[0.98]"
+                  className={`group relative aspect-[3/3.6] w-full overflow-hidden rounded-[12px] bg-[#F4F4F7] text-start shadow-xs ring-1 ring-black/5 transition-transform active:scale-[0.98] ${
+                    isStagnant ? 'opacity-70 grayscale-[35%]' : ''
+                  }`}
                 >
+                  {isStagnant ? (
+                    <span className="absolute top-1.5 start-1.5 z-10 inline-flex items-center gap-0.5 rounded-full bg-rose-600/95 px-1.5 py-0.5 text-[8.5px] font-extrabold text-white shadow-xs">
+                      <XCircle className="h-2.5 w-2.5" />
+                      راکد / بسته
+                    </span>
+                  ) : primaryLc ? (
+                    <span
+                      className={`absolute top-1.5 start-1.5 z-10 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[8.5px] font-extrabold text-white shadow-xs tabular-nums ${
+                        primaryLc.needsRenewalAction ? 'bg-amber-500/95' : 'bg-emerald-600/90'
+                      }`}
+                    >
+                      <CalendarClock className="h-2.5 w-2.5" />
+                      {toPersianDigits(primaryLc.remainingDays)} روز فعال
+                    </span>
+                  ) : null}
                   {card.coverImageDataUrl ? (
                     <img
                       src={card.coverImageDataUrl}
@@ -1595,11 +1812,20 @@ export const MyPage: React.FC<MyPageProps> = ({
                   card.detectedRoles && card.detectedRoles.length > 0
                     ? card.detectedRoles
                     : [card.detectedRole || card.roleHint || 'کنشگر رسانه‌ای'];
+                const cardEvals = findEvaluationsForCard(card, skillEvaluations).filter((e) =>
+                  ['A', 'B', 'C'].includes(e.grade)
+                );
+                const primaryEval = cardEvals[0] || null;
+                const primaryLc = primaryEval ? computeEvaluationLifecycle(primaryEval) : null;
+                const isStagnant =
+                  card.lifecycleStatus === 'stagnant_closed' || Boolean(primaryLc?.isStagnantClosed);
 
                 return (
                   <article
                     key={card.id}
                     onClick={() => {
+                      setOpenRenewalFormOnCard(false);
+                      setInitialRenewalItemId(null);
                       setSelectedCardId(card.id);
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
@@ -1608,25 +1834,51 @@ export const MyPage: React.FC<MyPageProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
+                        setOpenRenewalFormOnCard(false);
+                        setInitialRenewalItemId(null);
                         setSelectedCardId(card.id);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }
                     }}
-                    className="cursor-pointer rounded-[14px] border border-[#E6E7EE] bg-white p-3.5 space-y-3 hover:border-[#242760]/40 transition-colors"
+                    className={`cursor-pointer rounded-[14px] border bg-white p-3.5 space-y-3 transition-colors ${
+                      isStagnant
+                        ? 'border-rose-200 bg-rose-50/30 opacity-85'
+                        : 'border-[#E6E7EE] hover:border-[#242760]/40'
+                    }`}
                   >
                     <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#757B8C] tabular-nums">
-                        <span>
-                          {card.source === 'ai_approved'
-                            ? 'تأییدشده از پیشنهاد هوشمند'
-                            : 'تکمیل و منتشرشده توسط کاربر'}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {toPersianDigits(cardRoles.length)} نقش ·{' '}
-                          {toPersianDigits(card.detectedSkills.length)} مهارت ·{' '}
-                          {toPersianDigits(card.environments.length)} محیط
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-medium text-[#757B8C] tabular-nums">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {card.source === 'ai_approved'
+                              ? 'تأییدشده از پیشنهاد هوشمند'
+                              : 'تکمیل و منتشرشده توسط کاربر'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {toPersianDigits(cardRoles.length)} نقش ·{' '}
+                            {toPersianDigits(card.detectedSkills.length)} مهارت ·{' '}
+                            {toPersianDigits(card.environments.length)} محیط
+                          </span>
+                        </div>
+
+                        {isStagnant ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                            <XCircle className="h-3 w-3" />
+                            راکد و بسته‌شده
+                          </span>
+                        ) : primaryLc ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                              primaryLc.needsRenewalAction
+                                ? 'bg-amber-100 text-amber-900'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            <CalendarClock className="h-3 w-3" />
+                            فعال تا {toPersianDigits(primaryLc.remainingDays)} روز دیگر
+                          </span>
+                        ) : null}
                       </div>
                       <h4 className="text-[14px] font-bold text-[#242760] leading-6">
                         {card.title}

@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   ArrowRight,
   Award,
   BarChart3,
+  Bell,
   Briefcase,
   Calendar,
+  CalendarClock,
   Check,
+  CheckCircle2,
   Clock,
   Compass,
   Edit3,
@@ -23,6 +26,7 @@ import {
   Trash2,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   ACTIVITY_CATEGORIES,
@@ -31,6 +35,17 @@ import {
   PARTICIPATION_OPTIONS,
 } from '../../data/activity-catalog';
 import { toPersianDigits } from '../../lib/normalization';
+import {
+  computeEvaluationLifecycle,
+  findEvaluationsForCard,
+  getGradeShortFa,
+} from '../../lib/skill-evaluation';
+import {
+  fetchSkillEvaluationsFromDb,
+  getCachedSkillEvaluations,
+  respondToSkillRenewalInDb,
+} from '../../services/state-sync.service';
+import { SkillEvaluationStore } from '../../types/admin';
 import { detectPlatformFromUrl, normalizeSafeHttpUrl } from '../../lib/validation';
 import {
   ActivityCategoryId,
@@ -63,9 +78,13 @@ interface ActivityDetailPageProps {
   isOwner?: boolean;
   backLabel?: string;
   canVerify?: boolean;
+  openRenewalFormInitially?: boolean;
+  initialRenewalItemId?: string | null;
   onBack: () => void;
   onRequestVerifyEnvironment?: (cardId: string, environmentId?: string) => void;
   onUpdateCard?: (updatedCard: ProfileActivityCard) => void;
+  onRenewalCompleted?: () => void;
+  onNotify?: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
   onSubmitCollaboration: (payload: {
     cardId: string;
     cardTitle: string;
@@ -111,10 +130,182 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   hasSentCollaboration,
   isOwner = false,
   backLabel = 'بازگشت به صفحه من',
+  openRenewalFormInitially = false,
+  initialRenewalItemId = null,
   onBack,
   onUpdateCard,
+  onRenewalCompleted,
+  onNotify,
   onSubmitCollaboration,
 }) => {
+  const [evaluations, setEvaluations] = useState<SkillEvaluationStore>(() =>
+    getCachedSkillEvaluations()
+  );
+  const [showContinuationForm, setShowContinuationForm] = useState(openRenewalFormInitially);
+  const [selectedRenewalItemId, setSelectedRenewalItemId] = useState<string>(
+    initialRenewalItemId || ''
+  );
+  const [continuationNote, setContinuationNote] = useState('');
+  const [continuationLink, setContinuationLink] = useState('');
+  const [isSubmittingRenewal, setIsSubmittingRenewal] = useState(false);
+  const renewalSectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchSkillEvaluationsFromDb().then((store) => {
+      if (active) setEvaluations(store);
+    });
+    const onUpdated = () => setEvaluations(getCachedSkillEvaluations());
+    window.addEventListener('eshragh:evaluations-updated', onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('eshragh:evaluations-updated', onUpdated);
+    };
+  }, []);
+
+  const cardEvaluations = useMemo(
+    () => findEvaluationsForCard(card, evaluations),
+    [card, evaluations]
+  );
+
+  const passingCardEvaluations = useMemo(
+    () => cardEvaluations.filter((e) => ['A', 'B', 'C'].includes(e.grade)),
+    [cardEvaluations]
+  );
+
+  useEffect(() => {
+    if (openRenewalFormInitially) {
+      setShowContinuationForm(true);
+      setTimeout(() => {
+        renewalSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+    }
+  }, [openRenewalFormInitially]);
+
+  useEffect(() => {
+    if (initialRenewalItemId) {
+      setSelectedRenewalItemId(initialRenewalItemId);
+    } else if (!selectedRenewalItemId && passingCardEvaluations.length > 0) {
+      const needing = passingCardEvaluations.find(
+        (ev) => computeEvaluationLifecycle(ev).needsRenewalAction
+      );
+      setSelectedRenewalItemId((needing || passingCardEvaluations[0]).itemId);
+    }
+  }, [initialRenewalItemId, passingCardEvaluations, selectedRenewalItemId]);
+
+  const activeRenewalTarget = useMemo(() => {
+    return (
+      passingCardEvaluations.find((e) => e.itemId === selectedRenewalItemId) ||
+      passingCardEvaluations[0] ||
+      null
+    );
+  }, [passingCardEvaluations, selectedRenewalItemId]);
+
+  const isCardStagnantClosed = useMemo(() => {
+    if (card.lifecycleStatus === 'stagnant_closed') return true;
+    if (
+      passingCardEvaluations.length > 0 &&
+      passingCardEvaluations.every((e) => computeEvaluationLifecycle(e).isStagnantClosed)
+    ) {
+      return true;
+    }
+    return false;
+  }, [card.lifecycleStatus, passingCardEvaluations]);
+
+  const handleConfirmStillActive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRenewalTarget || isSubmittingRenewal) return;
+    const cleanNote = continuationNote.trim();
+    if (!cleanNote) {
+      onNotify?.(
+        'error',
+        'لطفاً توضیحات ادامه فعالیت را وارد کنید',
+        'شرح کوتاهی از استمرار فعالیت یا تولیدات جدید خود بنویسید.'
+      );
+      return;
+    }
+
+    setIsSubmittingRenewal(true);
+    try {
+      const res = await respondToSkillRenewalInDb(activeRenewalTarget.itemId, {
+        response: 'yes',
+        continuationNote: cleanNote,
+        continuationLink: continuationLink.trim() || undefined,
+        actorName: ownerFullName,
+      });
+      if (!res) {
+        onNotify?.('error', 'خطا در ثبت استمرار فعالیت', 'لطفاً دوباره تلاش کنید.');
+        return;
+      }
+      const now = new Date().toISOString();
+      const updatedCard: ProfileActivityCard = {
+        ...card,
+        lifecycleStatus: 'active',
+        closedAt: undefined,
+        lastRenewedAt: now,
+        renewalCount: (card.renewalCount || 0) + 1,
+        continuationLogs: [
+          {
+            id: `cont-${Date.now()}`,
+            note: cleanNote,
+            link: continuationLink.trim() || undefined,
+            skillName: activeRenewalTarget.skillName,
+            createdAt: now,
+          },
+          ...(card.continuationLogs || []),
+        ].slice(0, 20),
+        updatedAt: now,
+      };
+      onUpdateCard?.(updatedCard);
+      setEvaluations(getCachedSkillEvaluations());
+      setContinuationNote('');
+      setContinuationLink('');
+      setShowContinuationForm(false);
+      onRenewalCompleted?.();
+      onNotify?.(
+        'success',
+        'استمرار فعالیت شما ثبت و اعتبار تمدید شد',
+        `کارت فعالیت «${card.title}» برای ${toPersianDigits(
+          res.evaluation.validityDays
+        )} روز دیگر فعال است.`
+      );
+    } finally {
+      setIsSubmittingRenewal(false);
+    }
+  };
+
+  const handleDeclineAndCloseCard = async () => {
+    if (!activeRenewalTarget || isSubmittingRenewal) return;
+    setIsSubmittingRenewal(true);
+    try {
+      const res = await respondToSkillRenewalInDb(activeRenewalTarget.itemId, {
+        response: 'no',
+        actorName: ownerFullName,
+      });
+      if (!res) {
+        onNotify?.('error', 'خطا در ثبت وضعیت راکد', 'لطفاً دوباره تلاش کنید.');
+        return;
+      }
+      const now = new Date().toISOString();
+      const updatedCard: ProfileActivityCard = {
+        ...card,
+        lifecycleStatus: 'stagnant_closed',
+        closedAt: now,
+        updatedAt: now,
+      };
+      onUpdateCard?.(updatedCard);
+      setEvaluations(getCachedSkillEvaluations());
+      setShowContinuationForm(false);
+      onRenewalCompleted?.();
+      onNotify?.(
+        'info',
+        'کارت فعالیت راکد و بسته شد',
+        `بر اساس اعلام شما، فعالیت «${card.title}» در وضعیت راکد قرار گرفت.`
+      );
+    } finally {
+      setIsSubmittingRenewal(false);
+    }
+  };
   const [showCollabModal, setShowCollabModal] = useState(false);
   const [selectedCollabTypes, setSelectedCollabTypes] = useState<string[]>([
     COLLABORATION_TYPES[0],
@@ -400,6 +591,244 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
         )}
       </section>
 
+      {/* Skill Validity Countdown, Multi-Channel Status & Continuation Form */}
+      {(passingCardEvaluations.length > 0 || isCardStagnantClosed) && (
+        <section
+          ref={renewalSectionRef}
+          aria-label="وضعیت اعتبار مهارتی و استمرار فعالیت"
+          className={`rounded-[16px] border p-4 space-y-3 ${
+            isCardStagnantClosed
+              ? 'border-rose-200 bg-rose-50/75'
+              : passingCardEvaluations.some((e) => computeEvaluationLifecycle(e).needsRenewalAction)
+              ? 'border-amber-300 bg-amber-50/80'
+              : 'border-sky-200 bg-sky-50/60'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-brand-primary">
+              <CalendarClock className="h-4 w-4 text-brand-tertiary" />
+              <span>
+                {isCardStagnantClosed
+                  ? 'وضعیت کارت فعالیت: راکد و بسته‌شده'
+                  : 'وضعیت اعتبار مهارتی و فعال‌بودن کارت'}
+              </span>
+            </div>
+            {isCardStagnantClosed ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                <XCircle className="h-3 w-3" />
+                راکد و بسته
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                <CheckCircle2 className="h-3 w-3" />
+                فعال
+              </span>
+            )}
+          </div>
+
+          {/* Evaluated Skills Validity List */}
+          <div className="space-y-2">
+            {passingCardEvaluations.map((ev) => {
+              const lc = computeEvaluationLifecycle(ev);
+              const gradeStyle =
+                ev.grade === 'A'
+                  ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                  : ev.grade === 'B'
+                  ? 'bg-sky-100 text-sky-800 border-sky-200'
+                  : 'bg-amber-100 text-amber-900 border-amber-200';
+              return (
+                <div
+                  key={ev.itemId}
+                  className="rounded-[12px] border border-white/80 bg-white/90 p-3 text-xs space-y-2 shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-bold text-brand-primary">
+                      <Award className="h-3.5 w-3.5 text-brand-gold" />
+                      <span>{ev.skillName}</span>
+                      <span
+                        className={`rounded-[6px] border px-1.5 py-0.5 text-[10px] font-extrabold ${gradeStyle}`}
+                      >
+                        {getGradeShortFa(ev.grade)}
+                      </span>
+                    </div>
+                    {lc.isStagnantClosed ? (
+                      <span className="text-[11px] font-bold text-rose-700">راکد و بسته‌شده</span>
+                    ) : (
+                      <span className="text-[11px] font-extrabold text-brand-primary tabular-nums">
+                        این فعالیت تا {toPersianDigits(lc.remainingDays)} روز دیگر فعال خواهد بود
+                      </span>
+                    )}
+                  </div>
+
+                  {!lc.isStagnantClosed && (
+                    <>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-ui-subtle">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            lc.needsRenewalAction ? 'bg-amber-500' : 'bg-brand-primary'
+                          }`}
+                          style={{ width: `${lc.progressPercent}%` }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-status-gray">
+                        <span>
+                          مدت اعتبار کل (طبق سطح {getGradeShortFa(ev.grade)}):{' '}
+                          <strong className="text-brand-text">
+                            {toPersianDigits(lc.validityDays)} روز
+                          </strong>
+                        </span>
+                        <span>
+                          یادآوری استمرار:{' '}
+                          <strong className="text-brand-text">
+                            {toPersianDigits(lc.reminderDaysBefore)} روز مانده به پایان
+                          </strong>
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[10.5px] text-status-gray">
+            <Bell className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
+            <span>
+              کانال‌های اطلاع‌رسانی اعتبار و یادآوری: اعلان درون‌برنامه‌ای، پیامک و ربات شبکه‌های
+              اجتماعی
+            </span>
+          </div>
+
+          {/* Owner Interactive Yes / No Prompt + Continuation Form */}
+          {isOwner && activeRenewalTarget && (
+            <div className="rounded-[12px] border border-brand-primary/20 bg-white p-3 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="text-xs font-extrabold text-brand-primary">
+                  آیا این فعالیت توسط شما هنوز در حال انجام است؟
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isSubmittingRenewal}
+                    onClick={() => setShowContinuationForm(true)}
+                    className={`inline-flex h-9 items-center gap-1 rounded-[9px] px-3 text-xs font-bold transition-colors ${
+                      showContinuationForm
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>بله، ادامه دارد</span>
+                  </button>
+                  {!isCardStagnantClosed && (
+                    <button
+                      type="button"
+                      disabled={isSubmittingRenewal}
+                      onClick={() => void handleDeclineAndCloseCard()}
+                      className="inline-flex h-9 items-center gap-1 rounded-[9px] border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>خیر (راکد شود)</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {showContinuationForm && (
+                <form
+                  onSubmit={handleConfirmStillActive}
+                  className="space-y-2.5 border-t border-ui-border pt-3"
+                >
+                  <div className="text-xs font-bold text-brand-primary">
+                    فرم ادامه فعالیت و تمدید اعتبار
+                  </div>
+
+                  {passingCardEvaluations.length > 1 && (
+                    <select
+                      value={activeRenewalTarget.itemId}
+                      onChange={(e) => setSelectedRenewalItemId(e.target.value)}
+                      className="h-10 w-full rounded-[9px] border border-ui-border bg-ui-subtle/50 px-3 text-xs font-bold text-brand-primary"
+                    >
+                      {passingCardEvaluations.map((ev) => (
+                        <option key={ev.itemId} value={ev.itemId}>
+                          {ev.skillName} ({getGradeShortFa(ev.grade)})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <textarea
+                    rows={3}
+                    value={continuationNote}
+                    onChange={(e) => setContinuationNote(e.target.value)}
+                    placeholder="توضیحات ادامه فعالیت (گزارش کوتاه از استمرار فعالیت، آثار جدید، برنامه‌ها یا خروجی‌های اخیر) را بنویسید..."
+                    className="w-full rounded-[10px] border border-ui-border-strong bg-brand-surface p-2.5 text-xs leading-6 text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:outline-none"
+                  />
+
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={continuationLink}
+                    onChange={(e) => setContinuationLink(e.target.value)}
+                    placeholder="https://... (لینک جدید یا نمونه‌کار تازه — اختیاری)"
+                    className="h-10 w-full rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:outline-none"
+                  />
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={isSubmittingRenewal}
+                      className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>
+                        {isSubmittingRenewal ? 'در حال ثبت...' : 'این فعالیت هنوز ادامه دارد'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowContinuationForm(false)}
+                      className="h-[42px] rounded-[10px] border border-ui-border px-3 text-xs font-bold text-status-gray hover:bg-ui-subtle"
+                    >
+                      انصراف
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
+          {/* Previous Continuation Logs */}
+          {card.continuationLogs && card.continuationLogs.length > 0 && (
+            <div className="space-y-1.5 border-t border-black/10 pt-2.5">
+              <div className="text-[11px] font-bold text-brand-primary">
+                سوابق ثبت‌شده استمرار این فعالیت ({toPersianDigits(card.continuationLogs.length)})
+              </div>
+              {card.continuationLogs.slice(0, 3).map((log) => (
+                <div
+                  key={log.id}
+                  className="rounded-[9px] bg-white/85 px-2.5 py-2 text-[11px] text-brand-text space-y-0.5"
+                >
+                  <div className="leading-5">{log.note}</div>
+                  {log.link && (
+                    <a
+                      href={log.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      dir="ltr"
+                      className="inline-flex items-center gap-1 text-[10px] text-brand-tertiary hover:underline"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      <span>{log.link}</span>
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Role, Specialty, Tendency, Skills & Content Topics */}
       <section className="rounded-[16px] border border-ui-border bg-brand-surface p-4 space-y-3">
         <div className="flex items-center justify-between gap-2 border-b border-ui-border pb-2.5">
@@ -440,14 +869,38 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
           <div className="space-y-1.5">
             <div className="text-xs font-bold text-brand-primary">مهارت‌ها</div>
             <div className="flex flex-wrap gap-1.5">
-              {card.detectedSkills.map((skill) => (
-                <span
-                  key={skill}
-                  className="inline-flex items-center gap-1 rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary"
-                >
-                  <span>{skill}</span>
-                </span>
-              ))}
+              {card.detectedSkills.map((skill) => {
+                const matchedEval = cardEvaluations.find(
+                  (e) =>
+                    e.skillName.trim().toLowerCase() === skill.trim().toLowerCase() &&
+                    e.grade !== 'pending'
+                );
+                const badgeCls =
+                  matchedEval?.grade === 'A'
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : matchedEval?.grade === 'B'
+                    ? 'bg-sky-100 text-sky-800 border-sky-200'
+                    : matchedEval?.grade === 'C'
+                    ? 'bg-amber-100 text-amber-900 border-amber-200'
+                    : matchedEval?.grade === 'D'
+                    ? 'bg-rose-100 text-rose-800 border-rose-200'
+                    : '';
+                return (
+                  <span
+                    key={skill}
+                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary"
+                  >
+                    <span>{skill}</span>
+                    {matchedEval && (
+                      <span
+                        className={`rounded-[5px] border px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${badgeCls}`}
+                      >
+                        {matchedEval.grade === 'D' ? 'رد شده' : getGradeShortFa(matchedEval.grade)}
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
             </div>
           </div>
         )}

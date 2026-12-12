@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  Bell,
+  CalendarClock,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -20,7 +22,9 @@ import {
   RotateCcw,
   Save,
   Search,
+  Send,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   User,
   X,
@@ -28,8 +32,23 @@ import {
 } from 'lucide-react';
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
 import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
-import { saveSkillEvaluationToDb } from '../../services/state-sync.service';
 import {
+  calculateSkillValidityFormula,
+  computeEvaluationLifecycle,
+  computeTotalCriteriaScore,
+  DEFAULT_SKILL_CRITERIA,
+  GRADE_DEFAULT_CRITERIA,
+  normalizeSkillCriteria,
+  SKILL_CRITERIA_DEFINITIONS,
+  suggestGradeFromScore,
+} from '../../lib/skill-evaluation';
+import {
+  fetchRenewalNotificationsFromDb,
+  saveSkillEvaluationToDb,
+  sendSkillRenewalReminderFromAdmin,
+} from '../../services/state-sync.service';
+import {
+  ActivityRenewalNotification,
   AdminVerificationItem,
   SkillEvaluationCriteriaScores,
   SkillEvaluationGrade,
@@ -121,81 +140,24 @@ export const SKILL_GRADE_META: Record<SkillEvaluationGrade, SkillGradeMeta> = {
 
 const SELECTABLE_GRADES: Array<'A' | 'B' | 'C' | 'D'> = ['A', 'B', 'C', 'D'];
 
-const CRITERIA_DEFINITIONS: Array<{
-  key: keyof SkillEvaluationCriteriaScores;
-  label: string;
-  hint: string;
-}> = [
-  {
-    key: 'outputQuality',
-    label: 'کیفیت محصولات و نمونه‌کارهای تولیدی',
-    hint: 'استاندارد فنی، خلاقیت، دقت محتوایی و کیفیت خروجی‌های ارائه‌شده',
-  },
-  {
-    key: 'consistency',
-    label: 'تداوم و نظم در فعالیت مهارتی',
-    hint: 'استمرار انتشار، سابقه فعالیت و پیوستگی حضور در محیط‌های مرتبط',
-  },
-  {
-    key: 'audienceImpact',
-    label: 'اثرگذاری، مخاطب و بازخورد واقعی',
-    hint: 'میزان دیده‌شدن، تعامل مخاطبان و اثربخشی واقعی فعالیت در رسانه',
-  },
-  {
-    key: 'evidenceDepth',
-    label: 'عمق مستندات، لینک‌ها و پیوست‌ها',
-    hint: 'شفافیت، قابل راستی‌آزمایی بودن لینک‌ها، فایل‌های پیوست و شواهد',
-  },
-];
-
-const DEFAULT_CRITERIA: SkillEvaluationCriteriaScores = {
-  outputQuality: 18,
-  consistency: 18,
-  audienceImpact: 17,
-  evidenceDepth: 18,
-};
-
-const GRADE_DEFAULT_CRITERIA: Record<'A' | 'B' | 'C' | 'D', SkillEvaluationCriteriaScores> = {
-  A: { outputQuality: 23, consistency: 23, audienceImpact: 22, evidenceDepth: 23 },
-  B: { outputQuality: 19, consistency: 19, audienceImpact: 19, evidenceDepth: 19 },
-  C: { outputQuality: 15, consistency: 15, audienceImpact: 14, evidenceDepth: 15 },
-  D: { outputQuality: 8, consistency: 8, audienceImpact: 7, evidenceDepth: 8 },
-};
-
 const GRADE_NOTE_TEMPLATES: Record<'A' | 'B' | 'C' | 'D', string[]> = {
   A: [
-    'بر اساس محصولات تولیدی، لینک‌های مستند و کیفیت بالای خروجی‌ها، مهارت کاربر در سطح الف (ممتاز) ارزیابی و ثبت شد.',
-    'تداوم فعالیت، اثرگذاری قابل توجه و مستندات کامل، تسلط حرفه‌ای در این مهارت را تأیید می‌کند (سطح الف).',
+    'بر اساس ۴ مؤلفه کمیت، کیفیت، محتوای دینی-فرهنگی و اقتضائات محیط و مخاطب، مهارت کاربر در سطح الف (ممتاز) ارزیابی و ثبت شد.',
+    'تولیدات منظم، کیفیت فنی بالا، عمق محتوای تبلیغی و تناسب دقیق با جامعه هدف، سطح الف را تأیید می‌کند.',
   ],
   B: [
-    'نمونه‌کارها و مستندات ارائه‌شده بیانگر توانمندی مؤثر و منظم در این مهارت است؛ سطح ب ثبت گردید.',
-    'کیفیت فعالیت مهارتی مطلوب است و با گسترش نمونه‌کارهای شاخص، امکان ارتقا به سطح الف وجود دارد (سطح ب).',
+    'کیفیت مهارتی، حجم تولیدات و ارتباط محتوا با تبلیغ دینی در حد مطلوب و توانمند است؛ سطح ب ثبت گردید.',
+    'عملکرد کاربر در ۴ مؤلفه ارزیابی قابل اتکا است و با تقویت استمرار کمی امکان ارتقا به سطح الف وجود دارد (سطح ب).',
   ],
   C: [
-    'مستندات پایه برای این مهارت ارائه شده است؛ در این مرحله سطح ج (پایه) ثبت و توصیه به تکمیل نمونه‌کارها شد.',
-    'تسلط مقدماتی بر اساس شواهد فعلی قابل قبول است؛ برای ارتقای سطح، ارائه خروجی‌های مستمرتر نیاز است (سطح ج).',
+    'حداقل‌های کمی و کیفی و تناسب محتوایی بر اساس مستندات فعلی قابل قبول است؛ سطح ج (پایه) ثبت شد.',
+    'مهارت در سطح پایه ارزیابی شد؛ برای ارتقای سطح، تقویت تکنیک‌های مهارتی و رعایت بیشتر اقتضائات مخاطب توصیه می‌شود (سطح ج).',
   ],
   D: [
-    'مستندات، لینک‌ها و محصولات ارائه‌شده کفایت لازم برای کسب سطح در این مهارت را ندارد؛ در ارزیابی رد شد (سطح د).',
-    'انطباق کیفی بین مهارت ادعایی و خروجی‌های پیوست‌شده احراز نشد؛ درخواست سطح‌بندی مردود (سطح د) ثبت گردید.',
+    'مستندات، کیفیت مهارتی یا ارتباط محتوایی ارائه‌شده کفایت لازم برای کسب سطح را ندارد؛ در ارزیابی رد شد (سطح د).',
+    'بر اساس بررسی ۴ مؤلفه کمیت، کیفیت، محتوا و محیط، شرایط لازم احراز نشد و سطح د (رد شده) ثبت گردید.',
   ],
 };
-
-function computeTotalScore(criteria: SkillEvaluationCriteriaScores): number {
-  return (
-    Math.max(0, Math.min(25, Math.round(criteria.outputQuality || 0))) +
-    Math.max(0, Math.min(25, Math.round(criteria.consistency || 0))) +
-    Math.max(0, Math.min(25, Math.round(criteria.audienceImpact || 0))) +
-    Math.max(0, Math.min(25, Math.round(criteria.evidenceDepth || 0)))
-  );
-}
-
-function suggestGradeFromScore(score: number): 'A' | 'B' | 'C' | 'D' {
-  if (score >= 85) return 'A';
-  if (score >= 70) return 'B';
-  if (score >= 50) return 'C';
-  return 'D';
-}
 
 function formatPersianDateTime(iso?: string): string {
   if (!iso) return '—';
@@ -205,6 +167,17 @@ function formatPersianDateTime(iso?: string): string {
     const time = d.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
     const date = d.toLocaleDateString('fa-IR', { month: 'short', day: 'numeric' });
     return `${date} · ${time}`;
+  } catch {
+    return '—';
+  }
+}
+
+function formatPersianDateOnly(iso?: string): string {
+  if (!iso) return '—';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('fa-IR', { year: 'numeric', month: 'short', day: 'numeric' });
   } catch {
     return '—';
   }
@@ -232,10 +205,14 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
 
   // Draft form state for active inspector item
   const [draftGrade, setDraftGrade] = useState<'A' | 'B' | 'C' | 'D'>('B');
-  const [draftCriteria, setDraftCriteria] = useState<SkillEvaluationCriteriaScores>(DEFAULT_CRITERIA);
+  const [draftCriteria, setDraftCriteria] = useState<SkillEvaluationCriteriaScores>(
+    DEFAULT_SKILL_CRITERIA
+  );
   const [draftNote, setDraftNote] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isSendingReminder, setIsSendingReminder] = useState(false);
   const [quickSavingId, setQuickSavingId] = useState<string | null>(null);
+  const [itemNotifications, setItemNotifications] = useState<ActivityRenewalNotification[]>([]);
   const [lightboxImage, setLightboxImage] = useState<{
     src: string;
     title: string;
@@ -332,17 +309,38 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
     const saved = evaluations[activeItem.id];
     if (saved && saved.grade !== 'pending') {
       setDraftGrade(saved.grade);
-      setDraftCriteria(saved.criteriaScores || GRADE_DEFAULT_CRITERIA[saved.grade]);
+      const norm = normalizeSkillCriteria(
+        saved.criteriaScores as unknown as Record<string, unknown>
+      );
+      const hasNonZero =
+        norm.quantity + norm.quality + norm.content + norm.environment > 0;
+      setDraftCriteria(hasNonZero ? norm : GRADE_DEFAULT_CRITERIA[saved.grade]);
       setDraftNote(saved.evaluatorNote || '');
     } else {
       setDraftGrade('B');
-      setDraftCriteria(DEFAULT_CRITERIA);
+      setDraftCriteria(DEFAULT_SKILL_CRITERIA);
       setDraftNote('');
     }
   }, [activeItem?.id, activeEvaluation?.updatedAt]);
 
-  const totalScore = computeTotalScore(draftCriteria);
+  // Fetch notification log for selected skill item
+  useEffect(() => {
+    if (!activeItem) {
+      setItemNotifications([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchRenewalNotificationsFromDb({ itemId: activeItem.id, limit: 15 }).then((list) => {
+      if (!cancelled) setItemNotifications(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeItem?.id, activeEvaluation?.updatedAt]);
+
+  const totalScore = computeTotalCriteriaScore(draftCriteria);
   const suggestedGrade = suggestGradeFromScore(totalScore);
+  const draftValidityFormula = calculateSkillValidityFormula(draftGrade, totalScore);
 
   const handleCriteriaChange = (key: keyof SkillEvaluationCriteriaScores, value: number) => {
     const clamped = Math.max(0, Math.min(25, Math.round(value)));
@@ -351,12 +349,12 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
       [key]: clamped,
     };
     setDraftCriteria(nextCriteria);
-    setDraftGrade(suggestGradeFromScore(computeTotalScore(nextCriteria)));
+    setDraftGrade(suggestGradeFromScore(computeTotalCriteriaScore(nextCriteria)));
   };
 
   const handleSelectGradeButton = (grade: 'A' | 'B' | 'C' | 'D') => {
     setDraftGrade(grade);
-    const currentSuggested = suggestGradeFromScore(computeTotalScore(draftCriteria));
+    const currentSuggested = suggestGradeFromScore(computeTotalCriteriaScore(draftCriteria));
     if (currentSuggested !== grade) {
       setDraftCriteria(GRADE_DEFAULT_CRITERIA[grade]);
     }
@@ -369,6 +367,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
     setIsSaving(true);
     try {
       const saved = await saveSkillEvaluationToDb(activeItem.id, {
+        cardId: activeItem.evidence.relatedCard?.id || '',
         userId: activeItem.userId,
         userPhone: activeItem.userPhone,
         skillName: activeItem.title,
@@ -386,12 +385,22 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
       }
 
       onEvaluationUpdated(activeItem.id, saved);
+      const refreshedNotifs = await fetchRenewalNotificationsFromDb({
+        itemId: activeItem.id,
+        limit: 15,
+      });
+      setItemNotifications(refreshedNotifs);
+
+      const validityMsg =
+        saved.validityDays > 0
+          ? ` · اعتبار فعال: ${toPersianDigits(saved.validityDays)} روز (اعلان در ۳ کانال ارسال شد)`
+          : '';
       onNotify(
         draftGrade === 'D' ? 'info' : 'success',
         `${SKILL_GRADE_META[draftGrade].fullLabel} ثبت شد`,
         `مهارت «${activeItem.title}» برای ${activeItem.userFullName} با امتیاز ${toPersianDigits(
           totalScore
-        )} از ۱۰۰ در دیتابیس ذخیره شد.`
+        )} از ۱۰۰ ذخیره شد${validityMsg}`
       );
     } finally {
       setIsSaving(false);
@@ -403,12 +412,18 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
     setQuickSavingId(item.id);
     try {
       const existing = evaluations[item.id];
+      const existingNorm = existing?.criteriaScores
+        ? normalizeSkillCriteria(existing.criteriaScores as unknown as Record<string, unknown>)
+        : null;
       const criteria =
-        existing?.grade === grade && existing.criteriaScores
-          ? existing.criteriaScores
+        existing?.grade === grade &&
+        existingNorm &&
+        computeTotalCriteriaScore(existingNorm) > 0
+          ? existingNorm
           : GRADE_DEFAULT_CRITERIA[grade];
-      const score = computeTotalScore(criteria);
+      const score = computeTotalCriteriaScore(criteria);
       const saved = await saveSkillEvaluationToDb(item.id, {
+        cardId: item.evidence.relatedCard?.id || '',
         userId: item.userId,
         userPhone: item.userPhone,
         skillName: item.title,
@@ -427,10 +442,39 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
       onNotify(
         grade === 'D' ? 'info' : 'success',
         `${SKILL_GRADE_META[grade].fullLabel} ثبت شد`,
-        `مهارت «${item.title}» (${item.userFullName})`
+        saved.validityDays > 0
+          ? `مهارت «${item.title}» (${item.userFullName}) · اعتبار ${toPersianDigits(
+              saved.validityDays
+            )} روز`
+          : `مهارت «${item.title}» (${item.userFullName})`
       );
     } finally {
       setQuickSavingId(null);
+    }
+  };
+
+  const handleSendPreExpiryReminder = async () => {
+    if (!activeItem || !activeEvaluation || isSendingReminder) return;
+    setIsSendingReminder(true);
+    try {
+      const res = await sendSkillRenewalReminderFromAdmin(activeItem.id, reviewerName);
+      if (!res) {
+        onNotify('error', 'خطا در ارسال یادآوری استمرار', 'لطفاً ابتدا سطح الف، ب یا ج را ثبت کنید.');
+        return;
+      }
+      onEvaluationUpdated(activeItem.id, res.evaluation);
+      const refreshed = await fetchRenewalNotificationsFromDb({
+        itemId: activeItem.id,
+        limit: 15,
+      });
+      setItemNotifications(refreshed);
+      onNotify(
+        'success',
+        'یادآوری استمرار فعالیت (بله / خیر) ارسال شد',
+        'اعلان درون‌برنامه‌ای، پیامک و پیام ربات شبکه اجتماعی برای کاربر ثبت گردید و در پروفایل او قابل پاسخ‌گویی است.'
+      );
+    } finally {
+      setIsSendingReminder(false);
     }
   };
 
@@ -444,10 +488,13 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
       'فعالیت مرتبط',
       'سطح ارزیابی',
       'امتیاز کل (از ۱۰۰)',
-      'کیفیت محصول',
-      'تداوم فعالیت',
-      'اثرگذاری مخاطب',
-      'عمق مستندات',
+      '۱- کمیت (از ۲۵)',
+      '۲- کیفیت (از ۲۵)',
+      '۳- محتوا (از ۲۵)',
+      '۴- محیط (از ۲۵)',
+      'مدت اعتبار (روز)',
+      'روز باقی‌مانده',
+      'وضعیت چرخه فعالیت',
       'توضیحات ارزیاب',
       'ارزیاب',
       'آخرین بروزرسانی',
@@ -456,6 +503,20 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
     const rows = filteredItems.map((item) => {
       const rec = evaluations[item.id];
       const grade = rec?.grade || 'pending';
+      const norm = rec ? normalizeSkillCriteria(rec.criteriaScores as unknown as Record<string, unknown>) : null;
+      const lifecycle = rec ? computeEvaluationLifecycle(rec) : null;
+      const statusFa = !lifecycle
+        ? 'ارزیابی نشده'
+        : lifecycle.isStagnantClosed
+        ? 'راکد و بسته‌شده'
+        : lifecycle.effectiveStatus === 'expiring_soon'
+        ? 'نزدیک به پایان مهلت'
+        : lifecycle.effectiveStatus === 'expired'
+        ? 'منقضی‌شده'
+        : lifecycle.effectiveStatus === 'rejected'
+        ? 'رد شده'
+        : 'فعال';
+
       return [
         item.id,
         item.userFullName,
@@ -465,10 +526,13 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
         item.activityTitle,
         SKILL_GRADE_META[grade].fullLabel,
         rec?.scorePercent ?? '',
-        rec?.criteriaScores?.outputQuality ?? '',
-        rec?.criteriaScores?.consistency ?? '',
-        rec?.criteriaScores?.audienceImpact ?? '',
-        rec?.criteriaScores?.evidenceDepth ?? '',
+        norm?.quantity ?? '',
+        norm?.quality ?? '',
+        norm?.content ?? '',
+        norm?.environment ?? '',
+        lifecycle?.validityDays ?? '',
+        lifecycle?.remainingDays ?? '',
+        statusFa,
         rec?.evaluatorNote ?? '',
         rec?.evaluatedBy ?? '',
         rec?.updatedAt ?? '',
@@ -484,7 +548,11 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
     a.download = `eshragh-skill-evaluations-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    onNotify('success', 'خروجی CSV میز ارزیابی دانلود شد', `${toPersianDigits(filteredItems.length)} ردیف مهارتی`);
+    onNotify(
+      'success',
+      'خروجی CSV میز ارزیابی دانلود شد',
+      `${toPersianDigits(filteredItems.length)} ردیف مهارتی`
+    );
   };
 
   const handleNavigate = (dir: 'prev' | 'next') => {
@@ -508,7 +576,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
           </h3>
           <p className="mt-1 max-w-[290px] text-xs text-status-gray leading-6">
             روی هر مهارت احرازشده کلیک کنید تا محصولات تولیدی، لینک‌ها، پیوست‌ها و ابزار سطح‌بندی
-            (الف، ب، ج و د) اینجا نمایش داده شود.
+            بر اساس ۴ مؤلفه (کمیت، کیفیت، محتوا و محیط) اینجا نمایش داده شود.
           </p>
         </div>
       );
@@ -516,6 +584,9 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
 
     const currentSavedGrade = getItemGrade(activeItem.id);
     const currentGradeMeta = SKILL_GRADE_META[currentSavedGrade];
+    const activeLifecycle = activeEvaluation
+      ? computeEvaluationLifecycle(activeEvaluation)
+      : null;
     const relatedCard = activeItem.evidence.relatedCard;
     const relatedEnvs = activeItem.evidence.relatedEnvironments || [];
     const relatedAttachments = activeItem.evidence.relatedAttachments || [];
@@ -538,7 +609,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
             </div>
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-status-gray">
-                مرحله ۲ · پرونده سطح‌بندی مهارت
+                مرحله ۲ · پرونده سطح‌بندی و اعتبار مهارت
               </div>
               <div className="text-xs font-bold text-brand-primary truncate">
                 {activeItem.title}
@@ -583,7 +654,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
 
         {/* Scrollable Inspector Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* User + Current Grade Summary */}
+          {/* User + Current Grade + Active Validity Summary */}
           <div className="rounded-[12px] border border-ui-border bg-ui-subtle/60 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -613,6 +684,90 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                 <span>{currentGradeMeta.fullLabel}</span>
               </span>
             </div>
+
+            {/* Live Validity & Active Days Monitor for Admin */}
+            {activeEvaluation && activeLifecycle && ['A', 'B', 'C'].includes(activeEvaluation.grade) && (
+              <div
+                className={`rounded-[10px] border p-2.5 text-[11px] space-y-2 ${
+                  activeLifecycle.isStagnantClosed
+                    ? 'border-rose-200 bg-rose-50 text-rose-900'
+                    : activeLifecycle.needsRenewalAction
+                    ? 'border-amber-300 bg-amber-50 text-amber-950'
+                    : 'border-sky-200 bg-sky-50/80 text-sky-950'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-extrabold">
+                    <CalendarClock className="h-4 w-4 shrink-0" />
+                    {activeLifecycle.isStagnantClosed ? (
+                      <span>کارت فعالیت راکد و بسته‌شده (پاسخ «خیر» کاربر)</span>
+                    ) : activeLifecycle.remainingDays > 0 ? (
+                      <span>
+                        این فعالیت تا {toPersianDigits(activeLifecycle.remainingDays)} روز دیگر فعال است
+                      </span>
+                    ) : (
+                      <span>مهلت اعتبار به پایان رسیده (در انتظار تعیین وضعیت)</span>
+                    )}
+                  </span>
+                  <span className="text-[10px] font-bold tabular-nums opacity-85">
+                    کل دوره: {toPersianDigits(activeLifecycle.validityDays)} روز
+                  </span>
+                </div>
+
+                {!activeLifecycle.isStagnantClosed && (
+                  <>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/80">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          activeLifecycle.needsRenewalAction ? 'bg-amber-500' : 'bg-sky-600'
+                        }`}
+                        style={{ width: `${activeLifecycle.progressPercent}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] opacity-90">
+                      <span>
+                        پایان اعتبار: {formatPersianDateOnly(activeLifecycle.validUntilIso)}
+                      </span>
+                      <span>
+                        یادآوری خودکار: {toPersianDigits(activeLifecycle.reminderDaysBefore)} روز مانده به پایان
+                      </span>
+                      {activeEvaluation.renewalCount > 0 && (
+                        <span className="font-bold text-emerald-700">
+                          تمدید استمرار: {toPersianDigits(activeEvaluation.renewalCount)} نوبت
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {activeEvaluation.continuationNote && (
+                  <div className="rounded-[7px] bg-white/80 px-2 py-1.5 text-[10px] text-brand-text">
+                    <span className="font-bold text-brand-primary">آخرین گزارش ادامه فعالیت کاربر: </span>
+                    {activeEvaluation.continuationNote}
+                  </div>
+                )}
+
+                {/* Admin Trigger Reminder Button */}
+                {!activeLifecycle.isStagnantClosed && (
+                  <div className="pt-1 flex items-center justify-between gap-2 border-t border-black/10">
+                    <span className="text-[10px] opacity-85">
+                      ارسال پیام استعلام استمرار (بله / خیر) در ۳ کانال:
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSendingReminder}
+                      onClick={() => void handleSendPreExpiryReminder()}
+                      className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-brand-primary px-2.5 text-[10px] font-bold text-white hover:opacity-95 disabled:opacity-50"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>
+                        {isSendingReminder ? 'در حال ارسال...' : 'ارسال یادآوری استمرار'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Stage 1 verification badge */}
             <div className="flex items-start gap-2 rounded-[8px] border border-emerald-200 bg-emerald-50/75 px-2.5 py-2 text-[11px] text-emerald-900">
@@ -871,7 +1026,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
             )}
           </div>
 
-          {/* Section 2: Criteria Scoring & Grade Assignment (الف / ب / ج / د) */}
+          {/* Section 2: 4-Component Evaluation Form (کمیت · کیفیت · محتوا · محیط) */}
           <form
             onSubmit={handleSubmitEvaluation}
             className="rounded-[12px] border border-ui-border bg-brand-surface p-3.5 space-y-4 shadow-xs"
@@ -879,7 +1034,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
             <div className="flex items-center justify-between gap-2 border-b border-ui-border pb-2.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-primary">
                 <Award className="h-4 w-4 text-brand-gold" />
-                <span>فرم ارزیابی و تعیین سطح مهارت</span>
+                <span>فرم ارزیابی ۴ مؤلفه‌ای و تعیین سطح مهارت</span>
               </span>
               <div className="flex items-center gap-1.5 text-[11px] font-extrabold">
                 <span className="text-status-gray">امتیاز کل:</span>
@@ -889,20 +1044,23 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
               </div>
             </div>
 
-            {/* 4 Rubric Sliders */}
+            {/* Exact 4 Criteria Sliders: 1-کمیت, 2-کیفیت, 3-محتوا, 4-محیط */}
             <div className="space-y-3">
-              {CRITERIA_DEFINITIONS.map((criterion) => {
+              {SKILL_CRITERIA_DEFINITIONS.map((criterion) => {
                 const value = draftCriteria[criterion.key];
                 return (
-                  <div key={criterion.key} className="space-y-1">
+                  <div
+                    key={criterion.key}
+                    className="rounded-[9px] border border-ui-border/80 bg-ui-subtle/35 p-2.5 space-y-1"
+                  >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <label
                         htmlFor={`eval-${criterion.key}`}
-                        className="font-bold text-brand-text"
+                        className="font-extrabold text-brand-primary"
                       >
                         {criterion.label}
                       </label>
-                      <span className="font-extrabold text-brand-primary tabular-nums text-[11px]">
+                      <span className="font-extrabold text-brand-primary tabular-nums text-[11px] rounded-[6px] bg-brand-surface border border-ui-border px-2 py-0.5">
                         {toPersianDigits(value)} / ۲۵
                       </span>
                     </div>
@@ -916,21 +1074,42 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                       onChange={(e) => handleCriteriaChange(criterion.key, Number(e.target.value))}
                       className="w-full accent-brand-primary cursor-pointer h-1.5 rounded-lg"
                     />
-                    <div className="text-[10px] text-status-gray">{criterion.hint}</div>
+                    <div className="text-[10px] text-status-gray leading-4">{criterion.hint}</div>
                   </div>
                 );
               })}
 
-              {/* Suggested Grade Hint */}
-              <div className="flex items-center justify-between gap-2 rounded-[9px] border border-ui-border bg-ui-subtle/70 px-3 py-2 text-[11px]">
-                <span className="text-status-gray">
-                  سطح پیشنهادی بر اساس امتیاز ({toPersianDigits(totalScore)} از ۱۰۰):
-                </span>
-                <span
-                  className={`inline-flex items-center rounded-[6px] border px-2 py-0.5 font-extrabold ${SKILL_GRADE_META[suggestedGrade].badgeClass}`}
-                >
-                  {SKILL_GRADE_META[suggestedGrade].fullLabel}
-                </span>
+              {/* Suggested Grade + Live Validity Formula Preview */}
+              <div className="rounded-[10px] border border-brand-primary/20 bg-ui-primary-soft/50 p-2.5 text-[11px] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-brand-text font-medium">
+                    سطح پیشنهادی ({toPersianDigits(totalScore)} از ۱۰۰):
+                  </span>
+                  <span
+                    className={`inline-flex items-center rounded-[6px] border px-2 py-0.5 font-extrabold ${SKILL_GRADE_META[suggestedGrade].badgeClass}`}
+                  >
+                    {SKILL_GRADE_META[suggestedGrade].fullLabel}
+                  </span>
+                </div>
+                <div className="flex items-start gap-1.5 text-[10px] text-brand-primary leading-5 border-t border-brand-primary/15 pt-1.5">
+                  <CalendarClock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    {draftValidityFormula.validityDays > 0 ? (
+                      <>
+                        <strong>فرمول اعتبار فعال:</strong> این فعالیت تا{' '}
+                        <strong>{toPersianDigits(draftValidityFormula.validityDays)} روز</strong>{' '}
+                        فعال خواهد بود و{' '}
+                        <strong>
+                          {toPersianDigits(draftValidityFormula.reminderDaysBefore)} روز
+                        </strong>{' '}
+                        مانده به اتمام، پیام استعلام استمرار (بله/خیر) از طریق اعلان نرم‌افزاری،
+                        پیامک و ربات شبکه‌های اجتماعی ارسال می‌شود.
+                      </>
+                    ) : (
+                      draftValidityFormula.formulaDescriptionFa
+                    )}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -979,15 +1158,13 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
 
             {/* Evaluator Note + Quick Templates */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="evaluator-note-input"
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-primary"
-                >
-                  <MessageSquarePlus className="h-3.5 w-3.5 text-brand-tertiary" />
-                  <span>جمع‌بندی و دلیل تعیین سطح</span>
-                </label>
-              </div>
+              <label
+                htmlFor="evaluator-note-input"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-primary"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 text-brand-tertiary" />
+                <span>جمع‌بندی و دلیل تعیین سطح</span>
+              </label>
 
               <div className="flex flex-wrap gap-1.5">
                 {GRADE_NOTE_TEMPLATES[draftGrade].map((tpl, idx) => (
@@ -1007,7 +1184,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                 rows={3}
                 value={draftNote}
                 onChange={(e) => setDraftNote(e.target.value)}
-                placeholder="دلیل اعطای سطح (الف، ب، ج) یا علت رد در ارزیابی (سطح د) را بنویسید..."
+                placeholder="دلیل اعطای سطح (الف، ب، ج) یا علت رد در ارزیابی (سطح د) بر اساس ۴ مؤلفه را بنویسید..."
                 className="w-full rounded-[10px] border border-ui-border-strong bg-brand-surface p-2.5 text-xs leading-6 text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:outline-none"
               />
             </div>
@@ -1021,17 +1198,84 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
               <span>
                 {isSaving
                   ? 'در حال ثبت در دیتابیس...'
-                  : `ثبت ${SKILL_GRADE_META[draftGrade].fullLabel} در دیتابیس`}
+                  : `ثبت ${SKILL_GRADE_META[draftGrade].fullLabel} و صدور اعلان اعتبار`}
               </span>
             </button>
           </form>
 
-          {/* Section 3: Evaluation Audit History */}
+          {/* Section 3: Multi-Channel Notifications Log (In-App · SMS · Social Bot) */}
+          {itemNotifications.length > 0 && (
+            <div className="rounded-[12px] border border-ui-border bg-ui-subtle/50 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-primary">
+                  <Bell className="h-4 w-4 text-brand-tertiary" />
+                  <span>گزارش اعلان‌های چندکاناله (درون‌برنامه‌ای · پیامک · ربات)</span>
+                </span>
+                <span className="rounded-full bg-ui-primary-soft px-2 py-0.5 text-[10px] font-bold text-brand-primary tabular-nums">
+                  {toPersianDigits(itemNotifications.length)}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {itemNotifications.slice(0, 6).map((notif) => (
+                  <div
+                    key={notif.id}
+                    className="rounded-[9px] border border-ui-border bg-brand-surface p-2.5 text-[11px] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 text-[10px] font-bold ${
+                          notif.notificationType === 'pre_expiry_reminder'
+                            ? 'bg-amber-50 text-amber-900 border border-amber-200'
+                            : notif.notificationType === 'activity_closed'
+                            ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                            : notif.notificationType === 'renewal_confirmed'
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-sky-50 text-sky-800 border border-sky-200'
+                        }`}
+                      >
+                        {notif.notificationType === 'pre_expiry_reminder'
+                          ? 'یادآوری استمرار (بله/خیر)'
+                          : notif.notificationType === 'activity_closed'
+                          ? 'بسته‌شدن فعالیت'
+                          : notif.notificationType === 'renewal_confirmed'
+                          ? 'تأیید استمرار و تمدید'
+                          : 'اعلام اولیه مدت اعتبار'}
+                      </span>
+                      <span className="text-[10px] text-status-gray">
+                        {formatPersianDateTime(notif.createdAt)}
+                      </span>
+                    </div>
+                    <p className="text-brand-text leading-5">{notif.messageFa}</p>
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {notif.channels.map((ch) => (
+                        <span
+                          key={ch.channel}
+                          className="inline-flex items-center gap-1 rounded-full bg-ui-subtle border border-ui-border px-2 py-0.5 text-[9.5px] font-medium text-status-gray"
+                        >
+                          <Smartphone className="h-2.5 w-2.5 text-brand-tertiary" />
+                          <span>
+                            {ch.channel === 'in_app'
+                              ? 'اعلان نرم‌افزاری'
+                              : ch.channel === 'sms'
+                              ? 'پیامک'
+                              : 'ربات شبکه اجتماعی'}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Section 4: Evaluation Audit History */}
           {activeEvaluation && activeEvaluation.history && activeEvaluation.history.length > 0 && (
             <div className="rounded-[12px] border border-ui-border bg-ui-subtle/50 p-3.5 space-y-2.5">
               <div className="flex items-center gap-1.5 text-xs font-bold text-brand-primary">
                 <History className="h-4 w-4 text-brand-tertiary" />
-                <span>تاریخچه سطح‌بندی این مهارت</span>
+                <span>تاریخچه سطح‌بندی و تمدید این مهارت</span>
               </div>
               <div className="space-y-2">
                 {activeEvaluation.history.map((entry) => (
@@ -1070,10 +1314,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   };
 
   return (
-    <div
-      data-eshragh-module="EvaluationAdminWorkspace"
-      className="space-y-5"
-    >
+    <div data-eshragh-module="EvaluationAdminWorkspace" className="space-y-5">
       {/* 2-Stage Pipeline Banner */}
       <section className="rounded-[14px] border border-brand-primary/20 bg-gradient-to-l from-ui-primary-soft/80 via-brand-surface to-brand-surface p-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="space-y-1">
@@ -1085,13 +1326,15 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
             <span className="text-status-gray">←</span>
             <span className="inline-flex items-center gap-1 rounded-full bg-brand-primary px-2.5 py-0.5 text-[11px] text-white">
               <Award className="h-3.5 w-3.5" />
-              مرحله ۲: میز ارزیابی و سطح‌بندی (الف · ب · ج · د)
+              مرحله ۲: میز ارزیابی ۴ مؤلفه‌ای (کمیت · کیفیت · محتوا · محیط)
             </span>
           </div>
           <p className="text-xs text-brand-text leading-6">
-            تنها مهارت‌هایی که در مرحله اول <strong>احراز شده</strong> باشند وارد این میز می‌شوند.
-            بر اساس محصولات تولیدی، فعالیت‌های مهارتی، لینک‌ها و پیوست‌ها، سطح <strong>الف</strong>،{' '}
-            <strong>ب</strong>، <strong>ج</strong> یا <strong>د (رد شده)</strong> را ثبت کنید.
+            مهارت‌های احرازشده بر اساس <strong>کمیت</strong>، <strong>کیفیت</strong>،{' '}
+            <strong>محتوای دینی-فرهنگی</strong> و <strong>محیط و مخاطب</strong> در سطوح{' '}
+            <strong>الف</strong>، <strong>ب</strong>، <strong>ج</strong> یا{' '}
+            <strong>د (رد شده)</strong> سطح‌بندی می‌شوند و مدت اعتبار فعال آن‌ها با فرمول سطح به‌طور
+            خودکار محاسبه و اطلاع‌رسانی می‌گردد.
           </p>
         </div>
 
@@ -1268,7 +1511,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                     <tr className="border-b border-ui-border bg-ui-subtle/70 text-[11px] font-bold text-status-gray">
                       <th className="py-3 px-3.5">کاربر</th>
                       <th className="py-3 px-3.5">مهارت احرازشده و مستندات</th>
-                      <th className="py-3 px-3.5">سطح فعلی</th>
+                      <th className="py-3 px-3.5">سطح و اعتبار فعال</th>
                       <th className="py-3 px-3.5">سطح‌بندی سریع</th>
                       <th className="py-3 px-3.5 text-center">بررسی</th>
                     </tr>
@@ -1278,6 +1521,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                       const rec = evaluations[item.id];
                       const currentGrade = rec?.grade || 'pending';
                       const gradeMeta = SKILL_GRADE_META[currentGrade];
+                      const lifecycle = rec ? computeEvaluationLifecycle(rec) : null;
                       const isSelected = activeItem?.id === item.id;
                       const envsCount = item.evidence.relatedEnvironments?.length || 0;
                       const attsCount = item.evidence.relatedAttachments?.length || 0;
@@ -1291,9 +1535,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                             setMobileDrawerOpen(true);
                           }}
                           className={`cursor-pointer transition-colors ${
-                            isSelected
-                              ? 'bg-ui-primary-soft/65'
-                              : 'hover:bg-ui-subtle/50'
+                            isSelected ? 'bg-ui-primary-soft/65' : 'hover:bg-ui-subtle/50'
                           }`}
                         >
                           {/* User */}
@@ -1346,16 +1588,34 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                             </div>
                           </td>
 
-                          {/* Current Grade */}
-                          <td className="py-3 px-3.5 align-top whitespace-nowrap">
+                          {/* Current Grade + Active Days */}
+                          <td className="py-3 px-3.5 align-top whitespace-nowrap space-y-1">
                             <span
                               className={`inline-flex items-center gap-1 rounded-[8px] border px-2 py-1 text-[11px] font-extrabold ${gradeMeta.badgeClass}`}
                             >
                               <span>{gradeMeta.fullLabel}</span>
                             </span>
                             {rec && rec.scorePercent !== null && rec.scorePercent !== undefined && (
-                              <div className="mt-1 text-[10px] font-bold text-status-gray tabular-nums">
+                              <div className="text-[10px] font-bold text-status-gray tabular-nums">
                                 امتیاز: {toPersianDigits(rec.scorePercent)} از ۱۰۰
+                              </div>
+                            )}
+                            {lifecycle && ['A', 'B', 'C'].includes(currentGrade) && (
+                              <div
+                                className={`inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px] font-bold ${
+                                  lifecycle.isStagnantClosed
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : lifecycle.needsRenewalAction
+                                    ? 'bg-amber-50 text-amber-900'
+                                    : 'bg-sky-50 text-sky-800'
+                                }`}
+                              >
+                                <CalendarClock className="h-3 w-3" />
+                                {lifecycle.isStagnantClosed ? (
+                                  <span>راکد و بسته‌شده</span>
+                                ) : (
+                                  <span>فعال تا {toPersianDigits(lifecycle.remainingDays)} روز</span>
+                                )}
                               </div>
                             )}
                           </td>
@@ -1414,7 +1674,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
           </section>
 
           {/* Desktop Right Sticky Evaluation & Evidence Panel */}
-          <aside className="hidden xl:block xl:w-[490px] 2xl:w-[530px] shrink-0 sticky top-[76px] max-h-[calc(100dvh-96px)] overflow-hidden rounded-[14px] border border-ui-border shadow-xs">
+          <aside className="hidden xl:block xl:w-[500px] 2xl:w-[540px] shrink-0 sticky top-[76px] max-h-[calc(100dvh-96px)] overflow-hidden rounded-[14px] border border-ui-border shadow-xs">
             <div className="h-[calc(100dvh-96px)]">{renderInspectorContent(false)}</div>
           </aside>
         </div>

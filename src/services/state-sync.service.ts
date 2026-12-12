@@ -10,6 +10,7 @@ import {
 } from '../lib/storage';
 import { ActivityRecord } from '../types/activity';
 import {
+  ActivityRenewalNotification,
   AdminReviewStore,
   SkillEvaluationCriteriaScores,
   SkillEvaluationGrade,
@@ -686,6 +687,7 @@ export async function fetchSkillEvaluationsFromDb(): Promise<SkillEvaluationStor
 }
 
 export interface SaveSkillEvaluationPayload {
+  cardId?: string;
   userId?: string;
   userPhone?: string;
   skillName?: string;
@@ -717,10 +719,130 @@ export async function saveSkillEvaluationToDb(
         ...cachedSkillEvaluations,
         [itemId]: data.evaluation,
       };
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('eshragh:evaluations-updated'));
+      }
       return data.evaluation;
     }
     return null;
   } catch {
     return null;
+  }
+}
+
+export async function sendSkillRenewalReminderFromAdmin(
+  itemId: string,
+  triggeredBy?: string
+): Promise<{
+  evaluation: SkillEvaluationRecord;
+  notification: ActivityRenewalNotification;
+} | null> {
+  try {
+    const response = await fetch(
+      `/api/state/admin/evaluations/${encodeURIComponent(itemId)}/send-reminder`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ triggeredBy }),
+      }
+    );
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      evaluation?: SkillEvaluationRecord;
+      notification?: ActivityRenewalNotification;
+    };
+    if (data.evaluation) {
+      cachedSkillEvaluations = {
+        ...cachedSkillEvaluations,
+        [itemId]: data.evaluation,
+      };
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('eshragh:evaluations-updated'));
+      }
+    }
+    if (data.evaluation && data.notification) {
+      return { evaluation: data.evaluation, notification: data.notification };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function respondToSkillRenewalInDb(
+  itemId: string,
+  payload: {
+    response: 'yes' | 'no';
+    continuationNote?: string;
+    continuationLink?: string;
+    actorName?: string;
+  }
+): Promise<{
+  evaluation: SkillEvaluationRecord;
+  notification: ActivityRenewalNotification;
+} | null> {
+  try {
+    const response = await fetch(
+      `/api/state/evaluations/${encodeURIComponent(itemId)}/respond`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      evaluation?: SkillEvaluationRecord;
+      notification?: ActivityRenewalNotification;
+    };
+    if (data.evaluation) {
+      cachedSkillEvaluations = {
+        ...cachedSkillEvaluations,
+        [itemId]: data.evaluation,
+      };
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('eshragh:evaluations-updated'));
+      }
+    }
+    if (data.evaluation && data.notification) {
+      return { evaluation: data.evaluation, notification: data.notification };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchRenewalNotificationsFromDb(filter?: {
+  userId?: string;
+  phone?: string;
+  itemId?: string;
+  limit?: number;
+}): Promise<ActivityRenewalNotification[]> {
+  try {
+    const qs = new URLSearchParams();
+    if (filter?.userId) qs.set('userId', filter.userId);
+    if (filter?.phone) qs.set('phone', filter.phone);
+    if (filter?.itemId) qs.set('itemId', filter.itemId);
+    if (filter?.limit) qs.set('limit', String(filter.limit));
+    const url = qs.toString() ? `/api/state/notifications?${qs.toString()}` : '/api/state/notifications';
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) return [];
+    const data = (await response.json()) as { notifications?: ActivityRenewalNotification[] };
+    return Array.isArray(data.notifications) ? data.notifications : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function dismissRenewalNotificationInDb(notificationId: string): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `/api/state/notifications/${encodeURIComponent(notificationId)}/dismiss`,
+      { method: 'POST' }
+    );
+    return response.ok;
+  } catch {
+    return false;
   }
 }

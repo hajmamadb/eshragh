@@ -1,12 +1,26 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Award, ChevronLeft, ChevronRight } from 'lucide-react';
+import { findEvaluationForRoleSkill, getGradeShortFa } from '../../lib/skill-evaluation';
+import {
+  fetchSkillEvaluationsFromDb,
+  getCachedSkillEvaluations,
+} from '../../services/state-sync.service';
+import { SkillEvaluationGrade, SkillEvaluationStore } from '../../types/admin';
 import { ResolvedUserRoleSkill } from '../../types/role';
 
 interface RoleSkillsCarouselProps {
   items: ResolvedUserRoleSkill[];
   onSelect: (item: ResolvedUserRoleSkill) => void;
+  evaluations?: SkillEvaluationStore;
   intervalMs?: number;
 }
+
+const GRADE_PILL_STYLES: Record<'A' | 'B' | 'C' | 'D', string> = {
+  A: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+  B: 'bg-sky-100 text-sky-800 border-sky-200',
+  C: 'bg-amber-100 text-amber-900 border-amber-200',
+  D: 'bg-rose-100 text-rose-800 border-rose-200',
+};
 
 const RING_RADIUS = 12.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -14,10 +28,35 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 export const RoleSkillsCarousel: React.FC<RoleSkillsCarouselProps> = ({
   items,
   onSelect,
+  evaluations,
   intervalMs = 3200,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const copyARef = useRef<HTMLDivElement | null>(null);
+  const [liveEvalTick, setLiveEvalTick] = useState(0);
+
+  useEffect(() => {
+    const onUpdated = () => setLiveEvalTick((t) => t + 1);
+    window.addEventListener('eshragh:evaluations-updated', onUpdated);
+    if (!evaluations && Object.keys(getCachedSkillEvaluations()).length === 0) {
+      void fetchSkillEvaluationsFromDb().then(() => setLiveEvalTick((t) => t + 1));
+    }
+    return () => window.removeEventListener('eshragh:evaluations-updated', onUpdated);
+  }, [evaluations]);
+
+  const effectiveEvaluations = useMemo(
+    () => evaluations || getCachedSkillEvaluations(),
+    [evaluations, liveEvalTick]
+  );
+
+  const getGradeForSkill = useCallback(
+    (rs: ResolvedUserRoleSkill): SkillEvaluationGrade | null => {
+      const rec = findEvaluationForRoleSkill(rs, effectiveEvaluations);
+      if (!rec || rec.grade === 'pending') return null;
+      return rec.grade;
+    },
+    [effectiveEvaluations]
+  );
 
   const [offsetPx, setOffsetPx] = useState(0);
   const [animate, setAnimate] = useState(false);
@@ -222,34 +261,54 @@ export const RoleSkillsCarousel: React.FC<RoleSkillsCarouselProps> = ({
           }}
         >
           <div ref={copyARef} className="flex shrink-0 items-center gap-1.5 pe-1.5">
-            {carouselUnit.map(({ rs, key }) => (
-              <button
-                key={`a-${key}`}
-                type="button"
-                dir="rtl"
-                onClick={() => onSelect(rs)}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs hover:bg-[#ECEEF6] transition-colors cursor-pointer"
-              >
-                <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                <span>{rs.displayName}</span>
-              </button>
-            ))}
+            {carouselUnit.map(({ rs, key }) => {
+              const grade = getGradeForSkill(rs);
+              return (
+                <button
+                  key={`a-${key}`}
+                  type="button"
+                  dir="rtl"
+                  onClick={() => onSelect(rs)}
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs hover:bg-[#ECEEF6] transition-colors cursor-pointer"
+                >
+                  <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+                  <span>{rs.displayName}</span>
+                  {grade && grade !== 'pending' && (
+                    <span
+                      className={`inline-flex items-center rounded-[5px] border px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${GRADE_PILL_STYLES[grade]}`}
+                    >
+                      {grade === 'D' ? 'رد شده' : getGradeShortFa(grade)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 pe-1.5" aria-hidden="true">
-            {carouselUnit.map(({ rs, key }) => (
-              <button
-                key={`b-${key}`}
-                type="button"
-                tabIndex={-1}
-                dir="rtl"
-                onClick={() => onSelect(rs)}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs hover:bg-[#ECEEF6] transition-colors cursor-pointer"
-              >
-                <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                <span>{rs.displayName}</span>
-              </button>
-            ))}
+            {carouselUnit.map(({ rs, key }) => {
+              const grade = getGradeForSkill(rs);
+              return (
+                <button
+                  key={`b-${key}`}
+                  type="button"
+                  tabIndex={-1}
+                  dir="rtl"
+                  onClick={() => onSelect(rs)}
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs hover:bg-[#ECEEF6] transition-colors cursor-pointer"
+                >
+                  <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+                  <span>{rs.displayName}</span>
+                  {grade && grade !== 'pending' && (
+                    <span
+                      className={`inline-flex items-center rounded-[5px] border px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${GRADE_PILL_STYLES[grade]}`}
+                    >
+                      {grade === 'D' ? 'رد شده' : getGradeShortFa(grade)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

@@ -4,6 +4,10 @@ import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import { APP_PAGES_CATALOG, AppPageDefinition } from '../../src/lib/routes';
 import {
+  calculateSkillValidityFormula,
+  normalizeSkillCriteria,
+} from '../../src/lib/skill-evaluation';
+import {
   INITIAL_GROUPS_REGISTRY,
   INITIAL_REFERENCE_CATALOGS,
 } from './catalog-seed';
@@ -120,6 +124,7 @@ export class EshraghCoreDatabase {
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.initSchema();
+    this.ensureSkillEvaluationColumns();
     this.syncPagesRegistry();
     this.seedReferenceCatalogsIfEmpty();
     this.seedGroupsRegistryIfEmpty();
@@ -287,6 +292,7 @@ export class EshraghCoreDatabase {
 
       CREATE TABLE IF NOT EXISTS skill_evaluations_store (
         item_id TEXT PRIMARY KEY,
+        card_id TEXT NOT NULL DEFAULT '',
         user_id TEXT NOT NULL DEFAULT '',
         user_phone TEXT NOT NULL DEFAULT '',
         skill_name TEXT NOT NULL DEFAULT '',
@@ -296,6 +302,17 @@ export class EshraghCoreDatabase {
         criteria_scores_json TEXT NOT NULL DEFAULT '{}',
         evaluator_note TEXT NOT NULL DEFAULT '',
         evaluated_by TEXT NOT NULL DEFAULT 'ارزیاب سامانه',
+        validity_days INTEGER NOT NULL DEFAULT 0,
+        reminder_days_before INTEGER NOT NULL DEFAULT 7,
+        valid_until TEXT NOT NULL DEFAULT '',
+        reminder_at TEXT NOT NULL DEFAULT '',
+        lifecycle_status TEXT NOT NULL DEFAULT 'pending',
+        reminder_sent_at TEXT NOT NULL DEFAULT '',
+        reminder_response TEXT NOT NULL DEFAULT '',
+        renewal_count INTEGER NOT NULL DEFAULT 0,
+        last_renewed_at TEXT NOT NULL DEFAULT '',
+        continuation_note TEXT NOT NULL DEFAULT '',
+        closed_at TEXT NOT NULL DEFAULT '',
         history_json TEXT NOT NULL DEFAULT '[]',
         evaluated_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -305,6 +322,35 @@ export class EshraghCoreDatabase {
         ON skill_evaluations_store (grade);
       CREATE INDEX IF NOT EXISTS idx_skill_evaluations_user
         ON skill_evaluations_store (user_id);
+
+      CREATE TABLE IF NOT EXISTS activity_renewal_notifications (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        card_id TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL DEFAULT '',
+        user_phone TEXT NOT NULL DEFAULT '',
+        skill_name TEXT NOT NULL DEFAULT '',
+        activity_title TEXT NOT NULL DEFAULT '',
+        grade TEXT NOT NULL DEFAULT 'pending',
+        notification_type TEXT NOT NULL,
+        channels_json TEXT NOT NULL DEFAULT '[]',
+        message_fa TEXT NOT NULL,
+        validity_days INTEGER NOT NULL DEFAULT 0,
+        remaining_days INTEGER NOT NULL DEFAULT 0,
+        requires_action INTEGER NOT NULL DEFAULT 0,
+        action_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        responded_at TEXT NOT NULL DEFAULT ''
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_renewal_notif_item
+        ON activity_renewal_notifications (item_id);
+      CREATE INDEX IF NOT EXISTS idx_renewal_notif_phone
+        ON activity_renewal_notifications (user_phone);
+      CREATE INDEX IF NOT EXISTS idx_renewal_notif_user
+        ON activity_renewal_notifications (user_id);
+      CREATE INDEX IF NOT EXISTS idx_renewal_notif_created
+        ON activity_renewal_notifications (created_at DESC);
 
       CREATE TABLE IF NOT EXISTS global_app_state (
         state_key TEXT PRIMARY KEY,
@@ -1395,7 +1441,357 @@ export class EshraghCoreDatabase {
     }
   }
 
+  private ensureSkillEvaluationColumns(): void {
+    const existingCols = new Set(
+      (
+        this.db
+          .prepare('PRAGMA table_info(skill_evaluations_store)')
+          .all() as Array<{ name?: string }>
+      )
+        .map((c) => String(c.name || ''))
+        .filter(Boolean)
+    );
+
+    const migrations: Array<[string, string]> = [
+      ['card_id', "TEXT NOT NULL DEFAULT ''"],
+      ['validity_days', 'INTEGER NOT NULL DEFAULT 0'],
+      ['reminder_days_before', 'INTEGER NOT NULL DEFAULT 7'],
+      ['valid_until', "TEXT NOT NULL DEFAULT ''"],
+      ['reminder_at', "TEXT NOT NULL DEFAULT ''"],
+      ['lifecycle_status', "TEXT NOT NULL DEFAULT 'pending'"],
+      ['reminder_sent_at', "TEXT NOT NULL DEFAULT ''"],
+      ['reminder_response', "TEXT NOT NULL DEFAULT ''"],
+      ['renewal_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['last_renewed_at', "TEXT NOT NULL DEFAULT ''"],
+      ['continuation_note', "TEXT NOT NULL DEFAULT ''"],
+      ['closed_at', "TEXT NOT NULL DEFAULT ''"],
+    ];
+
+    for (const [col, def] of migrations) {
+      if (!existingCols.has(col)) {
+        this.db.exec(`ALTER TABLE skill_evaluations_store ADD COLUMN ${col} ${def}`);
+      }
+    }
+  }
+
+  private buildMultiChannelDelivery(userPhone: string, now: string): Array<Record<string, unknown>> {
+    const cleanPhone = userPhone || 'کاربر سامانه';
+    return [
+      {
+        channel: 'in_app',
+        labelFa: 'اعلان درون نرم‌افزاری و نوتیفیکیشن',
+        destination: 'پروفایل کاربر در سامانه اشراق',
+        status: 'delivered',
+        sentAt: now,
+      },
+      {
+        channel: 'sms',
+        labelFa: 'پیامک (SMS)',
+        destination: cleanPhone,
+        status: 'queued',
+        sentAt: now,
+      },
+      {
+        channel: 'social_bot',
+        labelFa: 'ربات اطلاع‌رسانی شبکه‌های اجتماعی (ایتا / بله)',
+        destination: cleanPhone,
+        status: 'queued',
+        sentAt: now,
+      },
+    ];
+  }
+
+  private createRenewalNotificationRow(input: {
+    itemId: string;
+    cardId: string;
+    userId: string;
+    userPhone: string;
+    skillName: string;
+    activityTitle: string;
+    grade: string;
+    notificationType:
+      | 'initial_grant'
+      | 'pre_expiry_reminder'
+      | 'renewal_confirmed'
+      | 'activity_closed';
+    messageFa: string;
+    validityDays: number;
+    remainingDays: number;
+    requiresAction: boolean;
+  }): Record<string, unknown> {
+    const id = `rnf-${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    const channels = this.buildMultiChannelDelivery(input.userPhone, now);
+
+    this.db
+      .prepare(
+        `INSERT INTO activity_renewal_notifications (
+          id, item_id, card_id, user_id, user_phone, skill_name, activity_title, grade,
+          notification_type, channels_json, message_fa, validity_days, remaining_days,
+          requires_action, action_status, created_at, responded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.itemId,
+        input.cardId,
+        input.userId,
+        input.userPhone,
+        input.skillName,
+        input.activityTitle,
+        input.grade,
+        input.notificationType,
+        JSON.stringify(channels),
+        input.messageFa,
+        Math.max(0, Math.round(input.validityDays)),
+        Math.max(0, Math.round(input.remainingDays)),
+        input.requiresAction ? 1 : 0,
+        input.requiresAction ? 'pending' : 'dismissed',
+        now,
+        ''
+      );
+
+    return {
+      id,
+      itemId: input.itemId,
+      cardId: input.cardId,
+      userId: input.userId,
+      userPhone: input.userPhone,
+      skillName: input.skillName,
+      activityTitle: input.activityTitle,
+      grade: input.grade,
+      notificationType: input.notificationType,
+      channels,
+      messageFa: input.messageFa,
+      validityDays: Math.max(0, Math.round(input.validityDays)),
+      remainingDays: Math.max(0, Math.round(input.remainingDays)),
+      requiresAction: input.requiresAction,
+      actionStatus: input.requiresAction ? 'pending' : 'dismissed',
+      createdAt: now,
+      respondedAt: '',
+    };
+  }
+
+  private syncCardLifecycleInUserAccounts(params: {
+    userId: string;
+    userPhone: string;
+    cardId: string;
+    activityTitle: string;
+    skillName: string;
+    lifecycleStatus: 'active' | 'stagnant_closed';
+    continuationNote?: string;
+    continuationLink?: string;
+    now: string;
+  }): void {
+    const cleanPhone = String(params.userPhone || '').replace(/\D/g, '');
+    const rows = this.db
+      .prepare(
+        `SELECT account_scope_key, user_id, phone, activity_json
+         FROM user_accounts_state
+         WHERE activity_json IS NOT NULL AND activity_json != ''`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    for (const row of rows) {
+      const rowPhone = String(row.phone || '').replace(/\D/g, '');
+      const rowUserId = String(row.user_id || '');
+      const matchesAccount =
+        (params.userId && rowUserId === params.userId) ||
+        (cleanPhone && rowPhone && rowPhone.endsWith(cleanPhone.slice(-10)));
+      if (!matchesAccount) continue;
+
+      const activity = this.safeJsonParse<Record<string, unknown>>(row.activity_json);
+      if (!activity || !Array.isArray(activity.profileCards)) continue;
+
+      let modified = false;
+      const cards = (activity.profileCards as Array<Record<string, unknown>>).map((card) => {
+        const cardId = String(card.id || '');
+        const cardTitle = String(card.title || '').trim().toLowerCase();
+        const targetTitle = String(params.activityTitle || '').trim().toLowerCase();
+        const isTargetCard =
+          (params.cardId && cardId === params.cardId) ||
+          (targetTitle && cardTitle === targetTitle);
+        if (!isTargetCard) return card;
+
+        modified = true;
+        if (params.lifecycleStatus === 'stagnant_closed') {
+          return {
+            ...card,
+            lifecycleStatus: 'stagnant_closed',
+            closedAt: params.now,
+            updatedAt: params.now,
+          };
+        }
+
+        const prevLogs = Array.isArray(card.continuationLogs)
+          ? (card.continuationLogs as Array<Record<string, unknown>>)
+          : [];
+        const nextLogs = params.continuationNote
+          ? [
+              {
+                id: `cont-${crypto.randomUUID().slice(0, 8)}`,
+                note: params.continuationNote,
+                link: params.continuationLink || undefined,
+                skillName: params.skillName || undefined,
+                createdAt: params.now,
+              },
+              ...prevLogs,
+            ].slice(0, 20)
+          : prevLogs;
+
+        return {
+          ...card,
+          lifecycleStatus: 'active',
+          closedAt: undefined,
+          lastRenewedAt: params.now,
+          renewalCount: Number(card.renewalCount || 0) + (params.continuationNote ? 1 : 0),
+          continuationLogs: nextLogs,
+          updatedAt: params.now,
+        };
+      });
+
+      if (modified) {
+        const nextActivity = {
+          ...activity,
+          profileCards: cards,
+          updatedAt: params.now,
+        };
+        this.db
+          .prepare(
+            'UPDATE user_accounts_state SET activity_json = ?, updated_at = ? WHERE account_scope_key = ?'
+          )
+          .run(JSON.stringify(nextActivity), params.now, String(row.account_scope_key));
+      }
+    }
+  }
+
+  public checkAndDispatchDueReminders(): number {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM skill_evaluations_store
+         WHERE grade IN ('A', 'B', 'C')
+           AND lifecycle_status IN ('active', 'expiring_soon')
+           AND reminder_sent_at = ''
+           AND reminder_at != ''`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    let dispatched = 0;
+    for (const r of rows) {
+      const reminderMs = Date.parse(String(r.reminder_at || ''));
+      if (!Number.isFinite(reminderMs) || nowMs < reminderMs) continue;
+
+      const itemId = String(r.item_id || '');
+      const validUntilMs = Date.parse(String(r.valid_until || ''));
+      const remainingDays = Number.isFinite(validUntilMs)
+        ? Math.max(0, Math.ceil((validUntilMs - nowMs) / 86_400_000))
+        : Number(r.reminder_days_before || 7);
+      const skillName = String(r.skill_name || 'مهارت احرازشده');
+      const activityTitle = String(r.activity_title || 'کارت فعالیت');
+      const validityDays = Number(r.validity_days || 0);
+
+      const messageFa =
+        remainingDays > 0
+          ? `تنها ${remainingDays} روز تا پایان اعتبار مهارت «${skillName}» در کارت فعالیت «${activityTitle}» باقی مانده است. آیا این فعالیت توسط شما هنوز در حال انجام است؟`
+          : `مهلت اعتبار مهارت «${skillName}» در کارت فعالیت «${activityTitle}» به پایان رسیده است. آیا این فعالیت توسط شما هنوز در حال انجام است؟`;
+
+      this.createRenewalNotificationRow({
+        itemId,
+        cardId: String(r.card_id || ''),
+        userId: String(r.user_id || ''),
+        userPhone: String(r.user_phone || ''),
+        skillName,
+        activityTitle,
+        grade: String(r.grade || 'B'),
+        notificationType: 'pre_expiry_reminder',
+        messageFa,
+        validityDays,
+        remainingDays,
+        requiresAction: true,
+      });
+
+      this.db
+        .prepare(
+          `UPDATE skill_evaluations_store
+           SET reminder_sent_at = ?, reminder_response = '', lifecycle_status = ?, updated_at = ?
+           WHERE item_id = ?`
+        )
+        .run(nowIso, remainingDays > 0 ? 'expiring_soon' : 'expired', nowIso, itemId);
+
+      dispatched += 1;
+    }
+    return dispatched;
+  }
+
+  private mapSkillEvaluationRow(r: Record<string, unknown>): Record<string, unknown> {
+    const itemId = String(r.item_id || '');
+    const grade = String(r.grade || 'pending') as 'A' | 'B' | 'C' | 'D' | 'pending';
+    const scorePercent =
+      r.score_percent !== null && r.score_percent !== undefined ? Number(r.score_percent) : null;
+    const rawCriteria = this.safeJsonParse<Record<string, unknown>>(r.criteria_scores_json);
+    const criteriaScores = normalizeSkillCriteria(rawCriteria);
+    const formula = calculateSkillValidityFormula(grade, scorePercent);
+    const validityDays =
+      Number(r.validity_days || 0) > 0 ? Number(r.validity_days) : formula.validityDays;
+    const reminderDaysBefore =
+      Number(r.reminder_days_before || 0) > 0
+        ? Number(r.reminder_days_before)
+        : formula.reminderDaysBefore;
+    const evaluatedAt = String(r.evaluated_at || r.updated_at || '');
+    const baseMs = Date.parse(String(r.last_renewed_at || evaluatedAt || ''));
+    const validUntil =
+      String(r.valid_until || '') ||
+      (validityDays > 0 && Number.isFinite(baseMs)
+        ? new Date(baseMs + validityDays * 86_400_000).toISOString()
+        : '');
+    const reminderAt =
+      String(r.reminder_at || '') ||
+      (validUntil && reminderDaysBefore > 0
+        ? new Date(Date.parse(validUntil) - reminderDaysBefore * 86_400_000).toISOString()
+        : '');
+    const rawLifecycle = String(r.lifecycle_status || '');
+    const lifecycleStatus =
+      rawLifecycle && rawLifecycle !== 'pending'
+        ? rawLifecycle
+        : grade === 'D'
+        ? 'rejected'
+        : grade === 'pending'
+        ? 'pending'
+        : 'active';
+
+    return {
+      itemId,
+      cardId: String(r.card_id || ''),
+      userId: String(r.user_id || ''),
+      userPhone: String(r.user_phone || ''),
+      skillName: String(r.skill_name || ''),
+      activityTitle: String(r.activity_title || ''),
+      grade,
+      scorePercent,
+      criteriaScores,
+      evaluatorNote: String(r.evaluator_note || ''),
+      evaluatedBy: String(r.evaluated_by || 'ارزیاب سامانه'),
+      validityDays,
+      reminderDaysBefore,
+      validUntil,
+      reminderAt,
+      lifecycleStatus,
+      reminderSentAt: String(r.reminder_sent_at || ''),
+      reminderResponse: String(r.reminder_response || ''),
+      renewalCount: Number(r.renewal_count || 0),
+      lastRenewedAt: String(r.last_renewed_at || ''),
+      continuationNote: String(r.continuation_note || ''),
+      closedAt: String(r.closed_at || ''),
+      history: this.safeJsonParse<unknown[]>(r.history_json) || [],
+      evaluatedAt,
+      updatedAt: String(r.updated_at || ''),
+    };
+  }
+
   public getSkillEvaluations(): Record<string, Record<string, unknown>> {
+    this.checkAndDispatchDueReminders();
     const rows = this.db
       .prepare('SELECT * FROM skill_evaluations_store ORDER BY updated_at DESC')
       .all() as Array<Record<string, unknown>>;
@@ -1403,30 +1799,7 @@ export class EshraghCoreDatabase {
     for (const r of rows) {
       const itemId = String(r.item_id || '');
       if (!itemId) continue;
-      store[itemId] = {
-        itemId,
-        userId: String(r.user_id || ''),
-        userPhone: String(r.user_phone || ''),
-        skillName: String(r.skill_name || ''),
-        activityTitle: String(r.activity_title || ''),
-        grade: String(r.grade || 'pending'),
-        scorePercent:
-          r.score_percent !== null && r.score_percent !== undefined
-            ? Number(r.score_percent)
-            : null,
-        criteriaScores:
-          this.safeJsonParse<Record<string, number>>(r.criteria_scores_json) || {
-            outputQuality: 0,
-            consistency: 0,
-            audienceImpact: 0,
-            evidenceDepth: 0,
-          },
-        evaluatorNote: String(r.evaluator_note || ''),
-        evaluatedBy: String(r.evaluated_by || 'ارزیاب سامانه'),
-        history: this.safeJsonParse<unknown[]>(r.history_json) || [],
-        evaluatedAt: String(r.evaluated_at || ''),
-        updatedAt: String(r.updated_at || ''),
-      };
+      store[itemId] = this.mapSkillEvaluationRow(r);
     }
     return store;
   }
@@ -1434,6 +1807,7 @@ export class EshraghCoreDatabase {
   public upsertSkillEvaluation(
     itemId: string,
     payload: {
+      cardId?: string;
       userId?: string;
       userPhone?: string;
       skillName?: string;
@@ -1450,16 +1824,27 @@ export class EshraghCoreDatabase {
       throw new Error('شناسه مهارت برای ثبت ارزیابی معتبر نیست.');
     }
     const validGrades = new Set(['A', 'B', 'C', 'D', 'pending']);
-    const grade = validGrades.has(payload.grade) ? payload.grade : 'pending';
+    const grade = (validGrades.has(payload.grade) ? payload.grade : 'pending') as
+      | 'A'
+      | 'B'
+      | 'C'
+      | 'D'
+      | 'pending';
+    const criteria = normalizeSkillCriteria(payload.criteriaScores);
+    const computedScore =
+      criteria.quantity + criteria.quality + criteria.content + criteria.environment;
     const scorePercent =
       typeof payload.scorePercent === 'number' && Number.isFinite(payload.scorePercent)
         ? Math.max(0, Math.min(100, Math.round(payload.scorePercent)))
+        : computedScore > 0
+        ? computedScore
         : null;
     const evaluatorNote = String(payload.evaluatorNote || '').trim().slice(0, 2000);
     const evaluatedBy = String(payload.evaluatedBy || 'ارزیاب سامانه اشراق')
       .trim()
       .slice(0, 100);
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
 
     const existingRow = this.db
       .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
@@ -1481,24 +1866,34 @@ export class EshraghCoreDatabase {
         ? 'سطح د (رد شده)'
         : 'در انتظار سطح‌بندی';
 
+    const formula = calculateSkillValidityFormula(grade, scorePercent);
+    const validityDays = formula.validityDays;
+    const reminderDaysBefore = formula.reminderDaysBefore;
+    const validUntil =
+      validityDays > 0 ? new Date(nowMs + validityDays * 86_400_000).toISOString() : '';
+    const reminderAt =
+      validityDays > 0 && reminderDaysBefore > 0
+        ? new Date(nowMs + Math.max(1, validityDays - reminderDaysBefore) * 86_400_000).toISOString()
+        : '';
+    const lifecycleStatus =
+      grade === 'D' ? 'rejected' : grade === 'pending' ? 'pending' : 'active';
+
     const newHistoryEntry = {
       id: `evh-${crypto.randomUUID().slice(0, 10)}`,
       fromGrade: prevGrade,
       toGrade: grade,
       scorePercent,
-      note: evaluatorNote || `تعیین سطح مهارتی به «${gradeLabelFa}»`,
+      note:
+        evaluatorNote ||
+        (validityDays > 0
+          ? `تعیین سطح مهارتی به «${gradeLabelFa}» با مدت اعتبار ${validityDays} روز`
+          : `تعیین سطح مهارتی به «${gradeLabelFa}»`),
       evaluatedBy,
       createdAt: now,
     };
-    const nextHistory = [newHistoryEntry, ...prevHistory].slice(0, 25);
+    const nextHistory = [newHistoryEntry, ...prevHistory].slice(0, 30);
 
-    const criteria = payload.criteriaScores || {
-      outputQuality: 0,
-      consistency: 0,
-      audienceImpact: 0,
-      evidenceDepth: 0,
-    };
-
+    const cardId = String(payload.cardId || existingRow?.card_id || '').slice(0, 160);
     const userId = String(payload.userId || existingRow?.user_id || '').slice(0, 100);
     const userPhone = String(payload.userPhone || existingRow?.user_phone || '').slice(0, 40);
     const skillName = String(payload.skillName || existingRow?.skill_name || '').slice(0, 160);
@@ -1511,11 +1906,15 @@ export class EshraghCoreDatabase {
       this.db
         .prepare(
           `INSERT INTO skill_evaluations_store (
-            item_id, user_id, user_phone, skill_name, activity_title,
+            item_id, card_id, user_id, user_phone, skill_name, activity_title,
             grade, score_percent, criteria_scores_json, evaluator_note,
-            evaluated_by, history_json, evaluated_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            evaluated_by, validity_days, reminder_days_before, valid_until, reminder_at,
+            lifecycle_status, reminder_sent_at, reminder_response,
+            renewal_count, last_renewed_at, continuation_note, closed_at,
+            history_json, evaluated_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, '', '', '', ?, ?, ?)
           ON CONFLICT(item_id) DO UPDATE SET
+            card_id = CASE WHEN excluded.card_id != '' THEN excluded.card_id ELSE skill_evaluations_store.card_id END,
             user_id = CASE WHEN excluded.user_id != '' THEN excluded.user_id ELSE skill_evaluations_store.user_id END,
             user_phone = CASE WHEN excluded.user_phone != '' THEN excluded.user_phone ELSE skill_evaluations_store.user_phone END,
             skill_name = CASE WHEN excluded.skill_name != '' THEN excluded.skill_name ELSE skill_evaluations_store.skill_name END,
@@ -1525,12 +1924,21 @@ export class EshraghCoreDatabase {
             criteria_scores_json = excluded.criteria_scores_json,
             evaluator_note = excluded.evaluator_note,
             evaluated_by = excluded.evaluated_by,
+            validity_days = excluded.validity_days,
+            reminder_days_before = excluded.reminder_days_before,
+            valid_until = excluded.valid_until,
+            reminder_at = excluded.reminder_at,
+            lifecycle_status = excluded.lifecycle_status,
+            reminder_sent_at = '',
+            reminder_response = '',
+            closed_at = '',
             history_json = excluded.history_json,
             evaluated_at = excluded.evaluated_at,
             updated_at = excluded.updated_at`
         )
         .run(
           cleanId,
+          cardId,
           userId,
           userPhone,
           skillName,
@@ -1540,18 +1948,52 @@ export class EshraghCoreDatabase {
           JSON.stringify(criteria),
           evaluatorNote,
           evaluatedBy,
+          validityDays,
+          reminderDaysBefore,
+          validUntil,
+          reminderAt,
+          lifecycleStatus,
           JSON.stringify(nextHistory).slice(0, 64_000),
           now,
           now
         );
+
+      // Dispatch multi-channel initial validity grant notification for passing grades (A/B/C)
+      if (validityDays > 0) {
+        const grantMessage = `مدت اعتبار مهارت «${skillName || 'مهارت احرازشده'}» (${gradeLabelFa}) طبق مستندات احرازشده در کارت فعالیت «${activityTitle || 'فعالیت ثبت‌شده'}»، ${validityDays} روز است و بعد از ${validityDays} روز باید نسبت به تعیین وضعیت فعالیت خود اقدام کنید.`;
+        this.createRenewalNotificationRow({
+          itemId: cleanId,
+          cardId,
+          userId,
+          userPhone,
+          skillName,
+          activityTitle,
+          grade,
+          notificationType: 'initial_grant',
+          messageFa: grantMessage,
+          validityDays,
+          remainingDays: validityDays,
+          requiresAction: false,
+        });
+
+        this.syncCardLifecycleInUserAccounts({
+          userId,
+          userPhone,
+          cardId,
+          activityTitle,
+          skillName,
+          lifecycleStatus: 'active',
+          now,
+        });
+      }
 
       this.logAudit(
         'skill_evaluation',
         cleanId,
         'evaluated',
         evaluatedBy,
-        `سطح‌بندی مهارت «${skillName || cleanId}» ← ${gradeLabelFa}`,
-        { userId, userPhone, grade, scorePercent }
+        `سطح‌بندی مهارت «${skillName || cleanId}» ← ${gradeLabelFa}${validityDays > 0 ? ` (اعتبار ${validityDays} روز)` : ''}`,
+        { userId, userPhone, grade, scorePercent, validityDays, criteria }
       );
 
       this.db.exec('COMMIT');
@@ -1561,6 +2003,370 @@ export class EshraghCoreDatabase {
     }
 
     return this.getSkillEvaluations()[cleanId];
+  }
+
+  public sendPreExpiryReminder(
+    itemId: string,
+    triggeredBy = 'مدیر سیستم'
+  ): { evaluation: Record<string, unknown>; notification: Record<string, unknown> } {
+    const cleanId = String(itemId || '').trim();
+    const row = this.db
+      .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
+      .get(cleanId) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('رکورد ارزیابی این مهارت یافت نشد.');
+    }
+    const grade = String(row.grade || 'pending');
+    if (!['A', 'B', 'C'].includes(grade)) {
+      throw new Error('یادآوری استمرار فقط برای مهارت‌های دارای سطح الف، ب یا ج قابل ارسال است.');
+    }
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const validUntilMs = Date.parse(String(row.valid_until || ''));
+    const validityDays = Number(row.validity_days || 0);
+    const remainingDays = Number.isFinite(validUntilMs)
+      ? Math.max(1, Math.ceil((validUntilMs - nowMs) / 86_400_000))
+      : Math.max(1, Number(row.reminder_days_before || 7));
+    const skillName = String(row.skill_name || 'مهارت احرازشده');
+    const activityTitle = String(row.activity_title || 'کارت فعالیت');
+
+    const messageFa = `تنها ${remainingDays} روز تا پایان اعتبار مهارت «${skillName}» در کارت فعالیت «${activityTitle}» باقی مانده است. آیا این فعالیت توسط شما هنوز در حال انجام است؟`;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    let notification: Record<string, unknown>;
+    try {
+      notification = this.createRenewalNotificationRow({
+        itemId: cleanId,
+        cardId: String(row.card_id || ''),
+        userId: String(row.user_id || ''),
+        userPhone: String(row.user_phone || ''),
+        skillName,
+        activityTitle,
+        grade,
+        notificationType: 'pre_expiry_reminder',
+        messageFa,
+        validityDays,
+        remainingDays,
+        requiresAction: true,
+      });
+
+      this.db
+        .prepare(
+          `UPDATE skill_evaluations_store
+           SET reminder_sent_at = ?, reminder_response = '', lifecycle_status = 'expiring_soon', updated_at = ?
+           WHERE item_id = ?`
+        )
+        .run(nowIso, nowIso, cleanId);
+
+      this.logAudit(
+        'skill_evaluation',
+        cleanId,
+        'reminder_sent',
+        triggeredBy,
+        `ارسال یادآوری استمرار فعالیت «${activityTitle}» (درون‌برنامه‌ای، پیامک و ربات شبکه اجتماعی)`,
+        { remainingDays, skillName }
+      );
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    const updatedRow = this.db
+      .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
+      .get(cleanId) as Record<string, unknown>;
+    return {
+      evaluation: this.mapSkillEvaluationRow(updatedRow),
+      notification,
+    };
+  }
+
+  public respondToSkillRenewal(
+    itemId: string,
+    payload: {
+      response: 'yes' | 'no';
+      continuationNote?: string;
+      continuationLink?: string;
+      actorName?: string;
+    }
+  ): { evaluation: Record<string, unknown>; notification: Record<string, unknown> } {
+    const cleanId = String(itemId || '').trim();
+    const row = this.db
+      .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
+      .get(cleanId) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('رکورد ارزیابی مهارت مورد نظر یافت نشد.');
+    }
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const grade = String(row.grade || 'B') as 'A' | 'B' | 'C' | 'D' | 'pending';
+    const scorePercent =
+      row.score_percent !== null && row.score_percent !== undefined
+        ? Number(row.score_percent)
+        : null;
+    const formula = calculateSkillValidityFormula(grade, scorePercent);
+    const validityDays =
+      Number(row.validity_days || 0) > 0 ? Number(row.validity_days) : formula.validityDays;
+    const reminderDaysBefore =
+      Number(row.reminder_days_before || 0) > 0
+        ? Number(row.reminder_days_before)
+        : formula.reminderDaysBefore;
+    const cardId = String(row.card_id || '');
+    const userId = String(row.user_id || '');
+    const userPhone = String(row.user_phone || '');
+    const skillName = String(row.skill_name || 'مهارت');
+    const activityTitle = String(row.activity_title || 'کارت فعالیت');
+    const actorName = String(payload.actorName || 'صاحب فعالیت').trim().slice(0, 100);
+    const continuationNote = String(payload.continuationNote || '').trim().slice(0, 1500);
+    const continuationLink = String(payload.continuationLink || '').trim().slice(0, 500);
+
+    const prevHistory =
+      this.safeJsonParse<Array<Record<string, unknown>>>(row.history_json) || [];
+
+    this.db.exec('BEGIN IMMEDIATE');
+    let notification: Record<string, unknown>;
+    try {
+      if (payload.response === 'no') {
+        const nextHistory = [
+          {
+            id: `evh-${crypto.randomUUID().slice(0, 10)}`,
+            fromGrade: grade,
+            toGrade: grade,
+            scorePercent,
+            note: `اعلام پایان فعالیت توسط کاربر — کارت فعالیت «${activityTitle}» راکد و بسته شد.`,
+            evaluatedBy: actorName,
+            createdAt: nowIso,
+          },
+          ...prevHistory,
+        ].slice(0, 30);
+
+        this.db
+          .prepare(
+            `UPDATE skill_evaluations_store
+             SET lifecycle_status = 'stagnant_closed',
+                 reminder_response = 'no',
+                 closed_at = ?,
+                 history_json = ?,
+                 updated_at = ?
+             WHERE item_id = ?`
+          )
+          .run(nowIso, JSON.stringify(nextHistory).slice(0, 64_000), nowIso, cleanId);
+
+        this.db
+          .prepare(
+            `UPDATE activity_renewal_notifications
+             SET action_status = 'declined_no', responded_at = ?
+             WHERE item_id = ? AND action_status = 'pending'`
+          )
+          .run(nowIso, cleanId);
+
+        this.syncCardLifecycleInUserAccounts({
+          userId,
+          userPhone,
+          cardId,
+          activityTitle,
+          skillName,
+          lifecycleStatus: 'stagnant_closed',
+          now: nowIso,
+        });
+
+        notification = this.createRenewalNotificationRow({
+          itemId: cleanId,
+          cardId,
+          userId,
+          userPhone,
+          skillName,
+          activityTitle,
+          grade,
+          notificationType: 'activity_closed',
+          messageFa: `بر اساس اعلام شما، کارت فعالیت «${activityTitle}» (مهارت ${skillName}) در وضعیت راکد قرار گرفت و بسته شد.`,
+          validityDays,
+          remainingDays: 0,
+          requiresAction: false,
+        });
+
+        this.logAudit(
+          'skill_evaluation',
+          cleanId,
+          'activity_stagnant_closed',
+          actorName,
+          `راکد و بسته‌شدن کارت فعالیت «${activityTitle}» با پاسخ «خیر» کاربر`,
+          { userId, userPhone, cardId }
+        );
+      } else {
+        const nextValidUntil = new Date(
+          nowMs + Math.max(1, validityDays) * 86_400_000
+        ).toISOString();
+        const nextReminderAt = new Date(
+          nowMs + Math.max(1, validityDays - reminderDaysBefore) * 86_400_000
+        ).toISOString();
+        const nextRenewalCount = Number(row.renewal_count || 0) + 1;
+        const finalNote =
+          continuationNote || 'کاربر استمرار و فعال‌بودن این کارت فعالیت را تأیید کرد.';
+
+        const nextHistory = [
+          {
+            id: `evh-${crypto.randomUUID().slice(0, 10)}`,
+            fromGrade: grade,
+            toGrade: grade,
+            scorePercent,
+            note: `تمدید استمرار فعالیت (نوبت ${nextRenewalCount}) برای ${validityDays} روز دیگر: ${finalNote}`,
+            evaluatedBy: actorName,
+            createdAt: nowIso,
+          },
+          ...prevHistory,
+        ].slice(0, 30);
+
+        this.db
+          .prepare(
+            `UPDATE skill_evaluations_store
+             SET lifecycle_status = 'active',
+                 valid_until = ?,
+                 reminder_at = ?,
+                 reminder_sent_at = '',
+                 reminder_response = 'yes',
+                 renewal_count = ?,
+                 last_renewed_at = ?,
+                 continuation_note = ?,
+                 closed_at = '',
+                 history_json = ?,
+                 updated_at = ?
+             WHERE item_id = ?`
+          )
+          .run(
+            nextValidUntil,
+            nextReminderAt,
+            nextRenewalCount,
+            nowIso,
+            finalNote,
+            JSON.stringify(nextHistory).slice(0, 64_000),
+            nowIso,
+            cleanId
+          );
+
+        this.db
+          .prepare(
+            `UPDATE activity_renewal_notifications
+             SET action_status = 'confirmed_yes', responded_at = ?
+             WHERE item_id = ? AND action_status = 'pending'`
+          )
+          .run(nowIso, cleanId);
+
+        this.syncCardLifecycleInUserAccounts({
+          userId,
+          userPhone,
+          cardId,
+          activityTitle,
+          skillName,
+          lifecycleStatus: 'active',
+          continuationNote: finalNote,
+          continuationLink,
+          now: nowIso,
+        });
+
+        notification = this.createRenewalNotificationRow({
+          itemId: cleanId,
+          cardId,
+          userId,
+          userPhone,
+          skillName,
+          activityTitle,
+          grade,
+          notificationType: 'renewal_confirmed',
+          messageFa: `استمرار فعالیت «${activityTitle}» (مهارت ${skillName}) با موفقیت ثبت شد و اعتبار آن برای ${validityDays} روز دیگر تمدید گردید.`,
+          validityDays,
+          remainingDays: validityDays,
+          requiresAction: false,
+        });
+
+        this.logAudit(
+          'skill_evaluation',
+          cleanId,
+          'activity_renewed',
+          actorName,
+          `تأیید استمرار و تمدید ${validityDays} روزه کارت فعالیت «${activityTitle}»`,
+          { userId, userPhone, cardId, continuationNote: finalNote, renewalCount: nextRenewalCount }
+        );
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    const updatedRow = this.db
+      .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
+      .get(cleanId) as Record<string, unknown>;
+    return {
+      evaluation: this.mapSkillEvaluationRow(updatedRow),
+      notification,
+    };
+  }
+
+  public listRenewalNotifications(filter?: {
+    userId?: string;
+    phone?: string;
+    itemId?: string;
+    limit?: number;
+  }): Array<Record<string, unknown>> {
+    this.checkAndDispatchDueReminders();
+    const limit = Math.max(1, Math.min(200, Number(filter?.limit || 80)));
+    const rows = this.db
+      .prepare('SELECT * FROM activity_renewal_notifications ORDER BY created_at DESC LIMIT ?')
+      .all(limit) as Array<Record<string, unknown>>;
+
+    const cleanPhone = String(filter?.phone || '').replace(/\D/g, '');
+    const userId = String(filter?.userId || '').trim();
+    const itemId = String(filter?.itemId || '').trim();
+
+    return rows
+      .filter((r) => {
+        if (itemId && String(r.item_id || '') !== itemId) return false;
+        if (userId || cleanPhone) {
+          const rUid = String(r.user_id || '');
+          const rPhone = String(r.user_phone || '').replace(/\D/g, '');
+          const uidMatch = Boolean(userId && rUid && rUid === userId);
+          const phoneMatch = Boolean(
+            cleanPhone && rPhone && rPhone.endsWith(cleanPhone.slice(-10))
+          );
+          if (!uidMatch && !phoneMatch) return false;
+        }
+        return true;
+      })
+      .map((r) => ({
+        id: String(r.id || ''),
+        itemId: String(r.item_id || ''),
+        cardId: String(r.card_id || ''),
+        userId: String(r.user_id || ''),
+        userPhone: String(r.user_phone || ''),
+        skillName: String(r.skill_name || ''),
+        activityTitle: String(r.activity_title || ''),
+        grade: String(r.grade || 'pending'),
+        notificationType: String(r.notification_type || 'initial_grant'),
+        channels: this.safeJsonParse<unknown[]>(r.channels_json) || [],
+        messageFa: String(r.message_fa || ''),
+        validityDays: Number(r.validity_days || 0),
+        remainingDays: Number(r.remaining_days || 0),
+        requiresAction: Number(r.requires_action || 0) === 1,
+        actionStatus: String(r.action_status || 'pending'),
+        createdAt: String(r.created_at || ''),
+        respondedAt: String(r.responded_at || ''),
+      }));
+  }
+
+  public dismissRenewalNotification(notificationId: string): boolean {
+    const cleanId = String(notificationId || '').trim();
+    if (!cleanId) return false;
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        "UPDATE activity_renewal_notifications SET action_status = 'dismissed', responded_at = ? WHERE id = ?"
+      )
+      .run(now, cleanId);
+    return Number(res.changes || 0) > 0;
   }
 
   public getGlobalStateKey<T = unknown>(stateKey: string): T | null {

@@ -357,6 +357,17 @@ export interface ProfileActivityCard {
   aiConfidence?: 'high' | 'medium' | 'low';
   aiConfidencePercent?: number;
   aiReasoning?: string;
+  lifecycleStatus?: 'active' | 'expiring_soon' | 'expired' | 'stagnant_closed';
+  closedAt?: string;
+  lastRenewedAt?: string;
+  renewalCount?: number;
+  continuationLogs?: Array<{
+    id: string;
+    note: string;
+    link?: string;
+    skillName?: string;
+    createdAt: string;
+  }>;
   createdAt: string;
   updatedAt: string;
 }

@@ -198,6 +198,7 @@ export function createStateRouter(): express.Router {
     try {
       const itemId = decodeURIComponent(req.params.itemId || '').trim();
       const body = (req.body || {}) as {
+        cardId?: string;
         userId?: string;
         userPhone?: string;
         skillName?: string;
@@ -222,6 +223,83 @@ export function createStateRouter(): express.Router {
           error instanceof Error
             ? error.message
             : 'خطا در ذخیره ارزیابی و سطح‌بندی مهارت در دیتابیس.',
+      });
+    }
+  });
+
+  // Admin: trigger pre-expiry renewal reminder across In-App, SMS, and Social Bot channels
+  router.post('/admin/evaluations/:itemId/send-reminder', (req, res) => {
+    try {
+      const itemId = decodeURIComponent(req.params.itemId || '').trim();
+      const body = (req.body || {}) as { triggeredBy?: string };
+      if (!itemId) {
+        return res.status(400).json({ error: 'شناسه مهارت الزامی است.' });
+      }
+      const result = db.sendPreExpiryReminder(itemId, body.triggeredBy || 'مدیر سیستم');
+      return res.json({ ok: true, ...result });
+    } catch (error) {
+      return res.status(400).json({
+        error:
+          error instanceof Error ? error.message : 'خطا در ارسال یادآوری استمرار فعالیت.',
+      });
+    }
+  });
+
+  // User: respond Yes (with continuation form) or No (mark activity card stagnant & closed)
+  router.post('/evaluations/:itemId/respond', (req, res) => {
+    try {
+      const itemId = decodeURIComponent(req.params.itemId || '').trim();
+      const body = (req.body || {}) as {
+        response?: 'yes' | 'no';
+        continuationNote?: string;
+        continuationLink?: string;
+        actorName?: string;
+      };
+      if (!itemId || (body.response !== 'yes' && body.response !== 'no')) {
+        return res
+          .status(400)
+          .json({ error: 'پاسخ معتبر (بله یا خیر) برای تعیین وضعیت فعالیت الزامی است.' });
+      }
+      const result = db.respondToSkillRenewal(itemId, {
+        response: body.response,
+        continuationNote: body.continuationNote,
+        continuationLink: body.continuationLink,
+        actorName: body.actorName,
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) {
+      return res.status(400).json({
+        error:
+          error instanceof Error ? error.message : 'خطا در ثبت پاسخ وضعیت فعالیت.',
+      });
+    }
+  });
+
+  // List multi-channel validity & renewal notifications (for user or admin)
+  router.get('/notifications', (req, res) => {
+    try {
+      const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+      const phone = typeof req.query.phone === 'string' ? req.query.phone : undefined;
+      const itemId = typeof req.query.itemId === 'string' ? req.query.itemId : undefined;
+      const limit = req.query.limit ? Number(req.query.limit) : undefined;
+      const notifications = db.listRenewalNotifications({ userId, phone, itemId, limit });
+      return res.json({ notifications, generatedAt: new Date().toISOString() });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error ? error.message : 'خطا در دریافت اعلان‌های اعتبار فعالیت.',
+      });
+    }
+  });
+
+  router.post('/notifications/:id/dismiss', (req, res) => {
+    try {
+      const id = decodeURIComponent(req.params.id || '').trim();
+      const ok = db.dismissRenewalNotification(id);
+      return res.json({ ok });
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : 'خطا در بستن اعلان.',
       });
     }
   });

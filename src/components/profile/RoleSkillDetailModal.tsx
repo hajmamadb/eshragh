@@ -1,7 +1,24 @@
 import React, { useMemo } from 'react';
-import { Award, BarChart3, ChevronLeft, FileText, Info, Layers, ShieldCheck, X, XCircle } from 'lucide-react';
+import {
+  Award,
+  BarChart3,
+  CalendarClock,
+  ChevronLeft,
+  FileText,
+  Info,
+  Layers,
+  ShieldCheck,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { D4StatusChip, D4StatusVariant } from '../ui/StatusBadge';
 import { toPersianDigits } from '../../lib/normalization';
+import {
+  computeEvaluationLifecycle,
+  findEvaluationForRoleSkill,
+  normalizeSkillCriteria,
+  SKILL_CRITERIA_DEFINITIONS,
+} from '../../lib/skill-evaluation';
 import { getCachedSkillEvaluations } from '../../services/state-sync.service';
 import { SkillEvaluationRecord } from '../../types/admin';
 import {
@@ -70,24 +87,23 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
   const chipVariant = VERIFICATION_TO_D4[roleSkill.verificationStatus];
 
   const officialEvaluation = useMemo<SkillEvaluationRecord | null>(() => {
-    const store = getCachedSkillEvaluations();
-    const targetName = roleSkill.displayName.trim().toLowerCase();
-    const relatedTitles = new Set(
-      roleSkill.relatedActivities.map((a) => a.title.trim().toLowerCase())
-    );
-    const matches = Object.values(store).filter((rec) => {
-      if (!rec || rec.grade === 'pending') return false;
-      const recSkill = (rec.skillName || '').trim().toLowerCase();
-      if (recSkill !== targetName) return false;
-      if (relatedTitles.size > 0 && rec.activityTitle) {
-        return relatedTitles.has(rec.activityTitle.trim().toLowerCase());
-      }
-      return true;
-    });
-    if (matches.length === 0) return null;
-    matches.sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''));
-    return matches[0];
-  }, [roleSkill.displayName, roleSkill.relatedActivities]);
+    return findEvaluationForRoleSkill(roleSkill, getCachedSkillEvaluations());
+  }, [roleSkill]);
+
+  const officialLifecycle = useMemo(
+    () => (officialEvaluation ? computeEvaluationLifecycle(officialEvaluation) : null),
+    [officialEvaluation]
+  );
+
+  const officialCriteria = useMemo(
+    () =>
+      officialEvaluation
+        ? normalizeSkillCriteria(
+            officialEvaluation.criteriaScores as unknown as Record<string, unknown>
+          )
+        : null,
+    [officialEvaluation]
+  );
 
   const gradeDisplay = useMemo(() => {
     if (!officialEvaluation || officialEvaluation.grade === 'pending') return null;
@@ -247,7 +263,7 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
                 </div>
 
                 {officialEvaluation && gradeDisplay ? (
-                  <div className={`rounded-[10px] border p-2.5 text-[11px] space-y-1 ${gradeDisplay.cls}`}>
+                  <div className={`rounded-[10px] border p-2.5 text-[11px] space-y-2 ${gradeDisplay.cls}`}>
                     <div className="flex items-center justify-between gap-2 font-extrabold">
                       <span>سطح رسمی ثبت‌شده در میز ارزیابی: {gradeDisplay.label}</span>
                       {officialEvaluation.scorePercent !== null &&
@@ -257,6 +273,52 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
                           </span>
                         )}
                     </div>
+
+                    {officialCriteria && (
+                      <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                        {SKILL_CRITERIA_DEFINITIONS.map((c) => (
+                          <div
+                            key={c.key}
+                            className="flex items-center justify-between rounded-[7px] bg-white/75 px-2 py-1 text-[10px] text-brand-text"
+                          >
+                            <span className="font-bold">{c.shortLabel}</span>
+                            <span className="font-extrabold text-brand-primary tabular-nums">
+                              {toPersianDigits(officialCriteria[c.key])} / ۲۵
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {officialLifecycle && ['A', 'B', 'C'].includes(officialEvaluation.grade) && (
+                      <div className="rounded-[8px] bg-white/80 p-2 text-[10.5px] text-brand-primary space-y-1">
+                        <div className="flex items-center justify-between gap-1 font-bold">
+                          <span className="inline-flex items-center gap-1">
+                            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                            {officialLifecycle.isStagnantClosed ? (
+                              <span className="text-rose-700">فعالیت راکد و بسته‌شده</span>
+                            ) : (
+                              <span>
+                                این فعالیت تا {toPersianDigits(officialLifecycle.remainingDays)} روز
+                                دیگر فعال است
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[10px] text-status-gray tabular-nums">
+                            اعتبار کل: {toPersianDigits(officialLifecycle.validityDays)} روز
+                          </span>
+                        </div>
+                        {!officialLifecycle.isStagnantClosed && (
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-ui-border">
+                            <div
+                              className="h-full rounded-full bg-brand-primary"
+                              style={{ width: `${officialLifecycle.progressPercent}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {officialEvaluation.evaluatorNote && (
                       <p className="leading-5 opacity-95">{officialEvaluation.evaluatorNote}</p>
                     )}
