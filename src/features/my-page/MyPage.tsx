@@ -5,16 +5,29 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Edit3,
   ExternalLink,
   Flag,
   Handshake,
+  HelpCircle,
+  Image as ImageIcon,
+  Info,
+  LayoutGrid,
   Link2,
+  List,
+  LogOut,
+  MapPin,
   MessageCircle,
   Plus,
+  PlusCircle,
   Send,
+  Settings,
+  Shield,
   Sparkles,
+  User,
   UserCheck,
   UserPlus,
   Users,
@@ -57,19 +70,26 @@ interface MyPageProps {
   onNavigateToAddActivity: () => void;
   onOpenGroupProfile?: (groupName: string) => void;
   onOpenDirect?: () => void;
+  onLogout?: () => void;
   unreadDirectCount?: number;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }
 
 interface StoredSocialProfile {
   username: string;
+  bio?: string;
   avatarDataUrl: string | null;
+  coverDataUrl?: string | null;
   groups: string[];
   isFollowing: boolean;
   followersCount: number;
   directMessages: Array<{ id: string; text: string; sentAt: string }>;
   collaboratedCardIds: string[];
 }
+
+type ProfileScreenView = 'profile' | 'edit_profile' | 'settings';
+type ProfileTabKey = 'activities' | 'about';
+type ActivityLayoutMode = 'grid' | 'cards';
 
 const SYNERGY_TOPICS = [
   'تولید و انتشار پویش رسانه‌ای مشترک',
@@ -93,6 +113,12 @@ const QUICK_GROUPS_SUGGESTIONS = [
   'اتحادیه انجمن‌های فرهنگی و هنری',
 ];
 
+const COVER_FALLBACK_GRADIENTS = [
+  'from-[#1B2150] via-[#2B3375] to-[#174E63]',
+  'from-[#242760] via-[#3A3F8F] to-[#1E5B70]',
+  'from-[#1F2557] via-[#2C4A7A] to-[#21646B]',
+];
+
 function buildDefaultUsername(user: UserProfile | null): string {
   if (!user) return 'eshragh_member';
   const suffix = (user.phone || user.identifierValue || '1404').slice(-4);
@@ -102,7 +128,9 @@ function buildDefaultUsername(user: UserProfile | null): string {
 function createDefaultSocialProfile(user: UserProfile | null): StoredSocialProfile {
   return {
     username: buildDefaultUsername(user),
+    bio: '',
     avatarDataUrl: null,
+    coverDataUrl: null,
     groups: [],
     isFollowing: false,
     followersCount: 0,
@@ -111,7 +139,12 @@ function createDefaultSocialProfile(user: UserProfile | null): StoredSocialProfi
   };
 }
 
-function compressAvatarFile(file: File): Promise<string | null> {
+function compressImageFile(
+  file: File,
+  targetW: number,
+  targetH: number,
+  quality = 0.82
+): Promise<string | null> {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -122,21 +155,30 @@ function compressAvatarFile(file: File): Promise<string | null> {
       }
       const img = new Image();
       img.onload = () => {
-        const size = 240;
         const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
+        canvas.width = targetW;
+        canvas.height = targetH;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           resolve(src);
           return;
         }
-        const minSide = Math.min(img.width, img.height);
-        const sx = (img.width - minSide) / 2;
-        const sy = (img.height - minSide) / 2;
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const targetRatio = targetW / targetH;
+        const imgRatio = img.width / img.height;
+        let sx = 0;
+        let sy = 0;
+        let sw = img.width;
+        let sh = img.height;
+        if (imgRatio > targetRatio) {
+          sw = img.height * targetRatio;
+          sx = (img.width - sw) / 2;
+        } else {
+          sh = img.width / targetRatio;
+          sy = (img.height - sh) / 2;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
         try {
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
+          resolve(canvas.toDataURL('image/jpeg', quality));
         } catch {
           resolve(src);
         }
@@ -157,12 +199,16 @@ export const MyPage: React.FC<MyPageProps> = ({
   onNavigateToAddActivity,
   onOpenGroupProfile,
   onOpenDirect,
+  onLogout,
   unreadDirectCount = 0,
   onNotify,
 }) => {
   const accountScopeKey = useMemo(() => getAccountScopeKey(user), [user]);
 
-  const loadSocialForAccount = (targetUser: UserProfile | null, scope: string): StoredSocialProfile => {
+  const loadSocialForAccount = (
+    targetUser: UserProfile | null,
+    scope: string
+  ): StoredSocialProfile => {
     const saved = readScopedStorage<Partial<StoredSocialProfile>>(
       STORAGE_KEYS.SOCIAL_PROFILE,
       {},
@@ -173,9 +219,13 @@ export const MyPage: React.FC<MyPageProps> = ({
       ...defaults,
       ...saved,
       username: saved.username?.trim() || defaults.username,
+      bio: typeof saved.bio === 'string' ? saved.bio : '',
+      coverDataUrl: typeof saved.coverDataUrl === 'string' ? saved.coverDataUrl : null,
       groups: Array.isArray(saved.groups) ? saved.groups : defaults.groups,
       followersCount:
-        typeof saved.followersCount === 'number' ? saved.followersCount : defaults.followersCount,
+        typeof saved.followersCount === 'number'
+          ? saved.followersCount
+          : defaults.followersCount,
       directMessages: Array.isArray(saved.directMessages) ? saved.directMessages : [],
       collaboratedCardIds: Array.isArray(saved.collaboratedCardIds)
         ? saved.collaboratedCardIds
@@ -187,9 +237,18 @@ export const MyPage: React.FC<MyPageProps> = ({
     loadSocialForAccount(user, accountScopeKey)
   );
 
+  // Figma 3-screen state: main Profile, Edit Profile, and Settings
+  const [screenView, setScreenView] = useState<ProfileScreenView>('profile');
+  const [activeTab, setActiveTab] = useState<ProfileTabKey>('activities');
+  const [activityLayout, setActivityLayout] = useState<ActivityLayoutMode>('grid');
+
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
-  const [selectedRoleSkill, setSelectedRoleSkill] = useState<ResolvedUserRoleSkill | null>(null);
-  const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
+  const [selectedRoleSkill, setSelectedRoleSkill] = useState<ResolvedUserRoleSkill | null>(
+    null
+  );
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(
+    null
+  );
   const { entries: catalogEntries } = useRoleSkillsCatalog();
 
   const resolvedRoleSkills = useMemo(() => {
@@ -200,26 +259,27 @@ export const MyPage: React.FC<MyPageProps> = ({
       reviewStore
     );
   }, [activity.profileCards, catalogEntries]);
-  const [activeSheet, setActiveSheet] = useState<
-    null | 'dm' | 'synergy' | 'report' | 'edit_profile'
-  >(null);
 
-  // Sheet form states
+  const [activeSheet, setActiveSheet] = useState<null | 'dm' | 'synergy' | 'report'>(null);
+
+  // Modal form states
   const [dmInput, setDmInput] = useState('');
   const [selectedSynergyTopic, setSelectedSynergyTopic] = useState(SYNERGY_TOPICS[0]);
   const [synergyNote, setSynergyNote] = useState('');
   const [selectedReportReason, setSelectedReportReason] = useState(REPORT_REASONS[0]);
   const [reportNote, setReportNote] = useState('');
 
-  // Edit profile sheet state
+  // Edit Profile screen states
   const [editFirstName, setEditFirstName] = useState(user?.firstName || '');
   const [editLastName, setEditLastName] = useState(user?.lastName || '');
   const [editProvince, setEditProvince] = useState(user?.province || '');
   const [editUsername, setEditUsername] = useState(social.username);
+  const [editBio, setEditBio] = useState(social.bio || '');
   const [editGroups, setEditGroups] = useState<string[]>(social.groups);
   const [newGroupInput, setNewGroupInput] = useState('');
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setSocial(loadSocialForAccount(user, accountScopeKey));
@@ -235,9 +295,25 @@ export const MyPage: React.FC<MyPageProps> = ({
     ? `${user.firstName?.[0] || ''}${user.lastName?.[0] || ''}`.trim() || 'ا'
     : 'ا';
 
-  // Aggregate unique skills & real activity environments across all confirmed profile cards
+  const primaryRoleSubtitle = useMemo(() => {
+    if (social.bio?.trim()) return social.bio.trim();
+    const firstRole =
+      activity.profileCards[0]?.detectedRoles?.[0] ||
+      activity.profileCards[0]?.detectedRole ||
+      resolvedRoleSkills[0]?.displayName;
+    if (firstRole) return firstRole;
+    return 'کنشگر رسانه‌ای شبکه اشراق';
+  }, [social.bio, activity.profileCards, resolvedRoleSkills]);
+
+  const locationDisplay = useMemo(() => {
+    if (user?.province?.trim()) return `${user.province.trim()}، ایران`;
+    return `@${social.username}`;
+  }, [user?.province, social.username]);
+
+  type ProfileActivityCardEnv = ActivityRecord['profileCards'][number]['environments'][number];
+
   const aggregated = useMemo(() => {
-    const skillsMap = new Map<string, boolean>(); // skill -> verified (at least one verified env on its card)
+    const skillsMap = new Map<string, boolean>();
     const envLinks: Array<{
       cardId: string;
       envId: string;
@@ -282,12 +358,21 @@ export const MyPage: React.FC<MyPageProps> = ({
     };
   }, [activity.profileCards]);
 
-  type ProfileActivityCardEnv = ActivityRecord['profileCards'][number]['environments'][number];
-
   const selectedCard = useMemo(
     () => activity.profileCards.find((c) => c.id === selectedCardId) || null,
     [activity.profileCards, selectedCardId]
   );
+
+  const openEditProfileScreen = () => {
+    setEditFirstName(user?.firstName || '');
+    setEditLastName(user?.lastName || '');
+    setEditProvince(user?.province || '');
+    setEditUsername(social.username);
+    setEditBio(social.bio || '');
+    setEditGroups(social.groups);
+    setScreenView('edit_profile');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -297,13 +382,30 @@ export const MyPage: React.FC<MyPageProps> = ({
       onNotify('error', 'لطفاً یک فایل تصویری معتبر انتخاب کنید');
       return;
     }
-    const compressed = await compressAvatarFile(file);
+    const compressed = await compressImageFile(file, 280, 280, 0.84);
     if (!compressed) {
       onNotify('error', 'خوانش تصویر پروفایل با خطا مواجه شد');
       return;
     }
     setSocial((prev) => ({ ...prev, avatarDataUrl: compressed }));
-    onNotify('success', 'عکس پروفایل به‌روزرسانی شد');
+    onNotify('success', 'عکس پروفایل در دیتابیس ذخیره شد');
+  };
+
+  const handleCoverChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify('error', 'لطفاً یک فایل تصویری معتبر برای کاور انتخاب کنید');
+      return;
+    }
+    const compressed = await compressImageFile(file, 900, 360, 0.8);
+    if (!compressed) {
+      onNotify('error', 'خوانش تصویر کاور با خطا مواجه شد');
+      return;
+    }
+    setSocial((prev) => ({ ...prev, coverDataUrl: compressed }));
+    onNotify('success', 'تصویر کاور پروفایل به‌روزرسانی شد');
   };
 
   const handleToggleFollow = () => {
@@ -370,6 +472,7 @@ export const MyPage: React.FC<MyPageProps> = ({
     const cleanFirst = editFirstName.trim().slice(0, 60);
     const cleanLast = editLastName.trim().slice(0, 60);
     const cleanProvince = editProvince.trim().slice(0, 60);
+    const cleanBio = editBio.trim().slice(0, 90);
     if (!cleanFirst && !cleanLast) {
       onNotify('error', 'لطفاً حداقل نام یا نام خانوادگی خود را وارد کنید');
       return;
@@ -390,10 +493,12 @@ export const MyPage: React.FC<MyPageProps> = ({
     setSocial((prev) => ({
       ...prev,
       username: cleanUser || buildDefaultUsername(user),
+      bio: cleanBio,
       groups: editGroups,
     }));
-    setActiveSheet(null);
-    onNotify('success', 'نام و تنظیمات صفحه من با موفقیت در دیتابیس ذخیره شد');
+    setScreenView('profile');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    onNotify('success', 'تغییرات پروفایل با موفقیت ذخیره شد');
   };
 
   const handleAddGroup = () => {
@@ -424,6 +529,29 @@ export const MyPage: React.FC<MyPageProps> = ({
     );
   };
 
+  // Hidden file inputs shared across views
+  const hiddenMediaInputs = (
+    <>
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleAvatarChange}
+        className="sr-only"
+        aria-label="تغییر عکس پروفایل"
+      />
+      <input
+        ref={coverInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleCoverChange}
+        className="sr-only"
+        aria-label="تغییر عکس کاور پروفایل"
+      />
+    </>
+  );
+
+  // Activity Detail sub-view
   if (selectedCard) {
     const handleUpdateCard = (updatedCard: ProfileActivityCard) => {
       onChangeActivity({
@@ -453,533 +581,1222 @@ export const MyPage: React.FC<MyPageProps> = ({
     );
   }
 
-  return (
-    <div className="space-y-4">
-      {/* =====================================================================
-          SOCIAL PROFILE HEADER (هدر صفحه من)
-         ===================================================================== */}
-      <section
-        aria-label="هدر صفحه شخصی"
-        className="rounded-[16px] border border-ui-border bg-brand-surface p-4 space-y-4"
+  // =========================================================================
+  // VIEW 2: FIGMA-MODELED EDIT PROFILE SCREEN (ویرایش پروفایل)
+  // =========================================================================
+  if (screenView === 'edit_profile') {
+    return (
+      <div
+        data-eshragh-module="MyPage"
+        data-eshragh-section="EditProfileScreen"
+        className="-mx-4 -mt-4 min-h-[calc(100dvh-140px)] bg-white px-5 pb-8 pt-4"
       >
-        {/* Top Identity Row: Avatar + Name + Username + Owner Edit */}
-        <div className="flex items-start gap-3">
-          <div className="relative shrink-0">
-            <input
-              ref={avatarInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleAvatarChange}
-              className="sr-only"
-              aria-label="تغییر عکس پروفایل"
-            />
-            {social.avatarDataUrl ? (
-              <img
-                src={social.avatarDataUrl}
-                alt={`عکس پروفایل ${fullName}`}
-                className="h-20 w-20 avatar-shape-individual object-cover border-2 border-brand-primary/20"
-              />
-            ) : (
-              <div className="flex h-20 w-20 items-center justify-center avatar-shape-individual bg-brand-gradient text-2xl font-bold text-brand-surface">
-                {initials}
-              </div>
-            )}
+        {hiddenMediaInputs}
 
-            <button
-              type="button"
-              onClick={() => avatarInputRef.current?.click()}
-              aria-label="ویرایش عکس پروفایل"
-              title="تغییر عکس پروفایل"
-              className="absolute -bottom-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-brand-surface bg-brand-primary text-brand-surface shadow-sm"
-            >
-              <Camera className="h-3 w-3" />
-            </button>
-          </div>
-
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex items-start justify-between gap-1.5">
-              <div className="min-w-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditFirstName(user?.firstName || '');
-                    setEditLastName(user?.lastName || '');
-                    setEditProvince(user?.province || '');
-                    setEditUsername(social.username);
-                    setEditGroups(social.groups);
-                    setActiveSheet('edit_profile');
-                  }}
-                  title="برای ویرایش نام و مشخصات کلیک کنید"
-                  className="group flex max-w-full items-center gap-1.5 text-start"
-                >
-                  <h2 className="text-base font-bold text-brand-primary truncate group-hover:underline">
-                    {fullName}
-                  </h2>
-                </button>
-                <div className="text-xs font-medium text-status-gray">
-                  <bdi dir="ltr">@{social.username}</bdi>
-                  {user?.province ? ` · ${user.province}` : ''}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setEditFirstName(user?.firstName || '');
-                  setEditLastName(user?.lastName || '');
-                  setEditProvince(user?.province || '');
-                  setEditUsername(social.username);
-                  setEditGroups(social.groups);
-                  setActiveSheet('edit_profile');
-                }}
-                aria-label="ویرایش نام، یوزرنیم و تشکل‌ها"
-                title="ویرایش نام و تنظیمات صفحه من"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-ui-border bg-ui-subtle text-brand-primary hover:bg-ui-primary-soft"
-              >
-                <Edit3 className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Compact Social Counters */}
-            <div className="flex items-center gap-3 pt-1 text-xs text-status-gray tabular-nums">
-              <span>
-                <strong className="font-bold text-brand-primary">
-                  {toPersianDigits(activity.profileCards.length)}
-                </strong>{' '}
-                فعالیت
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                <strong className="font-bold text-brand-primary">
-                  {toPersianDigits(social.followersCount)}
-                </strong>{' '}
-                دنبال‌کننده
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                <strong className="font-bold text-brand-primary">
-                  {toPersianDigits(aggregated.envLinks.length)}
-                </strong>{' '}
-                محیط
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* 4 Social Action Icons Bar (فالو، دایرکت، هم‌افزایی، گزارش تخلف) */}
-        <div
-          aria-label="اکشن‌های تعاملی صفحه"
-          className="grid grid-cols-4 gap-2 pt-1"
-        >
-          <button
-            type="button"
-            onClick={handleToggleFollow}
-            aria-pressed={social.isFollowing}
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-[12px] border px-1.5 py-2 text-[11px] transition-colors duration-200 ${
-              social.isFollowing
-                ? 'border-brand-primary bg-brand-primary text-brand-surface font-bold'
-                : 'border-ui-border-strong bg-ui-primary-soft text-brand-primary font-bold'
-            }`}
-          >
-            {social.isFollowing ? (
-              <UserCheck className="h-4 w-4 shrink-0" />
-            ) : (
-              <UserPlus className="h-4 w-4 shrink-0" />
-            )}
-            <span className="truncate leading-none">
-              {social.isFollowing ? 'دنبال شده' : 'فالو کردن'}
-            </span>
-          </button>
-
+        {/* Top Bar: Back Chevron + Centered Title (Figma Edit Profile style) */}
+        <div className="relative flex items-center justify-center pb-5">
           <button
             type="button"
             onClick={() => {
-              if (onOpenDirect) {
-                onOpenDirect();
-              } else {
-                setActiveSheet('dm');
-              }
+              setScreenView('profile');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="relative flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-[12px] border border-ui-border-strong bg-brand-surface px-1.5 py-2 text-[11px] font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200"
+            aria-label="بازگشت به پروفایل"
+            className="absolute start-0 flex h-10 w-10 items-center justify-center rounded-full text-[#181A2A] hover:bg-[#F4F4F7] transition-colors"
           >
-            <div className="relative">
-              <MessageCircle className="h-4 w-4 shrink-0 text-brand-tertiary" />
-              {unreadDirectCount > 0 && (
-                <span className="absolute -top-1.5 -end-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-status-red px-1 text-[9px] font-bold text-brand-surface tabular-nums">
-                  {toPersianDigits(unreadDirectCount > 9 ? '۹+' : unreadDirectCount)}
-                </span>
-              )}
-            </div>
-            <span className="truncate leading-none">پیام دایرکت</span>
+            <ChevronRight className="h-6 w-6" />
           </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSheet('synergy')}
-            className="flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-[12px] border border-ui-border-strong bg-brand-surface px-1.5 py-2 text-[11px] font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200"
-          >
-            <Handshake className="h-4 w-4 shrink-0 text-brand-gold" />
-            <span className="truncate leading-none">هم‌افزایی</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSheet('report')}
-            className="flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-[12px] border border-ui-border bg-brand-surface px-1.5 py-2 text-[11px] font-medium text-status-gray hover:border-status-red/40 hover:text-status-red transition-colors duration-200"
-          >
-            <Flag className="h-4 w-4 shrink-0" />
-            <span className="truncate leading-none">گزارش تخلف</span>
-          </button>
+          <h2 className="text-[17px] font-extrabold text-[#111322]">ویرایش پروفایل</h2>
         </div>
 
-        {/* User Role-Skills Section inside Header */}
-        <div className="space-y-2 border-t border-ui-border pt-3">
-          <div className="flex items-center justify-between gap-2 text-xs font-bold text-brand-primary">
-            <span className="inline-flex items-center gap-1.5">
-              <Award className="h-4 w-4 text-brand-gold" />
-              <span>نقش مهارت</span>
-            </span>
-          </div>
-
-          {resolvedRoleSkills.length === 0 ? (
-            <p className="text-xs font-normal text-status-gray">
-              نقش-مهارت‌های شما پس از ثبت اولین فعالیت هوشمند به‌صورت خودکار اینجا نمایش داده می‌شود.
-            </p>
-          ) : (
-            (() => {
-              const repeatFactor = Math.max(1, Math.ceil(6 / resolvedRoleSkills.length));
-              const carouselUnit = Array.from({ length: repeatFactor }).flatMap((_, repIdx) =>
-                resolvedRoleSkills.map((rs, idx) => ({
-                  rs,
-                  key: `${repIdx}-${idx}-${rs.id}`,
-                }))
-              );
-              const durationSeconds = Math.max(28, Math.round(carouselUnit.length * 7));
-
-              return (
-                <div
-                  dir="ltr"
-                  className="skills-carousel-viewport w-full py-0.5"
-                  aria-label="کاروسل نقش مهارت"
-                >
-                  <div
-                    className="skills-carousel-track"
-                    style={
-                      {
-                        '--skills-carousel-duration': `${durationSeconds}s`,
-                      } as React.CSSProperties
-                    }
-                  >
-                    <div className="flex shrink-0 items-center gap-1.5 pe-1.5">
-                      {carouselUnit.map(({ rs, key }) => (
-                        <button
-                          key={`a-${key}`}
-                          type="button"
-                          dir="rtl"
-                          onClick={() => setSelectedRoleSkill(rs)}
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary hover:border-brand-primary/35 hover:bg-ui-primary-soft transition-colors duration-200 cursor-pointer"
-                        >
-                          <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                          <span>{rs.displayName}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <div
-                      className="flex shrink-0 items-center gap-1.5 pe-1.5"
-                      aria-hidden="true"
-                    >
-                      {carouselUnit.map(({ rs, key }) => (
-                        <button
-                          key={`b-${key}`}
-                          type="button"
-                          tabIndex={-1}
-                          dir="rtl"
-                          onClick={() => setSelectedRoleSkill(rs)}
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-ui-border bg-ui-subtle px-2.5 py-1 text-xs font-medium text-brand-primary hover:border-brand-primary/35 hover:bg-ui-primary-soft transition-colors duration-200 cursor-pointer"
-                        >
-                          <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                          <span>{rs.displayName}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              );
-            })()
-          )}
-        </div>
-
-        {/* Single Primary Real Activity Environment Link inside Header */}
-        <div className="space-y-2 border-t border-ui-border pt-3">
-          <div className="flex items-center justify-between gap-2 text-xs font-bold text-brand-primary">
-            <span className="inline-flex items-center gap-1.5">
-              <Link2 className="h-4 w-4 text-brand-tertiary" />
-              <span>لینک ارجاع به محیط فعالیت واقعی</span>
-            </span>
-          </div>
-
-          {(() => {
-            const primaryEnv =
-              aggregated.envLinks.find((e) => e.verified) || aggregated.envLinks[0];
-
-            if (!primaryEnv) {
-              return (
-                <p className="text-xs font-normal text-status-gray">
-                  هنوز لینکی به محیط فعالیت واقعی (کانال، سایت یا صفحه شبکه اجتماعی) متصل نشده است.
-                </p>
-              );
-            }
-
-            return (
-              <div className="flex items-center justify-between gap-2 rounded-[10px] border border-ui-border bg-ui-subtle px-2.5 py-2">
-                <a
-                  href={primaryEnv.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex min-w-0 flex-1 items-center gap-2 text-xs font-bold text-brand-primary hover:underline"
-                >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-brand-surface text-brand-primary border border-ui-border">
-                    {renderPlatformIcon(primaryEnv.platform, 'h-3.5 w-3.5')}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate">{primaryEnv.title}</div>
-                    <div className="text-[10px] font-normal text-status-gray truncate">
-                      {primaryEnv.platformLabel} · <bdi dir="ltr">{primaryEnv.handleOrDomain}</bdi>
-                    </div>
-                  </div>
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-status-gray" />
-                </a>
-              </div>
-            );
-          })()}
-        </div>
-
-        {/* Memberships in Groups & Organizations inside Header */}
-        <div className="space-y-2 border-t border-ui-border pt-3">
-          <div className="flex items-center justify-between gap-2 text-xs font-bold text-brand-primary">
-            <span className="inline-flex items-center gap-1.5">
-              <Building2 className="h-4 w-4 text-brand-tertiary" />
-              <span>عضویت در گروه‌ها و تشکل‌ها</span>
-            </span>
+        {/* Centered Circular Avatar with Deep-Navy Ring & Camera Badge */}
+        <div className="flex flex-col items-center pb-6">
+          <div className="relative">
             <button
               type="button"
-              onClick={() => {
-                setEditUsername(social.username);
-                setEditGroups(social.groups);
-                setActiveSheet('edit_profile');
-              }}
-              className="text-[11px] font-bold text-brand-primary underline underline-offset-4"
+              onClick={() => avatarInputRef.current?.click()}
+              className="group relative block rounded-full p-[4px] ring-[1.5px] ring-[#242760]/75 transition-transform active:scale-[0.98]"
+              aria-label="تغییر عکس پروفایل"
             >
-              ویرایش
+              {social.avatarDataUrl ? (
+                <img
+                  src={social.avatarDataUrl}
+                  alt={`عکس پروفایل ${fullName}`}
+                  className="h-[132px] w-[132px] rounded-full object-cover"
+                />
+              ) : (
+                <div className="flex h-[132px] w-[132px] items-center justify-center rounded-full bg-brand-gradient text-4xl font-extrabold text-white">
+                  {initials}
+                </div>
+              )}
+              <span className="absolute bottom-1.5 end-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-[#242760] text-white shadow-md ring-2 ring-white group-hover:scale-105 transition-transform">
+                <Camera className="h-4 w-4" />
+              </span>
             </button>
           </div>
 
-          {social.groups.length === 0 ? (
-            <p className="text-xs font-normal text-status-gray">
-              هنوز عضویتی در گروه یا تشکلی ثبت نشده است.
-            </p>
-          ) : (
+          <button
+            type="button"
+            onClick={() => coverInputRef.current?.click()}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#F4F4F7] px-3 py-1.5 text-[11px] font-bold text-[#242760] hover:bg-[#E9EAF2] transition-colors"
+          >
+            <ImageIcon className="h-3.5 w-3.5" />
+            <span>{social.coverDataUrl ? 'تغییر تصویر کاور صفحه' : 'انتخاب تصویر کاور صفحه'}</span>
+          </button>
+        </div>
+
+        {/* Vertical Form Fields matching Figma Edit Profile */}
+        <form onSubmit={handleSaveProfileMeta} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="figma-edit-firstname"
+                className="mb-1.5 block text-[13px] font-bold text-[#111322]"
+              >
+                نام
+              </label>
+              <input
+                id="figma-edit-firstname"
+                type="text"
+                value={editFirstName}
+                onChange={(e) => setEditFirstName(e.target.value)}
+                placeholder="مثلاً: محمد"
+                className="h-[46px] w-full rounded-[10px] border border-[#DFDFEA] bg-white px-3.5 text-[13px] font-medium text-[#222437] outline-none transition-colors focus:border-[#242760]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="figma-edit-lastname"
+                className="mb-1.5 block text-[13px] font-bold text-[#111322]"
+              >
+                نام خانوادگی
+              </label>
+              <input
+                id="figma-edit-lastname"
+                type="text"
+                value={editLastName}
+                onChange={(e) => setEditLastName(e.target.value)}
+                placeholder="مثلاً: بختیاری"
+                className="h-[46px] w-full rounded-[10px] border border-[#DFDFEA] bg-white px-3.5 text-[13px] font-medium text-[#222437] outline-none transition-colors focus:border-[#242760]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="figma-edit-bio"
+              className="mb-1.5 block text-[13px] font-bold text-[#111322]"
+            >
+              عنوان نقش یا معرفی کوتاه
+            </label>
+            <input
+              id="figma-edit-bio"
+              type="text"
+              value={editBio}
+              onChange={(e) => setEditBio(e.target.value)}
+              placeholder="مثلاً: تولیدکننده محتوای دینی و رسانه‌ای"
+              className="h-[46px] w-full rounded-[10px] border border-[#DFDFEA] bg-white px-3.5 text-[13px] font-medium text-[#222437] outline-none transition-colors focus:border-[#242760]"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="figma-edit-username"
+              className="mb-1.5 block text-[13px] font-bold text-[#111322]"
+            >
+              شناسه کاربری (Username)
+            </label>
+            <input
+              id="figma-edit-username"
+              type="text"
+              dir="ltr"
+              value={editUsername}
+              onChange={(e) => setEditUsername(e.target.value)}
+              placeholder="eshragh_media"
+              className="h-[46px] w-full rounded-[10px] border border-[#DFDFEA] bg-white px-3.5 text-end text-[13px] font-medium text-[#222437] outline-none transition-colors focus:border-[#242760]"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="figma-edit-province"
+              className="mb-1.5 block text-[13px] font-bold text-[#111322]"
+            >
+              استان / منطقه
+            </label>
+            <div className="relative">
+              <select
+                id="figma-edit-province"
+                value={editProvince}
+                onChange={(e) => setEditProvince(e.target.value)}
+                style={{
+                  appearance: 'none',
+                  WebkitAppearance: 'none',
+                  backgroundImage: 'none',
+                }}
+                className="h-[46px] w-full rounded-[10px] border border-[#DFDFEA] bg-white pe-3.5 ps-9 text-[13px] font-medium text-[#222437] outline-none transition-colors focus:border-[#242760]"
+              >
+                <option value="">انتخاب استان</option>
+                {IRAN_PROVINCES.map((prov) => (
+                  <option key={prov} value={prov}>
+                    {prov}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#54586A]" />
+            </div>
+          </div>
+
+          {/* Groups & Organizations membership inside Edit Profile */}
+          <div className="space-y-2.5 pt-1">
+            <label className="block text-[13px] font-bold text-[#111322]">
+              عضویت در گروه‌ها و تشکل‌ها
+            </label>
             <div className="flex flex-wrap gap-1.5">
-              {social.groups.map((grp) => {
-                const isOfficialOrg = resolveGroupProfile(grp).entityKind === 'official_org';
+              {QUICK_GROUPS_SUGGESTIONS.map((grp) => {
+                const active = editGroups.includes(grp);
                 return (
                   <button
                     key={grp}
                     type="button"
-                    onClick={() => onOpenGroupProfile?.(grp)}
-                    title={isOfficialOrg ? 'تشکل رسمی' : 'گروه'}
-                    className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-xs font-medium text-brand-primary transition-colors duration-200 cursor-pointer ${
-                      isOfficialOrg
-                        ? 'border-brand-gold/30 bg-ui-gold-soft/55 hover:border-brand-gold/60 hover:bg-ui-gold-soft'
-                        : 'border-transparent bg-ui-primary-soft hover:border-brand-primary/25 hover:bg-ui-tertiary-soft'
+                    onClick={() =>
+                      setEditGroups((prev) =>
+                        prev.includes(grp)
+                          ? prev.filter((item) => item !== grp)
+                          : [...prev, grp]
+                      )
+                    }
+                    className={`min-h-[36px] rounded-[9px] border px-2.5 text-[11px] transition-colors ${
+                      active
+                        ? 'border-[#242760] bg-[#242760] font-bold text-white'
+                        : 'border-[#DFDFEA] bg-[#F7F7FA] font-medium text-[#373A4D] hover:border-[#242760]/40'
                     }`}
                   >
-                    {isOfficialOrg ? (
-                      <OfficialOrgIcon className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
-                    ) : (
-                      <Users className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
-                    )}
-                    <span>{grp}</span>
-                    <ChevronLeft className="h-3 w-3 shrink-0 text-status-gray" />
+                    {active && <Check className="me-1 inline h-3 w-3" />}
+                    {grp}
                   </button>
                 );
               })}
             </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newGroupInput}
+                onChange={(e) => setNewGroupInput(e.target.value)}
+                placeholder="افزودن نام گروه یا تشکل دلخواه..."
+                className="h-[44px] flex-1 rounded-[10px] border border-[#DFDFEA] bg-white px-3 text-xs text-[#222437] outline-none focus:border-[#242760]"
+              />
+              <button
+                type="button"
+                onClick={handleAddGroup}
+                className="inline-flex h-[44px] items-center justify-center rounded-[10px] border border-[#242760] bg-white px-4 text-xs font-bold text-[#242760] hover:bg-[#F4F4F7]"
+              >
+                افزودن
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-3 flex justify-center">
+            <button
+              type="submit"
+              className="flex h-[48px] w-full max-w-[260px] items-center justify-center gap-2 rounded-[10px] bg-[#242760] px-6 text-sm font-bold text-white shadow-sm hover:bg-[#1C1F4F] active:scale-[0.98] transition-all"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              <span>ذخیره تغییرات</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 3: FIGMA-MODELED SETTINGS SCREEN (تنظیمات)
+  // =========================================================================
+  if (screenView === 'settings') {
+    return (
+      <div
+        data-eshragh-module="MyPage"
+        data-eshragh-section="SettingsScreen"
+        className="-mx-4 -mt-4 min-h-[calc(100dvh-140px)] bg-white px-5 pb-8 pt-4"
+      >
+        {hiddenMediaInputs}
+
+        {/* Top Bar: Back Chevron + Centered Settings Title */}
+        <div className="relative flex items-center justify-center pb-5">
+          <button
+            type="button"
+            onClick={() => {
+              setScreenView('profile');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            aria-label="بازگشت به پروفایل"
+            className="absolute start-0 flex h-10 w-10 items-center justify-center rounded-full text-[#181A2A] hover:bg-[#F4F4F7] transition-colors"
+          >
+            <ChevronRight className="h-6 w-6" />
+          </button>
+          <h2 className="text-[17px] font-extrabold text-[#111322]">تنظیمات</h2>
+        </div>
+
+        <div className="space-y-5">
+          {/* Section 1: Account (حساب کاربری) */}
+          <section className="space-y-2">
+            <h3 className="px-1 text-[13px] font-extrabold text-[#111322]">حساب کاربری</h3>
+            <div className="rounded-[12px] bg-[#F4F4F7] px-3.5 py-2 space-y-0.5">
+              <button
+                type="button"
+                onClick={openEditProfileScreen}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <User className="h-[19px] w-[19px] shrink-0 text-[#2E3142]" strokeWidth={1.8} />
+                <span>ویرایش پروفایل و نام نمایشی</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => coverInputRef.current?.click()}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <ImageIcon
+                  className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                  strokeWidth={1.8}
+                />
+                <span>تغییر تصویر کاور صفحه</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onNotify(
+                    user?.shahkarVerified ? 'success' : 'info',
+                    user?.shahkarVerified
+                      ? 'احراز هویت شاهکار شما تأیید شده است'
+                      : 'احراز هویت در انتظار بررسی کارشناس',
+                    user?.phone ? `شماره ثبت‌شده: ${toPersianDigits(user.phone)}` : undefined
+                  );
+                }}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <Shield className="h-[19px] w-[19px] shrink-0 text-[#2E3142]" strokeWidth={1.8} />
+                <span>امنیت و وضعیت احراز هویت</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openEditProfileScreen}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <Users className="h-[19px] w-[19px] shrink-0 text-[#2E3142]" strokeWidth={1.8} />
+                <span>مدیریت عضویت در گروه‌ها و تشکل‌ها</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Section 2: Network & Communication (ارتباط و شبکه) */}
+          <section className="space-y-2">
+            <h3 className="px-1 text-[13px] font-extrabold text-[#111322]">ارتباط و هم‌افزایی</h3>
+            <div className="rounded-[12px] bg-[#F4F4F7] px-3.5 py-2 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenDirect) {
+                    onOpenDirect();
+                  } else {
+                    setActiveSheet('dm');
+                  }
+                }}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <MessageCircle
+                  className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                  strokeWidth={1.8}
+                />
+                <span>پیام‌های دایرکت</span>
+                {unreadDirectCount > 0 && (
+                  <span className="ms-auto rounded-full bg-[#242760] px-2 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                    {toPersianDigits(unreadDirectCount)}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSheet('synergy')}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <Handshake
+                  className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                  strokeWidth={1.8}
+                />
+                <span>ارسال پیشنهاد هم‌افزایی</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleFollow}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                {social.isFollowing ? (
+                  <UserCheck
+                    className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                    strokeWidth={1.8}
+                  />
+                ) : (
+                  <UserPlus
+                    className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                    strokeWidth={1.8}
+                  />
+                )}
+                <span>{social.isFollowing ? 'لغو دنبال کردن پیش‌نمایش صفحه' : 'پیش‌نمایش دنبال کردن صفحه'}</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Section 3: Support & About (پشتیبانی و راهنما) */}
+          <section className="space-y-2">
+            <h3 className="px-1 text-[13px] font-extrabold text-[#111322]">پشتیبانی و درباره اشراق</h3>
+            <div className="rounded-[12px] bg-[#F4F4F7] px-3.5 py-2 space-y-0.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onNotify(
+                    'info',
+                    'راهنمای گزارش سریع',
+                    'در هر بخش از سامانه با کلیک راست یا نگه‌داشتن لمس به مدت ۷ ثانیه می‌توانید گزارش اشکال یا پیشنهاد ثبت کنید.'
+                  )
+                }
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <HelpCircle
+                  className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                  strokeWidth={1.8}
+                />
+                <span>راهنما و پشتیبانی سامانه</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onNotify(
+                    'info',
+                    'قوانین و حریم خصوصی شبکه اشراق',
+                    'تمامی اطلاعات کاربری و فعالیت‌های شما به‌صورت ایمن در دیتابیس مرکزی سامانه نگهداری می‌شود.'
+                  )
+                }
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <Info className="h-[19px] w-[19px] shrink-0 text-[#2E3142]" strokeWidth={1.8} />
+                <span>قوانین و سیاست‌های سامانه</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Section 4: Actions (عملیات) */}
+          <section className="space-y-2">
+            <h3 className="px-1 text-[13px] font-extrabold text-[#111322]">عملیات</h3>
+            <div className="rounded-[12px] bg-[#F4F4F7] px-3.5 py-2 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveSheet('report')}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <Flag className="h-[19px] w-[19px] shrink-0 text-[#2E3142]" strokeWidth={1.8} />
+                <span>گزارش مشکل یا تخلف</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onNavigateToAddActivity}
+                className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+              >
+                <PlusCircle
+                  className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                  strokeWidth={1.8}
+                />
+                <span>ثبت فعالیت جدید</span>
+              </button>
+
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="flex h-[44px] w-full items-center gap-3.5 rounded-[8px] px-1.5 text-start text-[13px] font-semibold text-[#1D1F2E] hover:bg-black/[0.04] transition-colors"
+                >
+                  <LogOut
+                    className="h-[19px] w-[19px] shrink-0 text-[#2E3142]"
+                    strokeWidth={1.8}
+                  />
+                  <span>خروج از حساب کاربری</span>
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 1: FIGMA-MODELED MAIN USER PROFILE SCREEN (صفحه من)
+  // =========================================================================
+  return (
+    <div
+      data-eshragh-module="MyPage"
+      data-eshragh-section="ProfileMainScreen"
+      className="-mx-4 -mt-4 min-h-[calc(100dvh-140px)] bg-white pb-6"
+    >
+      {hiddenMediaInputs}
+
+      {/* =====================================================================
+          HERO COVER BANNER + ARCHED WHITE DOME + CIRCULAR RINGED AVATAR
+         ===================================================================== */}
+      <section aria-label="هدر صفحه شخصی" className="relative bg-white">
+        {/* Full-bleed Top Cover Image / Architectural Gradient */}
+        <div className="relative h-[154px] w-full overflow-hidden bg-[#1D2356]">
+          {social.coverDataUrl ? (
+            <img
+              src={social.coverDataUrl}
+              alt="تصویر کاور پروفایل"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="relative h-full w-full bg-gradient-to-br from-[#1C2152] via-[#273174] to-[#1A5A6C]">
+              {/* Subtle architectural arches overlay echoing clean modern editorial cover */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 450 160"
+                preserveAspectRatio="none"
+                className="h-full w-full opacity-20"
+              >
+                <defs>
+                  <linearGradient id="eshraghCoverGlow" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.6" />
+                    <stop offset="100%" stopColor="#D4AF37" stopOpacity="0.1" />
+                  </linearGradient>
+                </defs>
+                <circle cx="85" cy="30" r="95" fill="url(#eshraghCoverGlow)" />
+                <circle cx="385" cy="115" r="110" fill="url(#eshraghCoverGlow)" />
+                <path
+                  d="M 40 160 L 40 70 Q 95 20 150 70 L 150 160 M 300 160 L 300 60 Q 355 10 410 60 L 410 160"
+                  fill="none"
+                  stroke="#FFFFFF"
+                  strokeWidth="1.2"
+                  strokeOpacity="0.45"
+                />
+              </svg>
+            </div>
           )}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-black/20" />
+
+          {/* Subtle floating cover corner actions (Settings + Direct + Cover photo) */}
+          <div className="absolute inset-x-3 top-3 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                setScreenView('settings');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              aria-label="تنظیمات صفحه من"
+              title="تنظیمات"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
+            >
+              <Settings className="h-[18px] w-[18px]" />
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenDirect) {
+                    onOpenDirect();
+                  } else {
+                    setActiveSheet('dm');
+                  }
+                }}
+                aria-label="پیام‌های دایرکت"
+                title="پیام‌های دایرکت"
+                className="relative flex h-9 w-9 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
+              >
+                <MessageCircle className="h-[17px] w-[17px]" />
+                {unreadDirectCount > 0 && (
+                  <span className="absolute -top-0.5 -end-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-status-red px-1 text-[9px] font-bold text-white tabular-nums">
+                    {toPersianDigits(unreadDirectCount > 9 ? '۹+' : unreadDirectCount)}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => coverInputRef.current?.click()}
+                aria-label="تغییر تصویر کاور"
+                title="تغییر کاور"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
+              >
+                <Camera className="h-[17px] w-[17px]" />
+              </button>
+            </div>
+          </div>
+
+          {/* Centered Concave-Shouldered White Arch Cutout rising into cover photo */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 450 64"
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute -bottom-px left-0 h-[64px] w-full"
+          >
+            <path
+              d="M 0,64 L 0,62 L 122,62 C 154,62 162,4 225,4 C 288,4 296,62 328,62 L 450,62 L 450,64 Z"
+              fill="#FFFFFF"
+            />
+          </svg>
+        </div>
+
+        {/* Centered Circular Avatar Nested Inside the White Arch */}
+        <div className="relative -mt-[62px] flex flex-col items-center px-5">
+          <button
+            type="button"
+            onClick={openEditProfileScreen}
+            aria-label="مشاهده یا ویرایش عکس پروفایل"
+            title="ویرایش پروفایل"
+            className="relative rounded-full bg-white p-[4px] ring-[1.5px] ring-[#242760]/80 shadow-sm transition-transform active:scale-[0.98]"
+          >
+            {social.avatarDataUrl ? (
+              <img
+                src={social.avatarDataUrl}
+                alt={`عکس پروفایل ${fullName}`}
+                className="h-[112px] w-[112px] rounded-full object-cover"
+              />
+            ) : (
+              <div className="flex h-[112px] w-[112px] items-center justify-center rounded-full bg-brand-gradient text-3xl font-extrabold text-white">
+                {initials}
+              </div>
+            )}
+          </button>
+
+          {/* Centered Identity Block: Name, Role Subtitle, Location Pin */}
+          <div className="mt-3 flex flex-col items-center text-center">
+            <button
+              type="button"
+              onClick={openEditProfileScreen}
+              title="برای ویرایش نام کلیک کنید"
+              className="group inline-flex items-center gap-1"
+            >
+              <h2 className="text-[19px] font-extrabold text-[#242760] group-hover:underline">
+                {fullName}
+              </h2>
+            </button>
+
+            <p className="mt-0.5 text-[13px] font-medium text-[#6C7182]">
+              {primaryRoleSubtitle}
+            </p>
+
+            <div className="mt-1 inline-flex items-center gap-1 text-[12px] font-medium text-[#5A5F72]">
+              <MapPin className="h-3.5 w-3.5 fill-[#5A5F72] text-white shrink-0" />
+              {user?.province?.trim() ? (
+                <span>{locationDisplay}</span>
+              ) : (
+                <bdi dir="ltr">@{social.username}</bdi>
+              )}
+            </div>
+          </div>
+
+          {/* 3-Column Centered Metrics Row (Figma Style: Bold Navy Numerals, Muted Labels) */}
+          <div className="mt-5 grid w-full max-w-[300px] grid-cols-3 gap-2 text-center tabular-nums">
+            <div className="flex flex-col items-center">
+              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+                {toPersianDigits(activity.profileCards.length)}
+              </span>
+              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">فعالیت‌ها</span>
+            </div>
+
+            <div className="flex flex-col items-center">
+              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+                {toPersianDigits(social.followersCount)}
+              </span>
+              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">دنبال‌کننده</span>
+            </div>
+
+            <div className="flex flex-col items-center">
+              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+                {toPersianDigits(aggregated.envLinks.length)}
+              </span>
+              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">محیط‌ها</span>
+            </div>
+          </div>
+
+          {/* Two Equal-Width Side-by-Side Solid Deep-Navy CTA Buttons (Figma Style) */}
+          <div className="mt-5 grid w-full max-w-[310px] grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={openEditProfileScreen}
+              className="flex h-[40px] items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-3 text-[13px] font-bold text-white shadow-xs hover:bg-[#1B1E4E] active:scale-[0.98] transition-all"
+            >
+              <span>ویرایش پروفایل</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onNavigateToAddActivity}
+              className="flex h-[40px] items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-3 text-[13px] font-bold text-white shadow-xs hover:bg-[#1B1E4E] active:scale-[0.98] transition-all"
+            >
+              <span>افزودن فعالیت</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Horizontal 2-Tab Switcher over Full-Width Hairline Divider (Figma Style) */}
+        <div className="mt-6 border-b border-[#E6E7EE] px-5">
+          <div className="grid grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('activities')}
+              className={`relative pb-2.5 text-center text-[13px] transition-colors ${
+                activeTab === 'activities'
+                  ? 'font-extrabold text-[#242760]'
+                  : 'font-semibold text-[#8E93A4] hover:text-[#242760]/75'
+              }`}
+            >
+              <span>فعالیت‌ها</span>
+              {activeTab === 'activities' && (
+                <span className="absolute bottom-0 left-1/2 h-[2.5px] w-16 -translate-x-1/2 rounded-full bg-[#242760]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('about')}
+              className={`relative pb-2.5 text-center text-[13px] transition-colors ${
+                activeTab === 'about'
+                  ? 'font-extrabold text-[#242760]'
+                  : 'font-semibold text-[#8E93A4] hover:text-[#242760]/75'
+              }`}
+            >
+              <span>مهارت‌ها و پیوندها</span>
+              {activeTab === 'about' && (
+                <span className="absolute bottom-0 left-1/2 h-[2.5px] w-24 -translate-x-1/2 rounded-full bg-[#242760]" />
+              )}
+            </button>
+          </div>
         </div>
       </section>
 
       {/* =====================================================================
-          PROFILE GROWTH CHART (نمودار رشد نسخه‌های آمار محیط‌های پروفایل)
+          TAB 1: ACTIVITIES GALLERY (3-Column Figma Photo Grid + Card List Toggle)
          ===================================================================== */}
-      {(() => {
-        const trackedEnvs = activity.profileCards.flatMap((card) =>
-          card.environments
-            .map((env) => {
-              const m = env.metrics || card.channelMetrics;
-              const history = getNormalizedMetricsHistory(m, env.id);
-              return history.length > 0 ? { env, history } : null;
-            })
-            .filter((x): x is { env: typeof card.environments[number]; history: ReturnType<typeof getNormalizedMetricsHistory> } => Boolean(x))
-        );
-        if (trackedEnvs.length === 0) return null;
-        return (
-          <section aria-label="نمودار رشد آمار محیط‌های فعالیت" className="space-y-2.5">
-            {trackedEnvs.slice(0, 2).map(({ env, history }) => (
-              <MetricsGrowthChart
-                key={env.id}
-                history={history}
-                title={`روند رشد ${env.title}`}
-                compact
-              />
-            ))}
-          </section>
-        );
-      })()}
+      {activeTab === 'activities' && (
+        <section aria-label="فعالیت‌های صفحه من" className="px-4 pt-4 space-y-3.5">
+          {activity.profileCards.length === 0 ? (
+            <div className="rounded-[14px] bg-[#F4F4F7] p-6 text-center space-y-2.5">
+              <Sparkles className="mx-auto h-7 w-7 text-[#242760]" />
+              <div className="text-sm font-bold text-[#242760]">
+                هنوز کارت فعالیتی در صفحه شما منتشر نشده است
+              </div>
+              <p className="text-xs leading-6 text-[#6C7182]">
+                از دکمه «افزودن فعالیت» لینک‌ها و پیوست‌های رسانه‌ای خود را ثبت کنید تا در گالری
+                فعالیت‌های صفحه شما نمایش داده شود.
+              </p>
+              <button
+                type="button"
+                onClick={onNavigateToAddActivity}
+                className="mt-1 inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-4 text-xs font-bold text-white"
+              >
+                <Plus className="h-4 w-4" />
+                <span>ثبت اولین فعالیت</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Subtle View Switcher (3-Col Figma Grid vs Detailed Cards) */}
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[11px] font-semibold text-[#757B8C]">
+                  {toPersianDigits(activity.profileCards.length)} فعالیت منتشرشده · برای جزئیات لمس کنید
+                </span>
+                <div className="inline-flex rounded-[9px] bg-[#F4F4F7] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setActivityLayout('grid')}
+                    aria-label="نمای شبکه‌ای ۳ ستونه"
+                    title="نمای شبکه‌ای"
+                    className={`flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors ${
+                      activityLayout === 'grid'
+                        ? 'bg-white text-[#242760] shadow-xs'
+                        : 'text-[#8E93A4]'
+                    }`}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivityLayout('cards')}
+                    aria-label="نمای کارتی کامل"
+                    title="نمای کارتی کامل"
+                    className={`flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors ${
+                      activityLayout === 'cards'
+                        ? 'bg-white text-[#242760] shadow-xs'
+                        : 'text-[#8E93A4]'
+                    }`}
+                  >
+                    <List className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {activityLayout === 'grid' ? (
+                /* 3-Column Rounded Visual Grid matching Figma Photos Grid */
+                <div className="grid grid-cols-3 gap-2">
+                  {activity.profileCards.map((card, idx) => {
+                    const grad =
+                      COVER_FALLBACK_GRADIENTS[idx % COVER_FALLBACK_GRADIENTS.length];
+                    const firstPlatform = card.environments[0]?.platform;
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCardId(card.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="group relative aspect-[3/3.6] w-full overflow-hidden rounded-[12px] bg-[#F4F4F7] text-start shadow-xs ring-1 ring-black/5 transition-transform active:scale-[0.98]"
+                      >
+                        {card.coverImageDataUrl ? (
+                          <img
+                            src={card.coverImageDataUrl}
+                            alt={card.title}
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          />
+                        ) : (
+                          <div
+                            className={`flex h-full w-full flex-col justify-between bg-gradient-to-br ${grad} p-2.5 text-white`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 backdrop-blur-xs">
+                                {firstPlatform ? (
+                                  renderPlatformIcon(firstPlatform, 'h-3.5 w-3.5 text-white')
+                                ) : (
+                                  <Sparkles className="h-3.5 w-3.5 text-white" />
+                                )}
+                              </span>
+                              <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] font-bold tabular-nums">
+                                {toPersianDigits(card.environments.length)} محیط
+                              </span>
+                            </div>
+                            <div>
+                              <div className="line-clamp-2 text-[11px] font-extrabold leading-4">
+                                {card.title}
+                              </div>
+                              <div className="mt-1 line-clamp-1 text-[9px] text-white/80">
+                                {card.detectedRole || card.roleHint || 'فعالیت رسانه‌ای'}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {card.coverImageDataUrl && (
+                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent p-2 pt-6">
+                            <div className="line-clamp-2 text-[10px] font-bold leading-3.5 text-white">
+                              {card.title}
+                            </div>
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+
+                  {/* Quick + Add Activity Tile inside the 3-column grid */}
+                  <button
+                    type="button"
+                    onClick={onNavigateToAddActivity}
+                    className="flex aspect-[3/3.6] w-full flex-col items-center justify-center gap-1.5 rounded-[12px] border border-dashed border-[#242760]/30 bg-[#F4F4F7] p-2 text-center text-[#242760] hover:bg-[#ECEEF6] transition-colors"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#242760] text-white shadow-xs">
+                      <Plus className="h-5 w-5" />
+                    </span>
+                    <span className="text-[10px] font-bold">فعالیت جدید</span>
+                  </button>
+                </div>
+              ) : (
+                /* Detailed Activity Cards List View */
+                <div className="space-y-3">
+                  {activity.profileCards.map((card) => {
+                    const cardRoles =
+                      card.detectedRoles && card.detectedRoles.length > 0
+                        ? card.detectedRoles
+                        : [card.detectedRole || card.roleHint || 'کنشگر رسانه‌ای'];
+
+                    return (
+                      <article
+                        key={card.id}
+                        onClick={() => {
+                          setSelectedCardId(card.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedCardId(card.id);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }
+                        }}
+                        className="cursor-pointer rounded-[14px] border border-[#E6E7EE] bg-white p-3.5 space-y-3 hover:border-[#242760]/40 transition-colors"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#757B8C] tabular-nums">
+                            <span>
+                              {card.source === 'ai_approved'
+                                ? 'تأییدشده از پیشنهاد هوشمند'
+                                : 'تکمیل و منتشرشده توسط کاربر'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {toPersianDigits(cardRoles.length)} نقش ·{' '}
+                              {toPersianDigits(card.detectedSkills.length)} مهارت ·{' '}
+                              {toPersianDigits(card.environments.length)} محیط
+                            </span>
+                          </div>
+                          <h4 className="text-[14px] font-bold text-[#242760] leading-6">
+                            {card.title}
+                          </h4>
+                        </div>
+
+                        {card.coverImageDataUrl && (
+                          <ActivityCoverPreview
+                            src={card.coverImageDataUrl}
+                            title={card.title}
+                            heightClassName="h-40"
+                            onZoom={(src, title) => setLightboxImage({ src, title })}
+                          />
+                        )}
+
+                        <p className="text-xs font-normal text-[#2D3142] leading-6 line-clamp-3">
+                          {card.summary}
+                        </p>
+
+                        <ActivityCardSpecs card={card} showSkillsInline />
+
+                        {card.environments.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                            {card.environments.map((env) => (
+                              <a
+                                key={env.id}
+                                href={env.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex min-h-[30px] items-center gap-1.5 font-medium text-[#242760] hover:underline"
+                              >
+                                {renderPlatformIcon(
+                                  env.platform,
+                                  'h-3.5 w-3.5 text-brand-tertiary shrink-0'
+                                )}
+                                <span className="font-bold">{env.platformLabel}</span>
+                                <bdi dir="ltr" className="max-w-[130px] truncate text-[#757B8C]">
+                                  {env.handleOrDomain}
+                                </bdi>
+                                <ExternalLink className="h-3 w-3 shrink-0 text-[#757B8C]" />
+                              </a>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 border-t border-[#ECEEF4] pt-2.5 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-bold text-[#242760]">
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>مشاهده جزئیات کامل و ویرایش</span>
+                          </span>
+                          <ChevronLeft className="h-4 w-4 text-[#242760] shrink-0" />
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
 
       {/* =====================================================================
-          MAIN PROFILE BODY (بخش اصلی پروفایل: دکمه افزودن فعالیت + کارت‌های فعالیت)
+          TAB 2: ROLE-SKILLS, LINKS, GROUPS, INTERACTIONS & GROWTH CHART
          ===================================================================== */}
-      <section aria-label="کارت‌های فعالیت صفحه من" className="space-y-3">
-        {/* Owner CTA: Add New Activity */}
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-bold text-brand-primary">فعالیت‌های ثبت‌شده در صفحه من</h3>
-            <p className="text-[11px] font-normal text-status-gray">
-              با لمس هر کارت، جزئیات کامل و گزینه پیشنهاد همکاری نمایش داده می‌شود.
-            </p>
+      {activeTab === 'about' && (
+        <section aria-label="مهارت‌ها و پیوندهای صفحه من" className="px-4 pt-4 space-y-4">
+          {/* Quick Interactive Social Actions Bar (Soft Figma Grouped Surface) */}
+          <div className="grid grid-cols-4 gap-2">
+            <button
+              type="button"
+              onClick={handleToggleFollow}
+              aria-pressed={social.isFollowing}
+              className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[12px] px-1.5 py-2 text-[11px] font-bold transition-colors ${
+                social.isFollowing
+                  ? 'bg-[#242760] text-white'
+                  : 'bg-[#F4F4F7] text-[#242760] hover:bg-[#EAEBF2]'
+              }`}
+            >
+              {social.isFollowing ? (
+                <UserCheck className="h-4 w-4 shrink-0" />
+              ) : (
+                <UserPlus className="h-4 w-4 shrink-0" />
+              )}
+              <span className="truncate leading-none">
+                {social.isFollowing ? 'دنبال شده' : 'فالو کردن'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenDirect) {
+                  onOpenDirect();
+                } else {
+                  setActiveSheet('dm');
+                }
+              }}
+              className="relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-1.5 py-2 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
+            >
+              <MessageCircle className="h-4 w-4 shrink-0" />
+              <span className="truncate leading-none">دایرکت</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSheet('synergy')}
+              className="flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-1.5 py-2 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
+            >
+              <Handshake className="h-4 w-4 shrink-0 text-brand-gold" />
+              <span className="truncate leading-none">هم‌افزایی</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setScreenView('settings');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-1.5 py-2 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
+            >
+              <Settings className="h-4 w-4 shrink-0" />
+              <span className="truncate leading-none">تنظیمات</span>
+            </button>
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={onNavigateToAddActivity}
-          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface shadow-sm"
-        >
-          <Plus className="h-5 w-5" />
-          <span>افزودن فعالیت جدید</span>
-        </button>
-
-        {activity.profileCards.length === 0 ? (
-          <div className="rounded-[16px] border border-dashed border-ui-border-strong bg-brand-surface p-6 text-center space-y-2.5">
-            <Sparkles className="mx-auto h-7 w-7 text-brand-tertiary" />
-            <div className="text-sm font-bold text-brand-primary">
-              هنوز کارت فعالیتی در صفحه شما منتشر نشده است
+          {/* Role-Skills Section */}
+          <div className="space-y-2 rounded-[12px] bg-[#F4F4F7] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#111322]">
+              <span className="inline-flex items-center gap-1.5">
+                <Award className="h-4 w-4 text-brand-gold" />
+                <span>نقش-مهارت‌های من</span>
+              </span>
             </div>
-            <p className="text-xs font-normal text-status-gray">
-              از دکمه «افزودن فعالیت جدید» لینک‌ها و پیوست‌های رسانه‌ای خود را ارسال کنید تا پس از
-              تشخیص هوشمند و تأیید شما در این صفحه نمایش داده شود.
-            </p>
+
+            {resolvedRoleSkills.length === 0 ? (
+              <p className="text-xs font-normal text-[#6C7182]">
+                نقش-مهارت‌های شما پس از ثبت اولین فعالیت هوشمند به‌صورت خودکار اینجا نمایش داده
+                می‌شود.
+              </p>
+            ) : (
+              (() => {
+                const repeatFactor = Math.max(1, Math.ceil(6 / resolvedRoleSkills.length));
+                const carouselUnit = Array.from({ length: repeatFactor }).flatMap((_, repIdx) =>
+                  resolvedRoleSkills.map((rs, idx) => ({
+                    rs,
+                    key: `${repIdx}-${idx}-${rs.id}`,
+                  }))
+                );
+                const durationSeconds = Math.max(28, Math.round(carouselUnit.length * 7));
+
+                return (
+                  <div
+                    dir="ltr"
+                    className="skills-carousel-viewport w-full py-0.5"
+                    aria-label="کاروسل نقش مهارت"
+                  >
+                    <div
+                      className="skills-carousel-track"
+                      style={
+                        {
+                          '--skills-carousel-duration': `${durationSeconds}s`,
+                        } as React.CSSProperties
+                      }
+                    >
+                      <div className="flex shrink-0 items-center gap-1.5 pe-1.5">
+                        {carouselUnit.map(({ rs, key }) => (
+                          <button
+                            key={`a-${key}`}
+                            type="button"
+                            dir="rtl"
+                            onClick={() => setSelectedRoleSkill(rs)}
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs hover:bg-[#ECEEF6] transition-colors cursor-pointer"
+                          >
+                            <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+                            <span>{rs.displayName}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <div
+                        className="flex shrink-0 items-center gap-1.5 pe-1.5"
+                        aria-hidden="true"
+                      >
+                        {carouselUnit.map(({ rs, key }) => (
+                          <button
+                            key={`b-${key}`}
+                            type="button"
+                            tabIndex={-1}
+                            dir="rtl"
+                            onClick={() => setSelectedRoleSkill(rs)}
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs hover:bg-[#ECEEF6] transition-colors cursor-pointer"
+                          >
+                            <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+                            <span>{rs.displayName}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            )}
           </div>
-        ) : (
-          <div className="space-y-3.5">
-            {activity.profileCards.map((card) => {
-              const cardRoles =
-                card.detectedRoles && card.detectedRoles.length > 0
-                  ? card.detectedRoles
-                  : [card.detectedRole || card.roleHint || 'کنشگر رسانه‌ای'];
+
+          {/* Primary Activity Environment Link */}
+          <div className="space-y-2 rounded-[12px] bg-[#F4F4F7] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#111322]">
+              <span className="inline-flex items-center gap-1.5">
+                <Link2 className="h-4 w-4 text-[#242760]" />
+                <span>محیط فعالیت واقعی</span>
+              </span>
+            </div>
+
+            {(() => {
+              const primaryEnv =
+                aggregated.envLinks.find((e) => e.verified) || aggregated.envLinks[0];
+
+              if (!primaryEnv) {
+                return (
+                  <p className="text-xs font-normal text-[#6C7182]">
+                    هنوز لینکی به محیط فعالیت واقعی (کانال، سایت یا صفحه شبکه اجتماعی) متصل نشده
+                    است.
+                  </p>
+                );
+              }
 
               return (
-                <article
-                  key={card.id}
-                  onClick={() => {
-                    setSelectedCardId(card.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedCardId(card.id);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }
-                  }}
-                  className="cursor-pointer rounded-[18px] border border-ui-border bg-brand-surface p-4 space-y-3 hover:border-brand-primary/40 transition-colors duration-200"
+                <a
+                  href={primaryEnv.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between gap-2 rounded-[10px] bg-white px-3 py-2.5 text-xs font-bold text-[#242760] shadow-2xs hover:bg-[#FAFBFD]"
                 >
-                  {/* Card Top Row: Scope Metadata & Title */}
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-status-gray tabular-nums">
-                      <span>
-                        {card.source === 'ai_approved'
-                          ? 'تأییدشده از پیشنهاد هوشمند'
-                          : 'تکمیل و منتشرشده توسط کاربر'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {toPersianDigits(cardRoles.length)} نقش ·{' '}
-                        {toPersianDigits(card.detectedSkills.length)} مهارت ·{' '}
-                        {toPersianDigits(card.environments.length)} محیط
-                      </span>
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F7] text-[#242760]">
+                    {renderPlatformIcon(primaryEnv.platform, 'h-4 w-4')}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">{primaryEnv.title}</div>
+                    <div className="text-[10px] font-normal text-[#757B8C] truncate">
+                      {primaryEnv.platformLabel} ·{' '}
+                      <bdi dir="ltr">{primaryEnv.handleOrDomain}</bdi>
                     </div>
-                    <h4 className="text-[15px] font-bold text-brand-primary leading-7">
-                      {card.title}
-                    </h4>
                   </div>
-
-                  {/* Interactive Zoomable Cover Image */}
-                  {card.coverImageDataUrl && (
-                    <ActivityCoverPreview
-                      src={card.coverImageDataUrl}
-                      title={card.title}
-                      heightClassName="h-44"
-                      onZoom={(src, title) => setLightboxImage({ src, title })}
-                    />
-                  )}
-
-                  {/* Summary */}
-                  <p className="text-xs font-normal text-brand-text leading-6 line-clamp-3">
-                    {card.summary}
-                  </p>
-
-                  {/* Rich Unboxed Card Specs & Metrics */}
-                  <ActivityCardSpecs card={card} showSkillsInline />
-
-                  {/* Direct External Environment Links */}
-                  {card.environments.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
-                      {card.environments.map((env) => (
-                        <a
-                          key={env.id}
-                          href={env.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex min-h-[32px] items-center gap-1.5 font-medium text-brand-primary hover:underline"
-                        >
-                          {renderPlatformIcon(env.platform, 'h-3.5 w-3.5 text-brand-tertiary shrink-0')}
-                          <span className="font-bold">{env.platformLabel}</span>
-                          <bdi dir="ltr" className="max-w-[130px] truncate text-status-gray">
-                            {env.handleOrDomain}
-                          </bdi>
-                          <ExternalLink className="h-3 w-3 shrink-0 text-status-gray" />
-                        </a>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2 border-t border-ui-border pt-2.5 text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
-                      <Edit3 className="h-4 w-4 text-brand-tertiary" />
-                      <span>مشاهده جزئیات کامل و ویرایش</span>
-                    </span>
-                    <ChevronLeft className="h-4 w-4 text-brand-primary shrink-0" />
-                  </div>
-                </article>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#757B8C]" />
+                </a>
               );
-            })}
+            })()}
           </div>
-        )}
-      </section>
+
+          {/* Groups & Organizations Membership */}
+          <div className="space-y-2 rounded-[12px] bg-[#F4F4F7] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#111322]">
+              <span className="inline-flex items-center gap-1.5">
+                <Building2 className="h-4 w-4 text-[#242760]" />
+                <span>عضویت در گروه‌ها و تشکل‌ها</span>
+              </span>
+              <button
+                type="button"
+                onClick={openEditProfileScreen}
+                className="text-[11px] font-bold text-[#242760] underline underline-offset-4"
+              >
+                ویرایش
+              </button>
+            </div>
+
+            {social.groups.length === 0 ? (
+              <p className="text-xs font-normal text-[#6C7182]">
+                هنوز عضویتی در گروه یا تشکلی ثبت نشده است.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {social.groups.map((grp) => {
+                  const isOfficialOrg = resolveGroupProfile(grp).entityKind === 'official_org';
+                  return (
+                    <button
+                      key={grp}
+                      type="button"
+                      onClick={() => onOpenGroupProfile?.(grp)}
+                      title={isOfficialOrg ? 'تشکل رسمی' : 'گروه'}
+                      className={`inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-xs font-semibold text-[#242760] shadow-2xs transition-colors cursor-pointer ${
+                        isOfficialOrg
+                          ? 'bg-ui-gold-soft/75 hover:bg-ui-gold-soft'
+                          : 'bg-white hover:bg-[#ECEEF6]'
+                      }`}
+                    >
+                      {isOfficialOrg ? (
+                        <OfficialOrgIcon className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+                      ) : (
+                        <Users className="h-3.5 w-3.5 shrink-0 text-[#242760]" />
+                      )}
+                      <span>{grp}</span>
+                      <ChevronLeft className="h-3 w-3 shrink-0 text-[#757B8C]" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Metrics Growth Chart if available */}
+          {(() => {
+            const trackedEnvs = activity.profileCards.flatMap((card) =>
+              card.environments
+                .map((env) => {
+                  const m = env.metrics || card.channelMetrics;
+                  const history = getNormalizedMetricsHistory(m, env.id);
+                  return history.length > 0 ? { env, history } : null;
+                })
+                .filter(
+                  (
+                    x
+                  ): x is {
+                    env: (typeof card.environments)[number];
+                    history: ReturnType<typeof getNormalizedMetricsHistory>;
+                  } => Boolean(x)
+                )
+            );
+            if (trackedEnvs.length === 0) return null;
+            return (
+              <div className="space-y-2.5">
+                {trackedEnvs.slice(0, 2).map(({ env, history }) => (
+                  <MetricsGrowthChart
+                    key={env.id}
+                    history={history}
+                    title={`روند رشد ${env.title}`}
+                    compact
+                  />
+                ))}
+              </div>
+            );
+          })()}
+        </section>
+      )}
 
       {/* =====================================================================
-          CENTERED MODALS (DM, SYNERGY, REPORT, EDIT PROFILE)
+          INTERACTIVE MODALS (DM, SYNERGY, REPORT)
          ===================================================================== */}
-
-      {/* Direct Message Modal */}
       {activeSheet === 'dm' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-brand-primary/50 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#242760]/45 p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="dm-sheet-title"
@@ -987,11 +1804,11 @@ export const MyPage: React.FC<MyPageProps> = ({
             if (e.target === e.currentTarget) setActiveSheet(null);
           }}
         >
-          <div className="motion-modal w-full max-w-[418px] max-h-[85dvh] overflow-y-auto rounded-[20px] border border-ui-border bg-brand-surface shadow-2xl">
-            <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-ui-border bg-brand-surface px-4 py-3.5">
+          <div className="motion-modal w-full max-w-[418px] max-h-[85dvh] overflow-y-auto rounded-[20px] border border-ui-border bg-white shadow-2xl">
+            <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-ui-border bg-white px-4 py-3.5">
               <div className="flex items-center gap-2">
-                <MessageCircle className="h-5 w-5 text-brand-primary" />
-                <h3 id="dm-sheet-title" className="text-sm font-bold text-brand-primary">
+                <MessageCircle className="h-5 w-5 text-[#242760]" />
+                <h3 id="dm-sheet-title" className="text-sm font-bold text-[#242760]">
                   ارسال پیام دایرکت به {fullName}
                 </h3>
               </div>
@@ -999,7 +1816,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                 type="button"
                 onClick={() => setActiveSheet(null)}
                 aria-label="بستن"
-                className="flex h-11 w-11 items-center justify-center rounded-[12px] text-status-gray hover:bg-ui-subtle"
+                className="flex h-10 w-10 items-center justify-center rounded-[12px] text-[#757B8C] hover:bg-[#F4F4F7]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1011,18 +1828,16 @@ export const MyPage: React.FC<MyPageProps> = ({
                   {social.directMessages.map((msg) => (
                     <div
                       key={msg.id}
-                      className="rounded-[12px] bg-ui-primary-soft px-3 py-2 text-xs text-brand-primary"
+                      className="rounded-[12px] bg-[#F4F4F7] px-3 py-2 text-xs text-[#242760]"
                     >
                       <p className="font-medium">{msg.text}</p>
-                      <div className="mt-1 text-[10px] text-status-gray text-end">
-                        {msg.sentAt}
-                      </div>
+                      <div className="mt-1 text-[10px] text-[#757B8C] text-end">{msg.sentAt}</div>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="rounded-[12px] bg-ui-subtle p-3 text-xs text-status-gray">
-                  پیام خود را برای گفت‌وگو با <strong className="text-brand-primary">{fullName}</strong>{' '}
+                <p className="rounded-[12px] bg-[#F4F4F7] p-3 text-xs text-[#6C7182]">
+                  پیام خود را برای گفت‌وگو با <strong className="text-[#242760]">{fullName}</strong>{' '}
                   (<bdi dir="ltr">@{social.username}</bdi>) بنویسید.
                 </p>
               )}
@@ -1033,12 +1848,12 @@ export const MyPage: React.FC<MyPageProps> = ({
                   value={dmInput}
                   onChange={(e) => setDmInput(e.target.value)}
                   placeholder="متن پیام دایرکت خود را بنویسید..."
-                  className="w-full rounded-[12px] border border-ui-border-strong bg-brand-surface p-3 text-xs text-brand-text placeholder:text-status-gray/60"
+                  className="w-full rounded-[12px] border border-[#DFDFEA] bg-white p-3 text-xs text-[#222437]"
                 />
                 <button
                   type="submit"
                   disabled={!dmInput.trim()}
-                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface disabled:opacity-50"
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#242760] px-4 text-sm font-bold text-white disabled:opacity-50"
                 >
                   <Send className="h-4 w-4" />
                   <span>ارسال پیام</span>
@@ -1049,10 +1864,9 @@ export const MyPage: React.FC<MyPageProps> = ({
         </div>
       )}
 
-      {/* Synergy Proposal Modal */}
       {activeSheet === 'synergy' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-brand-primary/50 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#242760]/45 p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="synergy-sheet-title"
@@ -1060,11 +1874,11 @@ export const MyPage: React.FC<MyPageProps> = ({
             if (e.target === e.currentTarget) setActiveSheet(null);
           }}
         >
-          <div className="motion-modal w-full max-w-[418px] max-h-[85dvh] overflow-y-auto rounded-[20px] border border-ui-border bg-brand-surface shadow-2xl">
-            <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-ui-border bg-brand-surface px-4 py-3.5">
+          <div className="motion-modal w-full max-w-[418px] max-h-[85dvh] overflow-y-auto rounded-[20px] border border-ui-border bg-white shadow-2xl">
+            <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-ui-border bg-white px-4 py-3.5">
               <div className="flex items-center gap-2">
                 <Handshake className="h-5 w-5 text-brand-gold" />
-                <h3 id="synergy-sheet-title" className="text-sm font-bold text-brand-primary">
+                <h3 id="synergy-sheet-title" className="text-sm font-bold text-[#242760]">
                   پیشنهاد هم‌افزایی
                 </h3>
               </div>
@@ -1072,7 +1886,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                 type="button"
                 onClick={() => setActiveSheet(null)}
                 aria-label="بستن"
-                className="flex h-11 w-11 items-center justify-center rounded-[12px] text-status-gray hover:bg-ui-subtle"
+                className="flex h-10 w-10 items-center justify-center rounded-[12px] text-[#757B8C] hover:bg-[#F4F4F7]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1080,7 +1894,7 @@ export const MyPage: React.FC<MyPageProps> = ({
 
             <form onSubmit={handleSendSynergy} className="p-4 space-y-4">
               <div className="space-y-2">
-                <div className="text-xs font-bold text-brand-primary">
+                <div className="text-xs font-bold text-[#242760]">
                   محور هم‌افزایی را انتخاب کنید
                 </div>
                 {SYNERGY_TOPICS.map((topic) => {
@@ -1090,32 +1904,32 @@ export const MyPage: React.FC<MyPageProps> = ({
                       key={topic}
                       type="button"
                       onClick={() => setSelectedSynergyTopic(topic)}
-                      className={`flex min-h-[48px] w-full items-center justify-between gap-2 rounded-[12px] border px-3 text-xs text-start ${
+                      className={`flex min-h-[46px] w-full items-center justify-between gap-2 rounded-[10px] border px-3 text-xs text-start ${
                         selected
-                          ? 'border-brand-primary bg-ui-primary-soft font-bold text-brand-primary'
-                          : 'border-ui-border-strong bg-brand-surface font-medium text-brand-text'
+                          ? 'border-[#242760] bg-[#F4F4F7] font-bold text-[#242760]'
+                          : 'border-[#DFDFEA] bg-white font-medium text-[#222437]'
                       }`}
                     >
                       <span>{topic}</span>
-                      {selected && <Check className="h-4 w-4 shrink-0 text-brand-primary" />}
+                      {selected && <Check className="h-4 w-4 shrink-0 text-[#242760]" />}
                     </button>
                   );
                 })}
               </div>
 
               <textarea
-                rows={3}
+                rows={2}
                 value={synergyNote}
                 onChange={(e) => setSynergyNote(e.target.value)}
-                placeholder="توضیح کوتاه درباره ایده هم‌افزایی (اختیاری)..."
-                className="w-full rounded-[12px] border border-ui-border-strong bg-brand-surface p-3 text-xs text-brand-text placeholder:text-status-gray/60"
+                placeholder="توضیح کوتاه درباره طرح پیشنهادی (اختیاری)..."
+                className="w-full rounded-[10px] border border-[#DFDFEA] bg-white p-3 text-xs text-[#222437]"
               />
 
               <button
                 type="submit"
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#242760] px-4 text-sm font-bold text-white"
               >
-                <Send className="h-4 w-4" />
+                <Handshake className="h-4 w-4" />
                 <span>ارسال پیشنهاد هم‌افزایی</span>
               </button>
             </form>
@@ -1123,10 +1937,9 @@ export const MyPage: React.FC<MyPageProps> = ({
         </div>
       )}
 
-      {/* Report Violation Modal */}
       {activeSheet === 'report' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-brand-primary/50 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#242760]/45 p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="report-sheet-title"
@@ -1134,11 +1947,11 @@ export const MyPage: React.FC<MyPageProps> = ({
             if (e.target === e.currentTarget) setActiveSheet(null);
           }}
         >
-          <div className="motion-modal w-full max-w-[418px] max-h-[85dvh] overflow-y-auto rounded-[20px] border border-ui-border bg-brand-surface shadow-2xl">
-            <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-ui-border bg-brand-surface px-4 py-3.5">
+          <div className="motion-modal w-full max-w-[418px] max-h-[85dvh] overflow-y-auto rounded-[20px] border border-ui-border bg-white shadow-2xl">
+            <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-ui-border bg-white px-4 py-3.5">
               <div className="flex items-center gap-2">
                 <Flag className="h-5 w-5 text-status-red" />
-                <h3 id="report-sheet-title" className="text-sm font-bold text-brand-primary">
+                <h3 id="report-sheet-title" className="text-sm font-bold text-[#242760]">
                   گزارش تخلف صفحه
                 </h3>
               </div>
@@ -1146,7 +1959,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                 type="button"
                 onClick={() => setActiveSheet(null)}
                 aria-label="بستن"
-                className="flex h-11 w-11 items-center justify-center rounded-[12px] text-status-gray hover:bg-ui-subtle"
+                className="flex h-10 w-10 items-center justify-center rounded-[12px] text-[#757B8C] hover:bg-[#F4F4F7]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1154,7 +1967,7 @@ export const MyPage: React.FC<MyPageProps> = ({
 
             <form onSubmit={handleSendReport} className="p-4 space-y-4">
               <div className="space-y-2">
-                <div className="text-xs font-bold text-brand-primary">علت گزارش را انتخاب کنید</div>
+                <div className="text-xs font-bold text-[#242760]">علت گزارش را انتخاب کنید</div>
                 {REPORT_REASONS.map((reason) => {
                   const selected = selectedReportReason === reason;
                   return (
@@ -1162,10 +1975,10 @@ export const MyPage: React.FC<MyPageProps> = ({
                       key={reason}
                       type="button"
                       onClick={() => setSelectedReportReason(reason)}
-                      className={`flex min-h-[48px] w-full items-center justify-between gap-2 rounded-[12px] border px-3 text-xs text-start ${
+                      className={`flex min-h-[46px] w-full items-center justify-between gap-2 rounded-[10px] border px-3 text-xs text-start ${
                         selected
                           ? 'border-status-red bg-ui-red-soft font-bold text-status-red'
-                          : 'border-ui-border-strong bg-brand-surface font-medium text-brand-text'
+                          : 'border-[#DFDFEA] bg-white font-medium text-[#222437]'
                       }`}
                     >
                       <span>{reason}</span>
@@ -1180,182 +1993,15 @@ export const MyPage: React.FC<MyPageProps> = ({
                 value={reportNote}
                 onChange={(e) => setReportNote(e.target.value)}
                 placeholder="توضیحات تکمیلی برای تیم بررسی (اختیاری)..."
-                className="w-full rounded-[12px] border border-ui-border-strong bg-brand-surface p-3 text-xs text-brand-text placeholder:text-status-gray/60"
+                className="w-full rounded-[10px] border border-[#DFDFEA] bg-white p-3 text-xs text-[#222437]"
               />
 
               <button
                 type="submit"
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-status-red px-4 text-sm font-bold text-brand-surface"
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] bg-status-red px-4 text-sm font-bold text-white"
               >
                 <Flag className="h-4 w-4" />
                 <span>ثبت گزارش تخلف</span>
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Owner Edit Profile Meta Modal (Username & Groups) */}
-      {activeSheet === 'edit_profile' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-brand-primary/50 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-profile-sheet-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setActiveSheet(null);
-          }}
-        >
-          <div className="motion-modal w-full max-w-[418px] max-h-[85dvh] overflow-y-auto rounded-[20px] border border-ui-border bg-brand-surface shadow-2xl">
-            <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-ui-border bg-brand-surface px-4 py-3.5">
-              <div className="flex items-center gap-2">
-                <Edit3 className="h-5 w-5 text-brand-primary" />
-                <h3 id="edit-profile-sheet-title" className="text-sm font-bold text-brand-primary">
-                  تنظیمات صفحه من
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveSheet(null)}
-                aria-label="بستن"
-                className="flex h-11 w-11 items-center justify-center rounded-[12px] text-status-gray hover:bg-ui-subtle"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveProfileMeta} className="p-4 space-y-4">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label
-                    htmlFor="edit-firstname-input"
-                    className="block text-xs font-bold text-brand-primary mb-1.5"
-                  >
-                    نام
-                  </label>
-                  <input
-                    id="edit-firstname-input"
-                    type="text"
-                    value={editFirstName}
-                    onChange={(e) => setEditFirstName(e.target.value)}
-                    placeholder="مثلاً: محمد"
-                    className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="edit-lastname-input"
-                    className="block text-xs font-bold text-brand-primary mb-1.5"
-                  >
-                    نام خانوادگی
-                  </label>
-                  <input
-                    id="edit-lastname-input"
-                    type="text"
-                    value={editLastName}
-                    onChange={(e) => setEditLastName(e.target.value)}
-                    placeholder="مثلاً: بختیاری"
-                    className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="edit-province-select"
-                  className="block text-xs font-bold text-brand-primary mb-1.5"
-                >
-                  استان محل فعالیت
-                </label>
-                <select
-                  id="edit-province-select"
-                  value={editProvince}
-                  onChange={(e) => setEditProvince(e.target.value)}
-                  className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-medium text-brand-text"
-                >
-                  <option value="">انتخاب استان (اختیاری)</option>
-                  {IRAN_PROVINCES.map((prov) => (
-                    <option key={prov} value={prov}>
-                      {prov}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="edit-username-input"
-                  className="block text-xs font-bold text-brand-primary mb-1.5"
-                >
-                  یوزرنیم صفحه (حروف انگلیسی و عدد)
-                </label>
-                <input
-                  id="edit-username-input"
-                  type="text"
-                  dir="ltr"
-                  value={editUsername}
-                  onChange={(e) => setEditUsername(e.target.value)}
-                  placeholder="eshragh_media"
-                  className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-end text-xs font-bold text-brand-primary"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-brand-primary">
-                  عضویت در گروه‌ها و تشکل‌ها
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_GROUPS_SUGGESTIONS.map((grp) => {
-                    const active = editGroups.includes(grp);
-                    return (
-                      <button
-                        key={grp}
-                        type="button"
-                        onClick={() =>
-                          setEditGroups((prev) =>
-                            prev.includes(grp)
-                              ? prev.filter((item) => item !== grp)
-                              : [...prev, grp]
-                          )
-                        }
-                        className={`min-h-[40px] rounded-[8px] border px-2.5 text-xs ${
-                          active
-                            ? 'border-brand-primary bg-brand-primary text-brand-surface font-bold'
-                            : 'border-ui-border-strong bg-brand-surface text-brand-text font-medium'
-                        }`}
-                      >
-                        {active && <Check className="inline h-3.5 w-3.5 me-1" />}
-                        {grp}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={newGroupInput}
-                    onChange={(e) => setNewGroupInput(e.target.value)}
-                    placeholder="نام گروه یا تشکل دلخواه..."
-                    className="min-h-[48px] flex-1 rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs text-brand-text"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddGroup}
-                    className="inline-flex min-h-[48px] items-center justify-center rounded-[12px] border border-brand-primary bg-brand-surface px-3.5 text-xs font-bold text-brand-primary"
-                  >
-                    افزودن
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                <span>ذخیره تغییرات</span>
               </button>
             </form>
           </div>

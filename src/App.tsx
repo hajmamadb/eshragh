@@ -584,6 +584,7 @@ export default function App() {
               onNavigateToAddActivity={() => handleSelectMobileTab('activity')}
               onOpenGroupProfile={(groupName) => handleOpenGroupProfile(groupName, 'my-page')}
               onOpenDirect={() => handleOpenDirect()}
+              onLogout={handleLogout}
               unreadDirectCount={unreadDirectCount}
               onNotify={pushToast}
             />
