@@ -210,11 +210,11 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
           HERO COVER BANNER + CONCENTRIC ARCHED WHITE DOME + RINGED AVATAR
          ===================================================================== */}
       <section aria-label={`هدر پروفایل ${primary.ownerFullName}`} className="relative bg-white">
-        <div className="relative h-[182px] w-full overflow-hidden bg-[#1D2356]">
+        <div className="relative h-[136px] w-full overflow-hidden bg-[#1D2356]">
           <div className="relative h-full w-full bg-gradient-to-br from-[#1C2152] via-[#273174] to-[#1A5A6C]">
             <svg
               aria-hidden="true"
-              viewBox="0 0 450 182"
+              viewBox="0 0 450 136"
               preserveAspectRatio="none"
               className="h-full w-full opacity-20"
             >
@@ -224,10 +224,10 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
                   <stop offset="100%" stopColor="#D4AF37" stopOpacity="0.1" />
                 </linearGradient>
               </defs>
-              <circle cx="85" cy="30" r="95" fill="url(#publicCoverGlow)" />
-              <circle cx="385" cy="125" r="110" fill="url(#publicCoverGlow)" />
+              <circle cx="85" cy="24" r="80" fill="url(#publicCoverGlow)" />
+              <circle cx="385" cy="95" r="95" fill="url(#publicCoverGlow)" />
               <path
-                d="M 40 182 L 40 76 Q 95 26 150 76 L 150 182 M 300 182 L 300 66 Q 355 16 410 66 L 410 182"
+                d="M 40 136 L 40 58 Q 95 16 150 58 L 150 136 M 300 136 L 300 48 Q 355 10 410 48 L 410 136"
                 fill="none"
                 stroke="#FFFFFF"
                 strokeWidth="1.2"
@@ -238,12 +238,12 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-black/20" />
 
           {/* Floating top corner actions: Back to Explore + Synergy & Report */}
-          <div className="absolute inset-x-3 top-3 flex items-center justify-between">
+          <div className="absolute inset-x-3 top-2.5 flex items-center justify-between">
             <button
               type="button"
               onClick={onBack}
               aria-label="بازگشت به اکسپلور"
-              className="inline-flex h-9 items-center gap-1 rounded-full bg-black/35 px-3 text-xs font-bold text-white backdrop-blur-md hover:bg-black/50 transition-colors"
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-black/35 px-2.5 text-xs font-bold text-white backdrop-blur-md hover:bg-black/50 transition-colors"
             >
               <ChevronRight className="h-4 w-4" />
               <span>بازگشت</span>
@@ -255,9 +255,9 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
                 onClick={() => setActiveSheet('synergy')}
                 aria-label="ارسال پیشنهاد هم‌افزایی"
                 title="پیشنهاد هم‌افزایی"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md hover:bg-black/50 transition-colors"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md hover:bg-black/50 transition-colors"
               >
-                <Handshake className="h-[17px] w-[17px]" />
+                <Handshake className="h-[15px] w-[15px]" />
               </button>
 
               <button
@@ -265,83 +265,86 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
                 onClick={() => setActiveSheet('report')}
                 aria-label="گزارش تخلف"
                 title="گزارش تخلف"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md hover:bg-black/50 transition-colors"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md hover:bg-black/50 transition-colors"
               >
-                <Flag className="h-[16px] w-[16px]" />
+                <Flag className="h-[15px] w-[15px]" />
               </button>
             </div>
           </div>
 
-          {/* Exact Concentric Circular White Arch Cutout (same geometry as MyPage) */}
+          {/* Exact Concentric Circular White Arch Cutout (same compact geometry as MyPage) */}
           <svg
             aria-hidden="true"
-            viewBox="0 0 450 86"
-            className="pointer-events-none absolute bottom-0 left-1/2 h-[86px] w-[450px] max-w-none -translate-x-1/2"
+            viewBox="0 0 450 68"
+            className="pointer-events-none absolute bottom-0 left-1/2 h-[68px] w-[450px] max-w-none -translate-x-1/2"
           >
             <path
-              d="M 0,86 L 127.92,86 A 26,26 0 0,0 153.16,66.24 A 74,74 0 0,1 296.84,66.24 A 26,26 0 0,0 322.08,86 L 450,86 L 450,88 L 0,88 Z"
+              d="M 0,68 L 146.51,68 A 22,22 0 0,0 167.83,51.43 A 59,59 0 0,1 282.17,51.43 A 22,22 0 0,0 303.49,68 L 450,68 L 450,70 L 0,70 Z"
               fill="#FFFFFF"
             />
           </svg>
         </div>
 
-        {/* Centered Ringed Circular Avatar Concentric Inside the White Arch */}
-        <div className="relative -mt-[64px] flex flex-col items-center px-5">
-          <div className="relative h-[124px] w-[124px] rounded-full bg-white p-[4px] ring-[1.5px] ring-[#242760]/85">
-            <div className="flex h-full w-full items-center justify-center rounded-full bg-brand-gradient text-3xl font-extrabold text-white">
+        {/* Compact Centered Ringed Circular Avatar Concentric Inside the White Arch */}
+        <div className="relative -mt-[50px] flex flex-col items-center px-5">
+          <div className="relative h-[96px] w-[96px] rounded-full bg-white p-[3px] ring-[1.5px] ring-[#242760]/85">
+            <div className="flex h-full w-full items-center justify-center rounded-full bg-brand-gradient text-2xl font-extrabold text-white">
               {primary.ownerInitials}
             </div>
           </div>
 
-          {/* Centered Identity Block */}
-          <div className="mt-3 flex flex-col items-center text-center">
-            <h2 className="text-[19px] font-extrabold text-[#242760]">
+          {/* Compact Centered Identity Block */}
+          <div className="mt-1.5 flex flex-col items-center text-center">
+            <h2 className="text-[17px] font-extrabold leading-tight text-[#242760]">
               {primary.ownerFullName}
             </h2>
-            <p className="mt-0.5 text-[13px] font-medium text-[#6C7182]">
-              {primaryRoleSubtitle}
-            </p>
-            <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-1.5 text-[12px] font-medium text-[#5A5F72]">
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="h-3.5 w-3.5 fill-[#5A5F72] text-white shrink-0" />
+            <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[11.5px] font-medium text-[#64697B]">
+              <span>{primaryRoleSubtitle}</span>
+              <span aria-hidden="true" className="text-[#C5C8D4]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-0.5 text-[#5A5F72]">
+                <MapPin className="h-3 w-3 fill-[#5A5F72] text-white shrink-0" />
                 <span>{primary.ownerCity}</span>
               </span>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true" className="text-[#C5C8D4]">
+                ·
+              </span>
               <bdi dir="ltr">@{ownerUsername}</bdi>
             </div>
           </div>
 
-          {/* 3-Column Centered Metrics Row */}
-          <div className="mt-5 grid w-full max-w-[300px] grid-cols-3 gap-2 text-center tabular-nums">
+          {/* Compact 3-Column Centered Metrics Row */}
+          <div className="mt-2.5 grid w-full max-w-[270px] grid-cols-3 gap-1 text-center tabular-nums">
             <div className="flex flex-col items-center">
-              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+              <span className="text-[18px] font-extrabold leading-tight text-[#242760]">
                 {toPersianDigits(items.length)}
               </span>
-              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">فعالیت‌ها</span>
+              <span className="text-[10.5px] font-medium text-[#757B8C]">فعالیت‌ها</span>
             </div>
 
             <div className="flex flex-col items-center">
-              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+              <span className="text-[18px] font-extrabold leading-tight text-[#242760]">
                 {toPersianDigits(followersDisplayed)}
               </span>
-              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">دنبال‌کننده</span>
+              <span className="text-[10.5px] font-medium text-[#757B8C]">دنبال‌کننده</span>
             </div>
 
             <div className="flex flex-col items-center">
-              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+              <span className="text-[18px] font-extrabold leading-tight text-[#242760]">
                 {toPersianDigits(aggregated.envLinks.length)}
               </span>
-              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">محیط‌ها</span>
+              <span className="text-[10.5px] font-medium text-[#757B8C]">محیط‌ها</span>
             </div>
           </div>
 
           {/* Two Equal-Width Side-by-Side Deep-Navy CTA Buttons */}
-          <div className="mt-5 grid w-full max-w-[310px] grid-cols-2 gap-2.5">
+          <div className="mt-3 grid w-full max-w-[300px] grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onToggleFollow}
               aria-pressed={isFollowing}
-              className={`flex h-[40px] items-center justify-center gap-1.5 rounded-[10px] px-3 text-[13px] font-bold shadow-xs active:scale-[0.98] transition-all ${
+              className={`flex h-[38px] items-center justify-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-bold shadow-xs active:scale-[0.98] transition-all ${
                 isFollowing
                   ? 'border border-[#242760] bg-[#F4F4F7] text-[#242760]'
                   : 'bg-[#242760] text-white hover:bg-[#1B1E4E]'
@@ -358,7 +361,7 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
             <button
               type="button"
               onClick={handleOpenDirect}
-              className="flex h-[40px] items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-3 text-[13px] font-bold text-white shadow-xs hover:bg-[#1B1E4E] active:scale-[0.98] transition-all"
+              className="flex h-[38px] items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-3 text-[12.5px] font-bold text-white shadow-xs hover:bg-[#1B1E4E] active:scale-[0.98] transition-all"
             >
               <MessageCircle className="h-4 w-4 shrink-0" />
               <span>پیام دایرکت</span>
@@ -367,7 +370,7 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
         </div>
 
         {/* Profile Actions, Role-Skills, Primary Environment & Groups (Directly below stats & CTAs) */}
-        <section aria-label="مهارت‌ها و پیوندهای کاربر" className="mt-5 px-4 space-y-3">
+        <section aria-label="مهارت‌ها و پیوندهای کاربر" className="mt-3 px-4 space-y-2">
           {/* Quick Interactive Actions Row */}
           <div className="grid grid-cols-3 gap-2">
             <button

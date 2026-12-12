@@ -1052,7 +1052,7 @@ export const MyPage: React.FC<MyPageProps> = ({
          ===================================================================== */}
       <section aria-label="هدر صفحه شخصی" className="relative bg-white">
         {/* Full-bleed Top Cover Image / Architectural Gradient */}
-        <div className="relative h-[182px] w-full overflow-hidden bg-[#1D2356]">
+        <div className="relative h-[136px] w-full overflow-hidden bg-[#1D2356]">
           {social.coverDataUrl ? (
             <img
               src={social.coverDataUrl}
@@ -1064,7 +1064,7 @@ export const MyPage: React.FC<MyPageProps> = ({
               {/* Subtle architectural arches overlay echoing clean modern editorial cover */}
               <svg
                 aria-hidden="true"
-                viewBox="0 0 450 182"
+                viewBox="0 0 450 136"
                 preserveAspectRatio="none"
                 className="h-full w-full opacity-20"
               >
@@ -1074,10 +1074,10 @@ export const MyPage: React.FC<MyPageProps> = ({
                     <stop offset="100%" stopColor="#D4AF37" stopOpacity="0.1" />
                   </linearGradient>
                 </defs>
-                <circle cx="85" cy="30" r="95" fill="url(#eshraghCoverGlow)" />
-                <circle cx="385" cy="125" r="110" fill="url(#eshraghCoverGlow)" />
+                <circle cx="85" cy="24" r="80" fill="url(#eshraghCoverGlow)" />
+                <circle cx="385" cy="95" r="95" fill="url(#eshraghCoverGlow)" />
                 <path
-                  d="M 40 182 L 40 76 Q 95 26 150 76 L 150 182 M 300 182 L 300 66 Q 355 16 410 66 L 410 182"
+                  d="M 40 136 L 40 58 Q 95 16 150 58 L 150 136 M 300 136 L 300 48 Q 355 10 410 48 L 410 136"
                   fill="none"
                   stroke="#FFFFFF"
                   strokeWidth="1.2"
@@ -1089,7 +1089,7 @@ export const MyPage: React.FC<MyPageProps> = ({
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-black/20" />
 
           {/* Subtle floating cover corner actions (Settings + Direct + Cover photo) */}
-          <div className="absolute inset-x-3 top-3 flex items-center justify-between">
+          <div className="absolute inset-x-3 top-2.5 flex items-center justify-between">
             <button
               type="button"
               onClick={() => {
@@ -1098,9 +1098,9 @@ export const MyPage: React.FC<MyPageProps> = ({
               }}
               aria-label="تنظیمات صفحه من"
               title="تنظیمات"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
             >
-              <Settings className="h-[18px] w-[18px]" />
+              <Settings className="h-[16px] w-[16px]" />
             </button>
 
             <div className="flex items-center gap-1.5">
@@ -1115,9 +1115,9 @@ export const MyPage: React.FC<MyPageProps> = ({
                 }}
                 aria-label="پیام‌های دایرکت"
                 title="پیام‌های دایرکت"
-                className="relative flex h-9 w-9 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
+                className="relative flex h-8 w-8 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
               >
-                <MessageCircle className="h-[17px] w-[17px]" />
+                <MessageCircle className="h-[15px] w-[15px]" />
                 {unreadDirectCount > 0 && (
                   <span className="absolute -top-0.5 -end-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-status-red px-1 text-[9px] font-bold text-white tabular-nums">
                     {toPersianDigits(unreadDirectCount > 9 ? '۹+' : unreadDirectCount)}
@@ -1130,34 +1130,34 @@ export const MyPage: React.FC<MyPageProps> = ({
                 onClick={() => coverInputRef.current?.click()}
                 aria-label="تغییر تصویر کاور"
                 title="تغییر کاور"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
               >
-                <Camera className="h-[17px] w-[17px]" />
+                <Camera className="h-[15px] w-[15px]" />
               </button>
             </div>
           </div>
 
-          {/* Exact Concentric Circular White Arch Cutout (center=(225,84), R=74, smooth r=26 fillets, never stretches) */}
+          {/* Exact Concentric Circular White Arch Cutout (center=(225,66), R=59, smooth r=22 fillets) */}
           <svg
             aria-hidden="true"
-            viewBox="0 0 450 86"
-            className="pointer-events-none absolute bottom-0 left-1/2 h-[86px] w-[450px] max-w-none -translate-x-1/2"
+            viewBox="0 0 450 68"
+            className="pointer-events-none absolute bottom-0 left-1/2 h-[68px] w-[450px] max-w-none -translate-x-1/2"
           >
             <path
-              d="M 0,86 L 127.92,86 A 26,26 0 0,0 153.16,66.24 A 74,74 0 0,1 296.84,66.24 A 26,26 0 0,0 322.08,86 L 450,86 L 450,88 L 0,88 Z"
+              d="M 0,68 L 146.51,68 A 22,22 0 0,0 167.83,51.43 A 59,59 0 0,1 282.17,51.43 A 22,22 0 0,0 303.49,68 L 450,68 L 450,70 L 0,70 Z"
               fill="#FFFFFF"
             />
           </svg>
         </div>
 
-        {/* Centered Circular Avatar Concentric Inside the White Arch (124px box + 1.5px ring -> exact 10.5px uniform white band) */}
-        <div className="relative -mt-[64px] flex flex-col items-center px-5">
+        {/* Compact Centered Circular Avatar Concentric Inside the White Arch (96px box + 1.5px ring -> exact 9.5px uniform white band) */}
+        <div className="relative -mt-[50px] flex flex-col items-center px-5">
           <button
             type="button"
             onClick={openEditProfileScreen}
             aria-label="مشاهده یا ویرایش عکس پروفایل"
             title="ویرایش پروفایل"
-            className="relative h-[124px] w-[124px] rounded-full bg-white p-[4px] ring-[1.5px] ring-[#242760]/85 transition-transform active:scale-[0.98]"
+            className="relative h-[96px] w-[96px] rounded-full bg-white p-[3px] ring-[1.5px] ring-[#242760]/85 transition-transform active:scale-[0.98]"
           >
             {social.avatarDataUrl ? (
               <img
@@ -1166,60 +1166,62 @@ export const MyPage: React.FC<MyPageProps> = ({
                 className="h-full w-full rounded-full object-cover"
               />
             ) : (
-              <div className="flex h-full w-full items-center justify-center rounded-full bg-brand-gradient text-3xl font-extrabold text-white">
+              <div className="flex h-full w-full items-center justify-center rounded-full bg-brand-gradient text-2xl font-extrabold text-white">
                 {initials}
               </div>
             )}
           </button>
 
-          {/* Centered Identity Block: Name, Role Subtitle, Location Pin */}
-          <div className="mt-3 flex flex-col items-center text-center">
+          {/* Compact Centered Identity Block: Name + Role · Location on one clean line */}
+          <div className="mt-1.5 flex flex-col items-center text-center">
             <button
               type="button"
               onClick={openEditProfileScreen}
               title="برای ویرایش نام کلیک کنید"
               className="group inline-flex items-center gap-1"
             >
-              <h2 className="text-[19px] font-extrabold text-[#242760] group-hover:underline">
+              <h2 className="text-[17px] font-extrabold leading-tight text-[#242760] group-hover:underline">
                 {fullName}
               </h2>
             </button>
 
-            <p className="mt-0.5 text-[13px] font-medium text-[#6C7182]">
-              {primaryRoleSubtitle}
-            </p>
-
-            <div className="mt-1 inline-flex items-center gap-1 text-[12px] font-medium text-[#5A5F72]">
-              <MapPin className="h-3.5 w-3.5 fill-[#5A5F72] text-white shrink-0" />
-              {user?.province?.trim() ? (
-                <span>{locationDisplay}</span>
-              ) : (
-                <bdi dir="ltr">@{social.username}</bdi>
-              )}
+            <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[11.5px] font-medium text-[#64697B]">
+              <span>{primaryRoleSubtitle}</span>
+              <span aria-hidden="true" className="text-[#C5C8D4]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-0.5 text-[#5A5F72]">
+                <MapPin className="h-3 w-3 fill-[#5A5F72] text-white shrink-0" />
+                {user?.province?.trim() ? (
+                  <span>{locationDisplay}</span>
+                ) : (
+                  <bdi dir="ltr">@{social.username}</bdi>
+                )}
+              </span>
             </div>
           </div>
 
-          {/* 3-Column Centered Metrics Row (Figma Style: Bold Navy Numerals, Muted Labels) */}
-          <div className="mt-5 grid w-full max-w-[300px] grid-cols-3 gap-2 text-center tabular-nums">
+          {/* Compact 3-Column Centered Metrics Row */}
+          <div className="mt-2.5 grid w-full max-w-[270px] grid-cols-3 gap-1 text-center tabular-nums">
             <div className="flex flex-col items-center">
-              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+              <span className="text-[18px] font-extrabold leading-tight text-[#242760]">
                 {toPersianDigits(activity.profileCards.length)}
               </span>
-              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">فعالیت‌ها</span>
+              <span className="text-[10.5px] font-medium text-[#757B8C]">فعالیت‌ها</span>
             </div>
 
             <div className="flex flex-col items-center">
-              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+              <span className="text-[18px] font-extrabold leading-tight text-[#242760]">
                 {toPersianDigits(social.followersCount)}
               </span>
-              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">دنبال‌کننده</span>
+              <span className="text-[10.5px] font-medium text-[#757B8C]">دنبال‌کننده</span>
             </div>
 
             <div className="flex flex-col items-center">
-              <span className="text-[22px] font-extrabold leading-tight text-[#242760]">
+              <span className="text-[18px] font-extrabold leading-tight text-[#242760]">
                 {toPersianDigits(aggregated.envLinks.length)}
               </span>
-              <span className="mt-0.5 text-[11px] font-medium text-[#757B8C]">محیط‌ها</span>
+              <span className="text-[10.5px] font-medium text-[#757B8C]">محیط‌ها</span>
             </div>
           </div>
         </div>
@@ -1227,15 +1229,15 @@ export const MyPage: React.FC<MyPageProps> = ({
         {/* Profile Actions, Role-Skills, Primary Environment & Groups (Directly below stats) */}
         <section
           aria-label="مهارت‌ها و پیوندهای صفحه من"
-          className="mt-5 px-4 space-y-3"
+          className="mt-3 px-4 space-y-2"
         >
           {/* Quick Interactive Social Actions Bar */}
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
               onClick={handleToggleFollow}
               aria-pressed={social.isFollowing}
-              className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[12px] px-1.5 py-2 text-[11px] font-bold transition-colors ${
+              className={`flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] px-1.5 py-1.5 text-[11px] font-bold transition-colors ${
                 social.isFollowing
                   ? 'bg-[#242760] text-white'
                   : 'bg-[#F4F4F7] text-[#242760] hover:bg-[#EAEBF2]'
@@ -1260,7 +1262,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                   setActiveSheet('dm');
                 }
               }}
-              className="relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-1.5 py-2 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
+              className="relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] bg-[#F4F4F7] px-1.5 py-1.5 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
             >
               <MessageCircle className="h-4 w-4 shrink-0" />
               <span className="truncate leading-none">دایرکت</span>
@@ -1269,7 +1271,7 @@ export const MyPage: React.FC<MyPageProps> = ({
             <button
               type="button"
               onClick={() => setActiveSheet('synergy')}
-              className="flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-1.5 py-2 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
+              className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] bg-[#F4F4F7] px-1.5 py-1.5 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
             >
               <Handshake className="h-4 w-4 shrink-0 text-brand-gold" />
               <span className="truncate leading-none">هم‌افزایی</span>
@@ -1281,7 +1283,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                 setScreenView('settings');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className="flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-1.5 py-2 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
+              className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] bg-[#F4F4F7] px-1.5 py-1.5 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
             >
               <Settings className="h-4 w-4 shrink-0" />
               <span className="truncate leading-none">تنظیمات</span>
@@ -1289,7 +1291,7 @@ export const MyPage: React.FC<MyPageProps> = ({
           </div>
 
           {/* Role-Skills Section */}
-          <div className="space-y-2 rounded-[12px] bg-[#F4F4F7] p-3.5">
+          <div className="space-y-1.5 rounded-[11px] bg-[#F4F4F7] p-2.5">
             <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#111322]">
               <span className="inline-flex items-center gap-1.5">
                 <Award className="h-4 w-4 text-brand-gold" />
@@ -1367,7 +1369,7 @@ export const MyPage: React.FC<MyPageProps> = ({
           </div>
 
           {/* Primary Activity Environment Link */}
-          <div className="space-y-2 rounded-[12px] bg-[#F4F4F7] p-3.5">
+          <div className="space-y-1.5 rounded-[11px] bg-[#F4F4F7] p-2.5">
             <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#111322]">
               <span className="inline-flex items-center gap-1.5">
                 <Link2 className="h-4 w-4 text-[#242760]" />
@@ -1412,7 +1414,7 @@ export const MyPage: React.FC<MyPageProps> = ({
           </div>
 
           {/* Groups & Organizations Membership */}
-          <div className="space-y-2 rounded-[12px] bg-[#F4F4F7] p-3.5">
+          <div className="space-y-1.5 rounded-[11px] bg-[#F4F4F7] p-2.5">
             <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#111322]">
               <span className="inline-flex items-center gap-1.5">
                 <Building2 className="h-4 w-4 text-[#242760]" />
@@ -1463,7 +1465,7 @@ export const MyPage: React.FC<MyPageProps> = ({
         </section>
 
         {/* Horizontal 2-Tab Switcher over Full-Width Hairline Divider (Figma Style) */}
-        <div className="mt-5 border-b border-[#E6E7EE] px-5">
+        <div className="mt-3.5 border-b border-[#E6E7EE] px-5">
           <div className="grid grid-cols-2">
             <button
               type="button"
