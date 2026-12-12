@@ -6,6 +6,7 @@ import { APP_PAGES_CATALOG, AppPageDefinition } from '../../src/lib/routes';
 import {
   calculateSkillValidityFormula,
   normalizeSkillCriteria,
+  setSkillValidityFormulaConfig,
 } from '../../src/lib/skill-evaluation';
 import {
   INITIAL_GROUPS_REGISTRY,
@@ -2797,6 +2798,12 @@ export class EshraghCoreDatabase {
     `);
     for (const cat of INITIAL_REFERENCE_CATALOGS) {
       stmt.run(cat.key, cat.titleFa, JSON.stringify(cat.items), now);
+    }
+    const formulaRow = this.db
+      .prepare('SELECT items_json FROM reference_catalogs WHERE catalog_key = ?')
+      .get('skill_validity_formula_config') as { items_json?: string } | undefined;
+    if (formulaRow?.items_json) {
+      setSkillValidityFormulaConfig(this.safeJsonParse(formulaRow.items_json));
     }
   }
 

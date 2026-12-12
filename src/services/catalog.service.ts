@@ -13,6 +13,7 @@ import {
 } from '../data/activity-catalog';
 import { EXPLORE_FILTERS } from '../data/explore-activities';
 import { GroupProfile, setDatabaseGroupsCatalog } from '../data/groups-catalog';
+import { setSkillValidityFormulaConfig } from '../lib/skill-evaluation';
 
 const dynamicCatalogStore = new Map<string, unknown>();
 const catalogListeners = new Set<() => void>();
@@ -47,6 +48,14 @@ export function getReferenceCatalogList<T>(key: string, fallback: T[] = []): T[]
   return fallback;
 }
 
+export function getReferenceCatalogValue<T>(key: string, fallback: T): T {
+  const val = dynamicCatalogStore.get(key);
+  if (val !== undefined && val !== null) {
+    return val as T;
+  }
+  return fallback;
+}
+
 export async function hydrateReferenceCatalogsFromDb(): Promise<boolean> {
   try {
     const response = await fetch('/api/catalog/bootstrap', { cache: 'no-store' });
@@ -73,6 +82,9 @@ export async function hydrateReferenceCatalogsFromDb(): Promise<boolean> {
     replaceArrayInPlace(OUTPUT_PRESETS, cats.output_presets);
     replaceArrayInPlace(WRITING_PROMPTS, cats.writing_prompts);
     replaceArrayInPlace(EXPLORE_FILTERS, cats.explore_filters);
+    if (cats.skill_validity_formula_config) {
+      setSkillValidityFormulaConfig(cats.skill_validity_formula_config);
+    }
 
     if (Array.isArray(data.groups)) {
       setDatabaseGroupsCatalog(data.groups);

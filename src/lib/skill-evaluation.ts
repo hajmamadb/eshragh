@@ -123,6 +123,38 @@ export function getGradeLetterFa(grade: SkillEvaluationGrade): string {
   return '؟';
 }
 
+export interface GradeValidityFormulaConfigEntry {
+  baseDays: number;
+  minScore: number;
+  bonusPerPoint: number;
+  maxDays: number;
+  reminderDaysBefore: number;
+}
+
+export type SkillValidityFormulaConfig = Record<'A' | 'B' | 'C' | 'D', GradeValidityFormulaConfigEntry>;
+
+export const DEFAULT_VALIDITY_FORMULA_CONFIG: SkillValidityFormulaConfig = {
+  A: { baseDays: 180, minScore: 85, bonusPerPoint: 2, maxDays: 210, reminderDaysBefore: 14 },
+  B: { baseDays: 120, minScore: 70, bonusPerPoint: 2, maxDays: 148, reminderDaysBefore: 10 },
+  C: { baseDays: 60, minScore: 50, bonusPerPoint: 1.5, maxDays: 89, reminderDaysBefore: 7 },
+  D: { baseDays: 0, minScore: 0, bonusPerPoint: 0, maxDays: 0, reminderDaysBefore: 0 },
+};
+
+let activeValidityFormulaConfig: SkillValidityFormulaConfig = DEFAULT_VALIDITY_FORMULA_CONFIG;
+
+export function setSkillValidityFormulaConfig(incoming: unknown): void {
+  if (!incoming || typeof incoming !== 'object') return;
+  const obj = incoming as Partial<SkillValidityFormulaConfig>;
+  if (obj.A && obj.B && obj.C && obj.D) {
+    activeValidityFormulaConfig = {
+      A: { ...DEFAULT_VALIDITY_FORMULA_CONFIG.A, ...obj.A },
+      B: { ...DEFAULT_VALIDITY_FORMULA_CONFIG.B, ...obj.B },
+      C: { ...DEFAULT_VALIDITY_FORMULA_CONFIG.C, ...obj.C },
+      D: { ...DEFAULT_VALIDITY_FORMULA_CONFIG.D, ...obj.D },
+    };
+  }
+}
+
 export interface ValidityFormulaResult {
   validityDays: number;
   reminderDaysBefore: number;
@@ -130,7 +162,7 @@ export interface ValidityFormulaResult {
 }
 
 /**
- * Deterministic grade + score validity formula:
+ * Deterministic grade + score validity formula (hydrated from SQLite reference_catalogs):
  * - Grade A (سطح الف): Base 180 days + 2 days per point above 85 (180..210 days), reminder 14 days before expiry
  * - Grade B (سطح ب): Base 120 days + 2 days per point above 70 (120..148 days), reminder 10 days before expiry
  * - Grade C (سطح ج): Base 60 days + 1.5 days per point above 50 (60..89 days), reminder 7 days before expiry
@@ -151,31 +183,17 @@ export function calculateSkillValidityFormula(
       ? 60
       : 0;
 
-  if (grade === 'A') {
-    const bonus = Math.max(0, score - 85) * 2;
-    const validityDays = Math.min(210, 180 + bonus);
+  if (grade === 'A' || grade === 'B' || grade === 'C') {
+    const cfg = activeValidityFormulaConfig[grade];
+    const upperCap = grade === 'A' ? 100 : grade === 'B' ? 84 : 69;
+    const delta = Math.max(0, Math.min(upperCap - cfg.minScore, score - cfg.minScore));
+    const bonus = Math.round(delta * cfg.bonusPerPoint);
+    const validityDays = Math.min(cfg.maxDays, cfg.baseDays + bonus);
+    const label = grade === 'A' ? 'سطح الف' : grade === 'B' ? 'سطح ب' : 'سطح ج';
     return {
       validityDays,
-      reminderDaysBefore: 14,
-      formulaDescriptionFa: `سطح الف: پایه ۱۸۰ روز + ضریب امتیاز (${bonus} روز) = ${validityDays} روز فعال · یادآوری ۱۴ روز قبل از اتمام`,
-    };
-  }
-  if (grade === 'B') {
-    const bonus = Math.max(0, Math.min(14, score - 70)) * 2;
-    const validityDays = Math.min(148, 120 + bonus);
-    return {
-      validityDays,
-      reminderDaysBefore: 10,
-      formulaDescriptionFa: `سطح ب: پایه ۱۲۰ روز + ضریب امتیاز (${bonus} روز) = ${validityDays} روز فعال · یادآوری ۱۰ روز قبل از اتمام`,
-    };
-  }
-  if (grade === 'C') {
-    const bonus = Math.round(Math.max(0, Math.min(19, score - 50)) * 1.5);
-    const validityDays = Math.min(89, 60 + bonus);
-    return {
-      validityDays,
-      reminderDaysBefore: 7,
-      formulaDescriptionFa: `سطح ج: پایه ۶۰ روز + ضریب امتیاز (${bonus} روز) = ${validityDays} روز فعال · یادآوری ۷ روز قبل از اتمام`,
+      reminderDaysBefore: cfg.reminderDaysBefore,
+      formulaDescriptionFa: `${label}: پایه ${cfg.baseDays} روز + ضریب امتیاز (${bonus} روز) = ${validityDays} روز فعال · یادآوری ${cfg.reminderDaysBefore} روز قبل از اتمام`,
     };
   }
 

@@ -63,8 +63,8 @@ export const SsoGatewayModal: React.FC<SsoGatewayModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const [nationalCode, setNationalCode] = useState('0013520849');
-  const [phone, setPhone] = useState('09123456789');
+  const [nationalCode, setNationalCode] = useState('');
+  const [phone, setPhone] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
 
@@ -187,7 +187,7 @@ export const SsoGatewayModal: React.FC<SsoGatewayModalProps> = ({
                 );
                 setError(null);
               }}
-              placeholder="0013520849"
+              placeholder="کد ملی ۱۰ رقمی"
               className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3.5 text-end text-sm text-brand-text tabular-nums"
             />
           </div>
@@ -212,7 +212,7 @@ export const SsoGatewayModal: React.FC<SsoGatewayModalProps> = ({
                 setPhone(sanitizeDigitsOnly(e.target.value, IRAN_MOBILE_LENGTH));
                 setError(null);
               }}
-              placeholder="09123456789"
+              placeholder="09XXXXXXXXX"
               className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3.5 text-end text-sm text-brand-text tabular-nums"
             />
           </div>

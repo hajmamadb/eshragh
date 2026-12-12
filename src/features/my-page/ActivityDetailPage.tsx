@@ -40,6 +40,7 @@ import {
   findEvaluationsForCard,
   getGradeShortFa,
 } from '../../lib/skill-evaluation';
+import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
   fetchSkillEvaluationsFromDb,
   getCachedSkillEvaluations,
@@ -93,7 +94,7 @@ interface ActivityDetailPageProps {
   }) => void;
 }
 
-const COLLABORATION_TYPES = [
+const FALLBACK_COLLABORATION_TYPES = [
   'تولید محتوای مشترک',
   'توزیع و بازنشر متقابل',
   'اجرای پویش و رویداد مشترک',
@@ -101,7 +102,7 @@ const COLLABORATION_TYPES = [
   'حمایت فنی و رسانه‌ای',
 ];
 
-const ESHRAGH_ROLES_QUICK = [
+const FALLBACK_ESHRAGH_ROLES = [
   'آفرینشگر',
   'توزیعگر',
   'متفکر رسانه',
@@ -138,6 +139,15 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   onNotify,
   onSubmitCollaboration,
 }) => {
+  const COLLABORATION_TYPES = getReferenceCatalogList<string>(
+    'collaboration_types',
+    FALLBACK_COLLABORATION_TYPES
+  );
+  const ESHRAGH_ROLES_QUICK = useMemo(() => {
+    const rows = getReferenceCatalogList<{ name: string }>('eshragh_core_roles', []);
+    return rows.length > 0 ? rows.map((r) => r.name) : FALLBACK_ESHRAGH_ROLES;
+  }, []);
+
   const [evaluations, setEvaluations] = useState<SkillEvaluationStore>(() =>
     getCachedSkillEvaluations()
   );

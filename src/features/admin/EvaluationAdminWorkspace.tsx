@@ -42,6 +42,7 @@ import {
   SKILL_CRITERIA_DEFINITIONS,
   suggestGradeFromScore,
 } from '../../lib/skill-evaluation';
+import { getReferenceCatalogValue } from '../../services/catalog.service';
 import {
   fetchRenewalNotificationsFromDb,
   saveSkillEvaluationToDb,
@@ -140,7 +141,7 @@ export const SKILL_GRADE_META: Record<SkillEvaluationGrade, SkillGradeMeta> = {
 
 const SELECTABLE_GRADES: Array<'A' | 'B' | 'C' | 'D'> = ['A', 'B', 'C', 'D'];
 
-const GRADE_NOTE_TEMPLATES: Record<'A' | 'B' | 'C' | 'D', string[]> = {
+const FALLBACK_GRADE_NOTE_TEMPLATES: Record<'A' | 'B' | 'C' | 'D', string[]> = {
   A: [
     'بر اساس ۴ مؤلفه کمیت، کیفیت، محتوای دینی-فرهنگی و اقتضائات محیط و مخاطب، مهارت کاربر در سطح الف (ممتاز) ارزیابی و ثبت شد.',
     'تولیدات منظم، کیفیت فنی بالا، عمق محتوای تبلیغی و تناسب دقیق با جامعه هدف، سطح الف را تأیید می‌کند.',
@@ -197,6 +198,10 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   onJumpToVerification,
   onNotify,
 }) => {
+  const GRADE_NOTE_TEMPLATES = getReferenceCatalogValue<Record<'A' | 'B' | 'C' | 'D', string[]>>(
+    'skill_grade_note_templates',
+    FALLBACK_GRADE_NOTE_TEMPLATES
+  );
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
   const [provinceFilter, setProvinceFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');

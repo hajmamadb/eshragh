@@ -57,6 +57,7 @@ import {
   analyzeLinksWithAi,
   generateVerificationCode,
 } from '../../services/activity.service';
+import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
   ActivityCategoryId,
   ActivityEnvironmentItem,
@@ -214,7 +215,7 @@ function saveResilientDraft(draft: PersistedActivityCreationDraft): void {
   });
 }
 
-const ESHRAGH_ROLES_QUICK = [
+const FALLBACK_ESHRAGH_ROLES_QUICK = [
   'آفرینشگر',
   'توزیعگر',
   'متفکر رسانه',
@@ -224,6 +225,11 @@ const ESHRAGH_ROLES_QUICK = [
   'مرجع پاسخ',
   'فناور',
 ];
+
+function getEshraghRolesQuick(): string[] {
+  const fromDb = getReferenceCatalogList<{ name: string }>('eshragh_core_roles', []);
+  return fromDb.length > 0 ? fromDb.map((r) => r.name) : FALLBACK_ESHRAGH_ROLES_QUICK;
+}
 
 function createEmptyMetrics(): ChannelMetrics {
   return {
@@ -1796,31 +1802,31 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
                   لینک دیگر» را بزنید.
                 </p>
                 <div className="space-y-1 border-t border-ui-border pt-2">
-                  <div className="font-bold text-brand-primary">نمونه‌های درست:</div>
+                  <div className="font-bold text-brand-primary">قالب استاندارد نشانی‌ها:</div>
                   <p className="text-status-gray leading-6">
                     • پیام‌رسان‌های بومی:{' '}
                     <bdi dir="ltr" className="font-medium text-brand-primary">
-                      https://eitaa.com/roshan_media
+                      https://eitaa.com/channel_id
                     </bdi>{' '}
                     یا{' '}
                     <bdi dir="ltr" className="font-medium text-brand-primary">
-                      https://ble.ir/eshragh_channel
+                      https://ble.ir/channel_id
                     </bdi>
                   </p>
                   <p className="text-status-gray leading-6">
                     • شبکه‌های اجتماعی و ویدئو:{' '}
                     <bdi dir="ltr" className="font-medium text-brand-primary">
-                      https://instagram.com/noor_studio
+                      https://instagram.com/page_id
                     </bdi>{' '}
                     یا{' '}
                     <bdi dir="ltr" className="font-medium text-brand-primary">
-                      https://aparat.com/ravaq_media
+                      https://aparat.com/channel_id
                     </bdi>
                   </p>
                   <p className="text-status-gray leading-6">
                     • وب‌سایت یا وبلاگ:{' '}
                     <bdi dir="ltr" className="font-medium text-brand-primary">
-                      https://eshragh-media.ir
+                      https://your-domain.ir
                     </bdi>
                   </p>
                 </div>
@@ -2666,7 +2672,7 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs text-brand-text"
             />
             <div className="flex flex-wrap gap-1.5 pt-1">
-              {ESHRAGH_ROLES_QUICK.map((roleOpt) => {
+              {getEshraghRolesQuick().map((roleOpt) => {
                 const active = editDetectedRoles.includes(roleOpt);
                 return (
                   <button

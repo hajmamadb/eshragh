@@ -289,24 +289,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     );
   };
 
-  const handleFillSampleRegistration = () => {
-    setActiveTab('register');
-    setRegStep(1);
-    setNationality('iranian');
-    setIdentifierType('national_code');
-    setIdentifierValue('0013520849');
-    setRegPhone('09123456789');
-    setShahkarResult(null);
-    setFirstName('محمدحسین');
-    setLastName('رضایی');
-    setProvince('قم');
-    setSeminaryStatus('seminary');
-    setSeminaryLevel(SEMINARY_LEVELS[2]);
-    setSeminaryDegreeStatus(SEMINARY_DEGREE_STATUSES[0]);
-    setAcceptedTerms(true);
-    setRegError(null);
-  };
-
   const identifierMaxLength =
     nationality === 'iranian'
       ? IRAN_NATIONAL_CODE_LENGTH
@@ -316,7 +298,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     nationality === 'iranian' ? 'کد ملی (۱۰ رقمی)' : 'کد یکتای اتباع (۱۲ رقمی)';
 
   const identifierPlaceholder =
-    nationality === 'iranian' ? '0013520849' : '991234567890';
+    nationality === 'iranian' ? 'کد ملی ۱۰ رقمی' : 'کد یکتای ۱۲ رقمی';
 
   return (
     <div className="mobile-viewport-canvas">
@@ -454,7 +436,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                               );
                               setLoginError(null);
                             }}
-                            placeholder="09123456789"
+                            placeholder="09XXXXXXXXX"
                             className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-end text-sm font-normal text-brand-text placeholder:text-status-gray/60 tabular-nums"
                           />
                         </div>
@@ -692,7 +674,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                             );
                             setLoginError(null);
                           }}
-                          placeholder="09123456789"
+                          placeholder="09XXXXXXXXX"
                           className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-end text-sm font-normal text-brand-text tabular-nums"
                         />
                       </div>
@@ -874,7 +856,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                             setShahkarResult(null);
                             setRegError(null);
                           }}
-                          placeholder="09123456789"
+                          placeholder="09XXXXXXXXX"
                           className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-end text-sm font-normal text-brand-text tabular-nums"
                         />
                       </div>
@@ -1170,15 +1152,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
             <div className="mt-5 flex flex-col gap-2 border-t border-ui-border pt-4 text-xs text-status-gray">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-status-green" />
-                <span>ذخیره‌سازی خودکار اطلاعات روی دستگاه شما فعال است.</span>
+                <span>ذخیره‌سازی خودکار اطلاعات در دیتابیس سامانه فعال است.</span>
               </div>
-              <button
-                type="button"
-                onClick={handleFillSampleRegistration}
-                className="min-h-[44px] self-start font-bold text-brand-primary underline underline-offset-4"
-              >
-                تکمیل سریع با داده نمونه آزمایشی
-              </button>
             </div>
           </div>
         </main>

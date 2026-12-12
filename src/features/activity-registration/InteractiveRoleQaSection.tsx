@@ -19,6 +19,7 @@ import {
 import { D4StatusChip } from '../../components/ui/StatusBadge';
 import { toPersianDigits } from '../../lib/normalization';
 import { runInteractiveRoleQa } from '../../services/activity.service';
+import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
   InteractiveQaOption,
   InteractiveQaResolution,
@@ -49,7 +50,7 @@ interface InteractiveRoleQaSectionProps {
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }
 
-const ESHRAGH_ROLES_LIST: Array<{ name: string; shortDesc: string }> = [
+const FALLBACK_ESHRAGH_ROLES_LIST: Array<{ name: string; shortDesc: string }> = [
   { name: 'آفرینشگر', shortDesc: 'تولید مستقیم اثر رسانه‌ای، متن، ویدئو، صوت یا گرافیک' },
   { name: 'توزیعگر', shortDesc: 'اداره کانال و صفحه، نشر هدفمند و رشد مخاطب' },
   { name: 'متفکر رسانه', shortDesc: 'تحلیل گفتمان، ایده‌پردازی و راهبرد محتوایی' },
@@ -76,6 +77,10 @@ export const InteractiveRoleQaSection: React.FC<InteractiveRoleQaSectionProps> =
   onApplyResolution,
   onNotify,
 }) => {
+  const ESHRAGH_ROLES_LIST = getReferenceCatalogList<{ name: string; shortDesc: string }>(
+    'eshragh_core_roles',
+    FALLBACK_ESHRAGH_ROLES_LIST
+  );
   const sectionRef = useRef<HTMLElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
 

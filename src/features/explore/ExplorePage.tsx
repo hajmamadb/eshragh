@@ -40,6 +40,7 @@ import {
   fetchPublicExploreFeedFromDb,
   PublicExploreFeedEntry,
 } from '../../services/state-sync.service';
+import { getReferenceCatalogList } from '../../services/catalog.service';
 import { ActivityRecord, ProfileActivityCard } from '../../types/activity';
 import { UserProfile } from '../../types/user';
 import { isSocialOrMessengerPlatform } from '../activity-registration/ChannelMetricsDetectorModal';
@@ -77,7 +78,7 @@ interface StoredExploreInteractions {
   ratingsByItemId: Record<string, { score: number; criteria: string[] }>;
 }
 
-const EVALUATION_CRITERIA = [
+const FALLBACK_EVALUATION_CRITERIA = [
   'محتوای اثرگذار و دقیق',
   'تداوم و نظم در انتشار',
   'خلاقیت در قالب رسانه‌ای',
@@ -205,6 +206,10 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   // Interactive bottom sheets: Comment & Evaluation + Lightbox
   const [commentItemId, setCommentItemId] = useState<string | null>(null);
   const [commentInput, setCommentInput] = useState('');
+  const EVALUATION_CRITERIA = getReferenceCatalogList<string>(
+    'explore_evaluation_criteria',
+    FALLBACK_EVALUATION_CRITERIA
+  );
   const [evaluateItemId, setEvaluateItemId] = useState<string | null>(null);
   const [draftScore, setDraftScore] = useState(5);
   const [draftCriteria, setDraftCriteria] = useState<string[]>([EVALUATION_CRITERIA[0]]);

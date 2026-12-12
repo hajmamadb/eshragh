@@ -32,6 +32,7 @@ import {
   readScopedStorage,
   STORAGE_KEYS,
 } from '../../lib/storage';
+import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
   appendDirectMessage,
   loadDirectState,
@@ -65,33 +66,7 @@ interface DirectMessagesPageProps {
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }
 
-const QUICK_REPLIES = [
-  'سلام، وقت بخیر',
-  'پیشنهاد هم‌افزایی دارم',
-  'ممنون از همراهی شما',
-  'لطفاً جزئیات پویش را بفرستید',
-  'آماده همکاری مشترک هستیم',
-];
-
-const REACTION_OPTIONS: DirectReaction[] = ['❤️', '👍', '🤲', '👏'];
-
-const SYNERGY_QUICK_CARDS = [
-  {
-    title: 'پیشنهاد هم‌افزایی: تولید محتوای مشترک',
-    subtitle: 'همکاری در سناریو، تصویرسازی و انتشار هم‌زمان در پیام‌رسان‌ها',
-    tag: 'هم‌افزایی محتوایی',
-  },
-  {
-    title: 'دعوت به پویش رسانه‌ای مشترک',
-    subtitle: 'تبادل مخاطب و هم‌پوشانی کانال‌های مرتبط در بازه هفتگی',
-    tag: 'پویش و شبکه',
-  },
-  {
-    title: 'اشتراک تجربه و مشاوره تخصصی',
-    subtitle: 'نشست کوتاه هم‌فکری پیرامون رشد و پایداری فعالیت رسانه‌ای',
-    tag: 'هم‌فکری تخصصی',
-  },
-];
+// Direct quick replies, reactions, and synergy cards are hydrated from SQLite (reference_catalogs)
 
 export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
   user,
@@ -102,6 +77,23 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
   onOpenExploreProfile,
   onNotify,
 }) => {
+  const QUICK_REPLIES = getReferenceCatalogList<string>('direct_quick_replies', [
+    'سلام، وقت بخیر',
+    'پیشنهاد هم‌افزایی دارم',
+    'ممنون از همراهی شما',
+  ]);
+  const REACTION_OPTIONS = getReferenceCatalogList<DirectReaction>('direct_reactions', [
+    '❤️',
+    '👍',
+    '🤲',
+    '👏',
+  ]);
+  const SYNERGY_QUICK_CARDS = getReferenceCatalogList<{
+    title: string;
+    subtitle: string;
+    tag: string;
+  }>('direct_synergy_quick_cards', []);
+
   const accountScopeKey = useMemo(() => getAccountScopeKey(user), [user]);
   const [directState, setDirectState] = useState<DirectStoreState>(() =>
     loadDirectState(accountScopeKey)
