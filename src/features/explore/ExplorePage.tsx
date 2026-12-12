@@ -51,6 +51,7 @@ interface ExplorePageProps {
   user: UserProfile | null;
   activity: ActivityRecord;
   initialProfileUsername?: string | null;
+  onSelectedProfileChange?: (username: string | null) => void;
   onChangeActivity?: (next: ActivityRecord) => void;
   onOpenMyPage?: () => void;
   onOpenGroupProfile?: (groupName: string) => void;
@@ -172,6 +173,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   user,
   activity,
   initialProfileUsername,
+  onSelectedProfileChange,
   onChangeActivity,
   onOpenMyPage,
   onOpenGroupProfile,
@@ -187,8 +189,8 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   );
 
   useEffect(() => {
+    setSelectedProfileUsername(initialProfileUsername || null);
     if (initialProfileUsername) {
-      setSelectedProfileUsername(initialProfileUsername);
       setSelectedItemId(null);
     }
   }, [initialProfileUsername]);
@@ -377,10 +379,13 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
 
   const handleOpenProfile = (item: ExploreActivityItem) => {
     if (item.isOwnActivity && onOpenMyPage) {
+      onSelectedProfileChange?.(null);
       onOpenMyPage();
       return;
     }
+    setSelectedItemId(null);
     setSelectedProfileUsername(item.ownerUsername);
+    onSelectedProfileChange?.(item.ownerUsername);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -507,6 +512,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         }
         onBack={() => {
           setSelectedProfileUsername(null);
+          onSelectedProfileChange?.(null);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onSelectActivityCard={(itemId) => handleOpenActivityDetail(itemId)}
@@ -832,9 +838,12 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                   <div className="relative z-10 -mb-[1px] max-w-[78%] rounded-t-[20px] border border-b-0 border-ui-border bg-brand-surface px-3 pt-2.5 pb-2">
                     <button
                       type="button"
-                      onClick={() => handleOpenProfile(item)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenProfile(item);
+                      }}
                       aria-label={`مشاهده پروفایل ${item.ownerFullName}`}
-                      className="flex min-h-[44px] max-w-full items-center gap-2.5 text-start group"
+                      className="flex min-h-[44px] max-w-full cursor-pointer items-center gap-2.5 text-start group"
                     >
                       {/* Circular Profile Avatar */}
                       <div className="relative shrink-0">

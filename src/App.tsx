@@ -527,7 +527,9 @@ export default function App() {
     currentPage === 'my-page'
       ? 'صفحه من'
       : currentPage === 'explore'
-      ? 'اکسپلور فعالیت‌ها'
+      ? exploreTargetUsername
+        ? 'پروفایل کنشگر'
+        : 'اکسپلور فعالیت‌ها'
       : currentPage === 'direct'
       ? 'پیام‌های دایرکت'
       : currentPage === 'dashboard'
@@ -596,6 +598,7 @@ export default function App() {
               user={session.user}
               activity={activity}
               initialProfileUsername={exploreTargetUsername}
+              onSelectedProfileChange={setExploreTargetUsername}
               onChangeActivity={handleChangeActivity}
               onOpenMyPage={() => handleSelectMobileTab('my-page')}
               onOpenGroupProfile={(groupName) => handleOpenGroupProfile(groupName, 'explore')}
