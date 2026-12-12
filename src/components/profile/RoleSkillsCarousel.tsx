@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Award, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Award, ChevronRight } from 'lucide-react';
 import { findEvaluationForRoleSkill, getGradeShortFa } from '../../lib/skill-evaluation';
 import {
   fetchSkillEvaluationsFromDb,
@@ -120,38 +120,6 @@ export const RoleSkillsCarousel: React.FC<RoleSkillsCarouselProps> = ({
     }
   }, [clearPendingReset, getStepPx]);
 
-  // Slide from RIGHT to LEFT (leftward motion on manual left-arrow click)
-  const slideLeft = useCallback(() => {
-    const halfW = copyARef.current?.offsetWidth || halfWidthRef.current;
-    if (halfW <= 0) return;
-    halfWidthRef.current = halfW;
-
-    clearPendingReset();
-    const step = getStepPx();
-    const current = offsetRef.current;
-
-    if (current <= -halfW + 1) {
-      // Snap invisibly to 0 (identical clone frame), then glide smoothly to -step
-      offsetRef.current = 0;
-      setAnimate(false);
-      setOffsetPx(0);
-
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          const target = Math.max(-halfW, -step);
-          offsetRef.current = target;
-          setAnimate(true);
-          setOffsetPx(target);
-        });
-      });
-    } else {
-      const target = Math.max(-halfW, current - step);
-      offsetRef.current = target;
-      setAnimate(true);
-      setOffsetPx(target);
-    }
-  }, [clearPendingReset, getStepPx]);
-
   // Measure copyA width and start centered at -halfW so rightward glides work immediately
   useLayoutEffect(() => {
     const measure = () => {
@@ -209,12 +177,6 @@ export const RoleSkillsCarousel: React.FC<RoleSkillsCarouselProps> = ({
     return () => clearPendingReset();
   }, [clearPendingReset]);
 
-  const handleManualLeft = () => {
-    elapsedRef.current = 0;
-    setProgress(0);
-    slideLeft();
-  };
-
   const handleManualRight = () => {
     elapsedRef.current = 0;
     setProgress(0);
@@ -235,17 +197,6 @@ export const RoleSkillsCarousel: React.FC<RoleSkillsCarouselProps> = ({
       onTouchEnd={() => setPaused(false)}
       className="flex w-full items-center gap-1.5 select-none"
     >
-      {/* Left Arrow Button (physically left) */}
-      <button
-        type="button"
-        onClick={handleManualLeft}
-        aria-label="حرکت به چپ"
-        title="اسلاید به چپ"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#DDE1EE] bg-white text-[#242760] shadow-2xs hover:bg-[#EEF1FA] active:scale-95 transition-all"
-      >
-        <ChevronLeft className="h-4 w-4" />
-      </button>
-
       {/* Scrolling Track Viewport */}
       <div
         ref={viewportRef}

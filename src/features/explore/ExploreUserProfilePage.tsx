@@ -154,11 +154,6 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
   if (!primary) return null;
 
   const followersDisplayed = primary.followersCount + (isFollowing ? 1 : 0);
-  const primaryRoleSubtitle =
-    primary.card.detectedRoles?.[0] ||
-    primary.card.detectedRole ||
-    resolvedRoleSkills[0]?.displayName ||
-    'کنشگر رسانه‌ای شبکه اشراق';
 
   const handleOpenDirect = () => {
     if (onOpenDirectWithUser) {
@@ -300,10 +295,6 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
               {primary.ownerFullName}
             </h2>
             <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[11.5px] font-medium text-[#64697B]">
-              <span>{primaryRoleSubtitle}</span>
-              <span aria-hidden="true" className="text-[#C5C8D4]">
-                ·
-              </span>
               <span className="inline-flex items-center gap-0.5 text-[#5A5F72]">
                 <MapPin className="h-3 w-3 fill-[#5A5F72] text-white shrink-0" />
                 <span>{primary.ownerCity}</span>
@@ -338,17 +329,20 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
               <span className="text-[10.5px] font-medium text-[#757B8C]">محیط‌ها</span>
             </div>
           </div>
+        </div>
 
-          {/* Two Equal-Width Side-by-Side Deep-Navy CTA Buttons */}
-          <div className="mt-3 grid w-full max-w-[300px] grid-cols-2 gap-2">
+        {/* Profile Actions, Role-Skills, Primary Environment & Groups (Directly below stats) */}
+        <section aria-label="مهارت‌ها و پیوندهای کاربر" className="mt-3 px-4 space-y-2">
+          {/* Quick Interactive Actions Row (Follow + Direct + Synergy + Report) */}
+          <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
               onClick={onToggleFollow}
               aria-pressed={isFollowing}
-              className={`flex h-[38px] items-center justify-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-bold shadow-xs active:scale-[0.98] transition-all ${
+              className={`flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] px-1.5 py-1.5 text-[11px] font-bold transition-colors ${
                 isFollowing
-                  ? 'border border-[#242760] bg-[#F4F4F7] text-[#242760]'
-                  : 'bg-[#242760] text-white hover:bg-[#1B1E4E]'
+                  ? 'bg-[#242760] text-white'
+                  : 'bg-[#F4F4F7] text-[#242760] hover:bg-[#EAEBF2]'
               }`}
             >
               {isFollowing ? (
@@ -356,49 +350,36 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
               ) : (
                 <UserPlus className="h-4 w-4 shrink-0" />
               )}
-              <span>{isFollowing ? 'دنبال شده' : 'فالو کردن'}</span>
+              <span className="truncate leading-none">
+                {isFollowing ? 'دنبال شده' : 'فالو کردن'}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={handleOpenDirect}
-              className="flex h-[38px] items-center justify-center gap-1.5 rounded-[10px] bg-[#242760] px-3 text-[12.5px] font-bold text-white shadow-xs hover:bg-[#1B1E4E] active:scale-[0.98] transition-all"
+              className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] bg-[#F4F4F7] px-1.5 py-1.5 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
             >
               <MessageCircle className="h-4 w-4 shrink-0" />
-              <span>پیام دایرکت</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Profile Actions, Role-Skills, Primary Environment & Groups (Directly below stats & CTAs) */}
-        <section aria-label="مهارت‌ها و پیوندهای کاربر" className="mt-3 px-4 space-y-2">
-          {/* Quick Interactive Actions Row */}
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={handleOpenDirect}
-              className="flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-2 py-2 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
-            >
-              <MessageCircle className="h-4 w-4 shrink-0" />
-              <span>پیام دایرکت</span>
+              <span className="truncate leading-none">پیام دایرکت</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveSheet('synergy')}
-              className="flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-2 py-2 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
+              className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] bg-[#F4F4F7] px-1.5 py-1.5 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
             >
               <Handshake className="h-4 w-4 shrink-0 text-brand-gold" />
-              <span>هم‌افزایی</span>
+              <span className="truncate leading-none">هم‌افزایی</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveSheet('report')}
-              className="flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-[12px] bg-[#F4F4F7] px-2 py-2 text-[11px] font-bold text-[#5A5F72] hover:text-status-red transition-colors"
+              className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] bg-[#F4F4F7] px-1.5 py-1.5 text-[11px] font-bold text-[#5A5F72] hover:text-status-red transition-colors"
             >
               <Flag className="h-4 w-4 shrink-0" />
-              <span>گزارش تخلف</span>
+              <span className="truncate leading-none">گزارش تخلف</span>
             </button>
           </div>
 

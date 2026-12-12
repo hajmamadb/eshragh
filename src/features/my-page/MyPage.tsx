@@ -349,14 +349,8 @@ export const MyPage: React.FC<MyPageProps> = ({
     : 'ا';
 
   const primaryRoleSubtitle = useMemo(() => {
-    if (social.bio?.trim()) return social.bio.trim();
-    const firstRole =
-      activity.profileCards[0]?.detectedRoles?.[0] ||
-      activity.profileCards[0]?.detectedRole ||
-      resolvedRoleSkills[0]?.displayName;
-    if (firstRole) return firstRole;
-    return 'کنشگر رسانه‌ای شبکه اشراق';
-  }, [social.bio, activity.profileCards, resolvedRoleSkills]);
+    return social.bio?.trim() || '';
+  }, [social.bio]);
 
   const locationDisplay = useMemo(() => {
     if (user?.province?.trim()) return `${user.province.trim()}، ایران`;
@@ -1319,10 +1313,14 @@ export const MyPage: React.FC<MyPageProps> = ({
             </button>
 
             <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[11.5px] font-medium text-[#64697B]">
-              <span>{primaryRoleSubtitle}</span>
-              <span aria-hidden="true" className="text-[#C5C8D4]">
-                ·
-              </span>
+              {primaryRoleSubtitle && (
+                <>
+                  <span>{primaryRoleSubtitle}</span>
+                  <span aria-hidden="true" className="text-[#C5C8D4]">
+                    ·
+                  </span>
+                </>
+              )}
               <span className="inline-flex items-center gap-0.5 text-[#5A5F72]">
                 <MapPin className="h-3 w-3 fill-[#5A5F72] text-white shrink-0" />
                 {user?.province?.trim() ? (
