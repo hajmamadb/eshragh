@@ -5,6 +5,12 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(({ mode }) => {
+  const appVersion = fs
+    .readFileSync(path.resolve(__dirname, 'APP_VERSION'), 'utf8')
+    .trim();
+  if (!/^mb_\d{3}\.\d{2}\.\d+$/.test(appVersion)) {
+    throw new Error('APP_VERSION must use the mb_000.00.0 format.');
+  }
   const buildId =
     process.env.GITHUB_SHA ||
     process.env.BUILD_ID ||
@@ -12,6 +18,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
       __APP_BUILD_ID__: JSON.stringify(buildId),
     },
     plugins: [
@@ -27,7 +34,7 @@ export default defineConfig(({ mode }) => {
           this.emitFile({
             type: 'asset',
             fileName: 'build-info.json',
-            source: JSON.stringify({ buildId }),
+            source: JSON.stringify({ version: appVersion, buildId }),
           });
         },
         closeBundle(error?: Error): void {

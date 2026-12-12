@@ -12,8 +12,8 @@ export interface PwaInstallState {
   isInstalled: boolean;
   isIos: boolean;
   isSwReady: boolean;
-  currentBuildId: string;
-  serverBuildId: string | null;
+  currentVersion: string;
+  serverVersion: string | null;
   versionStatus: 'checking' | 'current' | 'update-available' | 'error';
 }
 
@@ -52,8 +52,8 @@ function computeInitialState(): PwaInstallState {
     isInstalled: standalone,
     isIos: detectIos(),
     isSwReady: false,
-    currentBuildId: __APP_BUILD_ID__,
-    serverBuildId: null,
+    currentVersion: __APP_VERSION__,
+    serverVersion: null,
     versionStatus: 'checking',
   };
 }
@@ -75,10 +75,6 @@ function updateState(patch: Partial<PwaInstallState>): void {
 
 export function getPwaState(): PwaInstallState {
   return currentState;
-}
-
-export function formatPwaBuildId(buildId: string): string {
-  return buildId.length > 12 ? `${buildId.slice(0, 8)}…` : buildId;
 }
 
 export function subscribePwaState(listener: () => void): () => void {
@@ -104,8 +100,13 @@ export function checkForServerBuild(): Promise<void> {
       });
       httpStatus = response.status;
       if (!response.ok) throw new Error('Version endpoint request failed.');
-      const result = (await response.json()) as { buildId?: unknown };
+      const result = (await response.json()) as {
+        version?: unknown;
+        buildId?: unknown;
+      };
       if (
+        typeof result.version !== 'string' ||
+        !/^mb_\d{3}\.\d{2}\.\d+$/.test(result.version) ||
         typeof result.buildId !== 'string' ||
         !/^[A-Za-z0-9._-]{1,128}$/.test(result.buildId)
       ) {
@@ -113,16 +114,16 @@ export function checkForServerBuild(): Promise<void> {
       }
 
       updateState({
-        serverBuildId: result.buildId,
+        serverVersion: result.version,
         versionStatus:
-          result.buildId === __APP_BUILD_ID__ ? 'current' : 'update-available',
+          result.version === __APP_VERSION__ ? 'current' : 'update-available',
       });
       reportDiagnosticEvent('pwa.version.check.succeeded', {
         route: '/api/app-version',
         httpStatus,
       });
     } catch (error) {
-      updateState({ serverBuildId: null, versionStatus: 'error' });
+      updateState({ serverVersion: null, versionStatus: 'error' });
       reportDiagnosticEvent('pwa.version.check.failed', {
         route: '/api/app-version',
         httpStatus,

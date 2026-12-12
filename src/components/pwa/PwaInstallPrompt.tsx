@@ -11,7 +11,6 @@ import {
 import {
   checkForServerBuild,
   dismissPwaBanner,
-  formatPwaBuildId,
   getPwaState,
   isPwaBannerDismissed,
   promptPwaInstall,
@@ -207,6 +206,7 @@ export const PwaSettingsInstallRow: React.FC<{
 }> = ({ onNotify }) => {
   const pwa = usePwaInstallState();
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const isInstalled = pwa.isStandalone || pwa.isInstalled;
 
   const handleClick = async () => {
     if (pwa.versionStatus === 'error') {
@@ -214,7 +214,7 @@ export const PwaSettingsInstallRow: React.FC<{
       onNotify?.('info', 'در حال بررسی دوباره نسخه سرور');
       return;
     }
-    if (pwa.versionStatus === 'update-available') {
+    if (isInstalled && pwa.versionStatus === 'update-available') {
       onNotify?.(
         'info',
         'نسخه جدید در حال دریافت است',
@@ -222,7 +222,7 @@ export const PwaSettingsInstallRow: React.FC<{
       );
       return;
     }
-    if (pwa.isStandalone || pwa.isInstalled) {
+    if (isInstalled) {
       onNotify?.('info', 'اپلیکیشن اشراق قبلاً نصب شده است');
       return;
     }
@@ -262,26 +262,40 @@ export const PwaSettingsInstallRow: React.FC<{
           </span>
           <div className="min-w-0">
             <div className="text-xs font-extrabold text-[#111322]">
-              نسخه فعلی نرم‌افزار:{' '}
-              <bdi dir="ltr">{formatPwaBuildId(pwa.currentBuildId)}</bdi>
+              {isInstalled ? (
+                <>
+                  نسخه نصب‌شده:{' '}
+                  <bdi dir="ltr">{pwa.currentVersion}</bdi>
+                </>
+              ) : pwa.serverVersion ? (
+                <>
+                  نسخه <bdi dir="ltr">{pwa.serverVersion}</bdi> آماده نصب است
+                </>
+              ) : pwa.versionStatus === 'error' ? (
+                'نسخه سرور دریافت نشد'
+              ) : (
+                'در حال بررسی نسخه قابل نصب…'
+              )}
             </div>
             <div className="text-[11px] text-[#6C7182] truncate">
-              {pwa.serverBuildId ? (
+              {isInstalled && pwa.serverVersion ? (
                 <>
                   {pwa.versionStatus === 'update-available'
                     ? 'نسخه سرور برای به‌روزرسانی: '
                     : 'نسخه سرور: '}
-                  <bdi dir="ltr">{formatPwaBuildId(pwa.serverBuildId)}</bdi>
+                  <bdi dir="ltr">{pwa.serverVersion}</bdi>
                 </>
+              ) : !isInstalled && pwa.serverVersion ? (
+                'برای افزودن این نسخه به صفحه اصلی، گزینه نصب را بزنید'
               ) : pwa.versionStatus === 'error' ? (
-                'نسخه سرور دریافت نشد؛ برای تلاش دوباره لمس کنید'
+                'برای تلاش دوباره لمس کنید'
               ) : (
-                'در حال بررسی نسخه موجود روی سرور…'
+                'پس از بررسی، نسخه در دسترس نمایش داده می‌شود'
               )}
             </div>
           </div>
         </div>
-        {pwa.versionStatus === 'update-available' ? (
+        {isInstalled && pwa.versionStatus === 'update-available' ? (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-[8px] bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">
             به‌روزرسانی
           </span>
@@ -290,13 +304,11 @@ export const PwaSettingsInstallRow: React.FC<{
             <RefreshCw className="h-3 w-3" />
             تلاش دوباره
           </span>
-        ) : pwa.versionStatus === 'checking' &&
-          (pwa.isStandalone || pwa.isInstalled) ? (
+        ) : pwa.versionStatus === 'checking' && isInstalled ? (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-[8px] bg-ui-subtle px-2.5 py-1 text-[11px] font-bold text-status-gray">
             در حال بررسی
           </span>
-        ) : pwa.versionStatus === 'current' &&
-          (pwa.isStandalone || pwa.isInstalled) ? (
+        ) : pwa.versionStatus === 'current' && isInstalled ? (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-[8px] bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-900">
             <CheckCircle2 className="h-3 w-3" />
             به‌روز

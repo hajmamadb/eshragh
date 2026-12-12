@@ -8,7 +8,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
 import {
-  formatPwaBuildId,
   getPwaState,
   subscribePwaState,
 } from './lib/pwa';
@@ -251,29 +250,38 @@ export default function App() {
     const checkForUpdateNotice = () => {
       const state = getPwaState();
       const pendingTarget = readPendingTarget();
-      if (state.versionStatus === 'update-available' && state.serverBuildId) {
+      const isStandalonePwa = state.isStandalone || state.isInstalled;
+      if (state.versionStatus === 'update-available' && state.serverVersion) {
         if (
-          pendingTarget === state.serverBuildId ||
-          lastNotifiedTarget === state.serverBuildId
+          pendingTarget === state.serverVersion ||
+          lastNotifiedTarget === state.serverVersion
         ) {
           return;
         }
-        lastNotifiedTarget = state.serverBuildId;
-        setPendingTarget(state.serverBuildId);
+        lastNotifiedTarget = state.serverVersion;
+        setPendingTarget(state.serverVersion);
         pushToast(
           'info',
-          'نسخه جدید اشراق در دسترس است',
-          `نسخه فعلی ${formatPwaBuildId(state.currentBuildId)} است؛ نسخه سرور ${formatPwaBuildId(state.serverBuildId)} دریافت می‌شود.`
+          isStandalonePwa
+            ? 'نسخه جدید اشراق در دسترس است'
+            : `نسخه ${state.serverVersion} آماده نصب است`,
+          isStandalonePwa
+            ? `نسخه نصب‌شده ${state.currentVersion} است؛ نسخه ${state.serverVersion} دریافت می‌شود.`
+            : 'این نسخه از برنامه روی سرور آماده است؛ برای نصب نسخه PWA از گزینه نصب استفاده کنید.'
         );
         return;
       }
       if (state.versionStatus === 'current' && pendingTarget) {
         setPendingTarget(null);
-        if (pendingTarget === state.currentBuildId) {
+        if (pendingTarget === state.currentVersion) {
           pushToast(
             'success',
-            'اشراق به‌روزرسانی شد',
-            `نسخه ${formatPwaBuildId(state.currentBuildId)} فعال است.`
+            isStandalonePwa
+              ? 'اپلیکیشن اشراق به‌روزرسانی شد'
+              : `نسخه ${state.currentVersion} آماده نصب است`,
+            isStandalonePwa
+              ? `نسخه ${state.currentVersion} فعال است.`
+              : 'نسخه فعلی مرورگر به‌روز است؛ می‌توانید همین نسخه را به‌صورت PWA نصب کنید.'
           );
         }
       }

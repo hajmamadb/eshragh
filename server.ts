@@ -47,25 +47,44 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.get('/api/app-version', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (process.env.NODE_ENV !== 'production') {
+    try {
+      const version = fs
+        .readFileSync(path.resolve(__dirname, 'APP_VERSION'), 'utf8')
+        .trim();
+      if (!/^mb_\d{3}\.\d{2}\.\d+$/.test(version)) {
+        throw new Error('Application version is invalid.');
+      }
+      res.json({
+        version,
+        buildId: process.env.GITHUB_SHA || process.env.BUILD_ID || 'development',
+      });
+    } catch (error) {
+      console.error(
+        'Application version could not be loaded.',
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+      res.status(503).json({ ok: false });
+    }
+    return;
+  }
+
   try {
     const infoPath = path.resolve(__dirname, 'dist', 'build-info.json');
     const info = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
+      version?: unknown;
       buildId?: unknown;
     };
     if (
+      typeof info.version !== 'string' ||
+      !/^mb_\d{3}\.\d{2}\.\d+$/.test(info.version) ||
       typeof info.buildId !== 'string' ||
       !/^[A-Za-z0-9._-]{1,128}$/.test(info.buildId)
     ) {
       throw new Error('Build metadata is invalid.');
     }
-    res.json({ buildId: info.buildId });
+    res.json({ version: info.version, buildId: info.buildId });
   } catch (error) {
-    if (process.env.NODE_ENV !== 'production') {
-      res.json({
-        buildId: process.env.GITHUB_SHA || process.env.BUILD_ID || 'development',
-      });
-      return;
-    }
     console.error(
       'Application build metadata could not be loaded.',
       error instanceof Error ? error.message : 'Unknown error'
