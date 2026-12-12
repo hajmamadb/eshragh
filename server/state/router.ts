@@ -326,6 +326,17 @@ export function createStateRouter(): express.Router {
     }
   });
 
+  // Lightweight read of official admin verification decisions (Stage 1) so user dashboards stay in sync
+  router.get('/admin-reviews', (_req, res) => {
+    try {
+      return res.json({ adminReviews: db.getAdminReviews(), generatedAt: new Date().toISOString() });
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : 'خطا در دریافت وضعیت احراز از دیتابیس.',
+      });
+    }
+  });
+
   // Public Explore feed straight from real SQLite users & published activity cards
   router.get('/explore-feed', (_req, res) => {
     try {

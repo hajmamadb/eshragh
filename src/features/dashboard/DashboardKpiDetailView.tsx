@@ -30,7 +30,8 @@ import {
   normalizeSkillCriteria,
   SKILL_CRITERIA_DEFINITIONS,
 } from '../../lib/skill-evaluation';
-import { loadAdminReviewStore } from '../../services/admin.service';
+import { AdminReviewStore, AdminVerificationStage, AdminVerificationStatus } from '../../types/admin';
+import { getVerificationChipMeta } from './useSyncedVerification';
 import { fetchGamificationState, getGamificationUserId } from '../../services/gamification.service';
 import {
   fetchSkillEvaluationsFromDb,
@@ -105,6 +106,13 @@ interface DashboardKpiDetailViewProps {
   onOpenDocSubmit: (cardId: string, verdict: RoleSkillVerdict) => void;
   onNavigateToAddActivity: () => void;
   onOpenRoleQa: (focus?: { cardId?: string; roleName?: string; specialty?: string }) => void;
+  /** Official Stage-1 decisions synced from SQLite admin verification desk */
+  reviewStore: AdminReviewStore;
+  getStatus: (
+    stage: AdminVerificationStage,
+    key: string,
+    cardId?: string
+  ) => AdminVerificationStatus | null;
 }
 
 const TAB_CONFIG: Array<{
@@ -166,6 +174,8 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
   onOpenDocSubmit,
   onNavigateToAddActivity,
   onOpenRoleQa,
+  reviewStore,
+  getStatus,
 }) => {
   const [evaluations, setEvaluations] = useState<SkillEvaluationStore>(() =>
     getCachedSkillEvaluations()
@@ -176,7 +186,10 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
     levelTitle: string;
   } | null>(null);
 
-  const reviewStore = useMemo(() => loadAdminReviewStore(), [activity.updatedAt]);
+  const isEnvOk = (envId: string, fallback: boolean): boolean => {
+    const s = getStatus('ownership', envId);
+    return s ? s === 'verified' : fallback;
+  };
 
   useEffect(() => {
     let active = true;
@@ -242,7 +255,10 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
     [flattenedEnvironments]
   );
   const verifiedEnvsCount = useMemo(
-    () => flattenedEnvironments.filter((e) => e.env.verificationStatus === 'verified').length,
+    () =>
+      flattenedEnvironments.filter((e) =>
+        isEnvOk(e.env.id, e.env.verificationStatus === 'verified')
+      ).length,
     [flattenedEnvironments]
   );
   const avgEvaluationScore = useMemo(() => {
@@ -441,7 +457,7 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
           ) : (
             <div className="space-y-3">
               {flattenedEnvironments.map((item) => {
-                const isVerified = item.env.verificationStatus === 'verified';
+                const isVerified = isEnvOk(item.env.id, item.env.verificationStatus === 'verified');
                 const cardEvals = findEvaluationsForCard(item.card, evaluations).filter(
                   (e) => e.grade !== 'pending'
                 );
@@ -755,10 +771,8 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
             ) : (
               <div className="space-y-2">
                 {roles.map((r) => {
-                  const roleReview = reviewStore[`live-role-${r.cardId}-${r.role}`];
-                  const isVerified =
-                    roleReview?.status === 'verified' ||
-                    (r.totalEnvs > 0 && r.verifiedCount === r.totalEnvs);
+                  const roleSynced = getStatus('roles', r.role, r.cardId);
+                  const roleChip = getVerificationChipMeta(roleSynced, 'role');
                   return (
                     <div
                       key={r.role}
@@ -766,11 +780,7 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-brand-primary">{r.role}</span>
-                        <D4StatusChip
-                          status={isVerified ? 'green' : 'yellow'}
-                          label={isVerified ? 'احرازشده' : 'در انتظار احراز'}
-                          compact
-                        />
+                        <D4StatusChip status={roleChip.d4} label={roleChip.label} compact />
                       </div>
                       {r.specialties.length > 0 && (
                         <div className="text-[11px] text-status-gray">
@@ -809,10 +819,8 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                   const relatedCard = activity.profileCards.find((c) =>
                     (c.detectedSkills || []).includes(skill)
                   );
-                  const stage1Rev = relatedCard
-                    ? reviewStore[`live-skill-${relatedCard.id}-${skill}`]
-                    : undefined;
-                  const stage1Verified = stage1Rev?.status === 'verified' || Boolean(matchedEval);
+                  const skillSynced = getStatus('skills', skill, relatedCard?.id);
+                  const skillChip = getVerificationChipMeta(skillSynced, 'skill');
                   const lc = matchedEval ? computeEvaluationLifecycle(matchedEval) : null;
                   const crit = matchedEval
                     ? normalizeSkillCriteria(
@@ -828,11 +836,7 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs font-extrabold text-brand-primary">{skill}</div>
                         <div className="flex flex-wrap items-center gap-1">
-                          <D4StatusChip
-                            status={stage1Verified ? 'green' : 'yellow'}
-                            label={stage1Verified ? 'احرازشده' : 'در انتظار احراز'}
-                            compact
-                          />
+                          <D4StatusChip status={skillChip.d4} label={skillChip.label} compact />
                           {matchedEval && matchedEval.grade !== 'pending' && (
                             <span
                               className={`inline-flex items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[10.5px] font-extrabold ${
@@ -957,7 +961,7 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
             ) : (
               <div className="space-y-1.5">
                 {flattenedEnvironments.map((item) => {
-                  const ok = item.env.verificationStatus === 'verified';
+                  const ok = isEnvOk(item.env.id, item.env.verificationStatus === 'verified');
                   return (
                     <div
                       key={`${item.card.id}-${item.env.id}`}

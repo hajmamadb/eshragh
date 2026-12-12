@@ -66,6 +66,7 @@ import {
   renderPlatformIcon,
 } from '../activity-registration/LinkActivityIntroSection';
 import { FirstStepActivityCard } from './FirstStepActivityCard';
+import { getVerificationChipMeta, useSyncedVerification } from './useSyncedVerification';
 import {
   DashboardKpiDetailTab,
   DashboardKpiDetailView,
@@ -247,6 +248,13 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     return list;
   }, [activity.profileCards]);
 
+  // Official Stage-1 verification decisions (SQLite) synced with the admin verification desk
+  const synced = useSyncedVerification(user, activity);
+  const isEnvVerifiedSynced = (envId: string, fallback: boolean): boolean => {
+    const s = synced.getStatus('ownership', envId);
+    return s ? s === 'verified' : fallback;
+  };
+
   // Aggregate earned roles, specialties, tendencies, skills, and initial requirements
   const rolesAndSkills = useMemo(() => {
     const roleMap = new Map<
@@ -353,9 +361,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   // KPI & Verification counts
   const stats = useMemo(() => {
     const totalEnvs = flattenedEnvironments.length;
-    const verifiedEnvs = flattenedEnvironments.filter(
-      (item) => item.env.verificationStatus === 'verified'
-    ).length;
+    const verifiedEnvs = flattenedEnvironments.filter((item) => {
+      const s = synced.getStatus('ownership', item.env.id);
+      return s ? s === 'verified' : item.env.verificationStatus === 'verified';
+    }).length;
     const totalMembers = flattenedEnvironments.reduce((sum, item) => sum + item.membersNum, 0);
     const totalWeeklyPosts = flattenedEnvironments.reduce((sum, item) => sum + item.postsNum, 0);
     const verifiedRoles = rolesAndSkills.roles.filter(
@@ -372,7 +381,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       verifiedRoles,
       totalSkills: rolesAndSkills.allSkills.length,
     };
-  }, [flattenedEnvironments, rolesAndSkills]);
+  }, [flattenedEnvironments, rolesAndSkills, synced]);
 
   const activeVerifyCard = useMemo(() => {
     if (!verifyTarget) return null;
@@ -679,6 +688,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           onOpenDocSubmit={(cardId, verdict) => openDocumentSubmitModal(cardId, verdict)}
           onNavigateToAddActivity={onNavigateToAddActivity}
           onOpenRoleQa={onOpenRoleQa}
+          reviewStore={synced.reviewStore}
+          getStatus={synced.getStatus}
         />
       ) : (
         <>
@@ -1288,8 +1299,9 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             {/* Roles List */}
             <div className="divide-y divide-ui-border">
               {rolesAndSkills.roles.map((item) => {
-                const isVerifiedRole =
-                  item.totalEnvs > 0 && item.verifiedCount === item.totalEnvs;
+                const roleStatus = synced.getStatus('roles', item.role, item.cardId);
+                const roleChip = getVerificationChipMeta(roleStatus, 'role');
+                const isVerifiedRole = roleStatus === 'verified';
 
                 return (
                   <div key={item.role} className="py-3 first:pt-0 last:pb-0 space-y-2">
@@ -1302,12 +1314,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                           </div>
                         )}
                       </div>
-                      {/* Gold token strictly for verified earned role distinction (PRD 10.1 & 10.4) */}
-                      {isVerifiedRole ? (
-                        <D4StatusChip status="gold" label="نقش دریافت‌شده" compact />
-                      ) : (
-                        <D4StatusChip status="yellow" label="در نوبت تأیید" compact />
-                      )}
+                      <D4StatusChip status={roleChip.d4} label={roleChip.label} compact />
                     </div>
 
                     {item.specialties.length > 0 && (
@@ -1349,9 +1356,26 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                 {rolesAndSkills.allSkills.length > 0 && (
                   <div>
                     <div className="font-bold text-brand-primary">مجموع مهارت‌های ثبت‌شده</div>
-                    <p className="mt-0.5 font-normal text-brand-text">
-                      {rolesAndSkills.allSkills.join(' · ')}
-                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {rolesAndSkills.allSkills.map((sk) => {
+                        const ownerCard = activity.profileCards.find((c) =>
+                          (c.detectedSkills || []).includes(sk)
+                        );
+                        const skChip = getVerificationChipMeta(
+                          synced.getStatus('skills', sk, ownerCard?.id),
+                          'skill'
+                        );
+                        return (
+                          <span
+                            key={sk}
+                            className="inline-flex items-center gap-1.5 rounded-[8px] bg-brand-surface border border-ui-border px-2 py-1 text-[11px] font-medium text-brand-text"
+                          >
+                            <span>{sk}</span>
+                            <D4StatusChip status={skChip.d4} label={skChip.label} compact />
+                          </span>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
                 {rolesAndSkills.allTopics.length > 0 && (
@@ -1408,11 +1432,16 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
               تطبیق شناسه هویتی و شماره همراه
             </div>
           </div>
-          {user?.shahkarVerified || user?.isPhoneVerifiedMock ? (
-            <D4StatusChip status="green" label="تأیید شده" compact />
-          ) : (
-            <D4StatusChip status="blue" label="نیازمند تکمیل" compact />
-          )}
+          {(() => {
+            const idStatus = synced.getStatus('identity', '');
+            if (idStatus === 'verified' || (!idStatus && (user?.shahkarVerified || user?.isPhoneVerifiedMock))) {
+              return <D4StatusChip status="green" label="تأیید شده" compact />;
+            }
+            if (idStatus === 'rejected') {
+              return <D4StatusChip status="red" label="رد شده توسط کارشناس" compact />;
+            }
+            return <D4StatusChip status="blue" label="نیازمند تکمیل" compact />;
+          })()}
         </div>
 
         {/* Environments Verification Checklist */}
@@ -1437,7 +1466,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           ) : (
             <div className="divide-y divide-ui-border rounded-[12px] border border-ui-border px-3">
               {flattenedEnvironments.map(({ card, env, isSocial, membersNum }) => {
-                const isVerified = env.verificationStatus === 'verified';
+                const envSynced = synced.getStatus('ownership', env.id);
+                const isVerified = isEnvVerifiedSynced(env.id, env.verificationStatus === 'verified');
                 const missingSocialMetrics = isSocial && membersNum === 0;
 
                 return (
@@ -1456,6 +1486,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                       </div>
                       {isVerified ? (
                         <D4StatusChip status="green" label="احراز کامل" compact />
+                      ) : envSynced === 'rejected' ? (
+                        <D4StatusChip status="red" label="رد شده توسط کارشناس" compact />
                       ) : missingSocialMetrics ? (
                         <D4StatusChip status="red" label="ناقص / احراز نشده" compact />
                       ) : (
@@ -1506,8 +1538,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           ) : (
             <div className="divide-y divide-ui-border rounded-[12px] border border-ui-border px-3">
               {rolesAndSkills.roles.map((r) => {
-                const isVerified = r.totalEnvs > 0 && r.verifiedCount === r.totalEnvs;
-                const partial = r.verifiedCount > 0 && r.verifiedCount < r.totalEnvs;
+                const roleStatus2 = synced.getStatus('roles', r.role, r.cardId);
+                const isVerified = roleStatus2 === 'verified';
+                const partial = false;
+                const roleChip2 = getVerificationChipMeta(roleStatus2, 'role');
 
                 return (
                   <div
@@ -1525,13 +1559,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                         </div>
                       </div>
 
-                      {isVerified ? (
-                        <D4StatusChip status="green" label="تأیید و فعال" compact />
-                      ) : partial ? (
-                        <D4StatusChip status="blue" label="تکمیل جزئی" compact />
-                      ) : (
-                        <D4StatusChip status="yellow" label="در انتظار احراز" compact />
-                      )}
+                      <D4StatusChip status={roleChip2.d4} label={roleChip2.label} compact />
                     </div>
 
                     {!isVerified && (
