@@ -33,6 +33,7 @@ import { createStateRouter } from './server/state/router';
 import { createTsmsAdminRouter } from './server/sms/router';
 import { getBaleBotUrl } from './server/bale/client';
 import {
+  consumeBaleLoginApproval,
   OtpChannelPreference,
   sendOtp,
   SmsServiceError,
@@ -60,6 +61,7 @@ app.use('/api/admin/bale', createBaleAdminRouter());
 app.use('/api/admin/tsms', createTsmsAdminRouter());
 
 app.post('/api/auth/send-otp', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const traceId = makeTraceId(req.get('x-diagnostic-id'));
   reportServerDiagnostic({
     traceId,
@@ -83,7 +85,7 @@ app.post('/api/auth/send-otp', async (req, res) => {
     rawChannel === 'sms' || rawChannel === 'bale' ? rawChannel : 'both';
 
   try {
-    const delivery = await sendOtp(phone, channel);
+    const delivery = await sendOtp(phone, channel, traceId);
     if (
       delivery.channels.sms === 'failed' ||
       delivery.channels.bale === 'failed'
@@ -122,6 +124,9 @@ app.post('/api/auth/send-otp', async (req, res) => {
         bale: delivery.channels.bale,
       },
       botUrl: delivery.botUrl,
+      ...(delivery.baleApprovalToken
+        ? { baleApprovalToken: delivery.baleApprovalToken }
+        : {}),
     });
   } catch (error) {
     const statusCode = error instanceof SmsServiceError ? error.statusCode : 502;
@@ -182,6 +187,18 @@ app.post('/api/auth/verify-otp', (req, res) => {
     context: { route: '/api/auth/verify-otp' },
   });
   res.json({ ok: true });
+});
+
+app.post('/api/auth/bale-approval/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const token = req.body?.token;
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    res.status(400).json({ ok: false, message: 'درخواست بررسی ورود معتبر نیست.' });
+    return;
+  }
+
+  const status = consumeBaleLoginApproval(token);
+  res.json({ ok: true, status });
 });
 
 const PORT = Number(process.env.PORT) || 6500;

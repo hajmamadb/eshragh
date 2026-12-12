@@ -4,6 +4,11 @@ import express from 'express';
 import { createBaleRouter } from '../server/bale/router';
 import { closeBaleSettingsRepository } from '../server/bale/settings';
 import { EshraghCoreDatabase } from '../server/database/core';
+import {
+  consumeBaleLoginApproval,
+  sendOtp,
+} from '../server/sms/tsms';
+import { closeTsmsSettingsRepository } from '../server/sms/settings';
 
 async function postJson(
   port: number,
@@ -118,6 +123,46 @@ async function run() {
     });
     assert.equal(database.getBaleChatId('09123456789'), '987654321');
 
+    const approvalDelivery = await sendOtp(
+      '09123456789',
+      'bale',
+      'trace-router-test',
+      (phone) => database.getBaleChatId(phone)
+    );
+    const approvalToken = approvalDelivery.baleApprovalToken;
+    assert.match(approvalToken || '', /^[A-Za-z0-9_-]{43}$/);
+    const approvalKeyboard = sentMessages[sentMessages.length - 1].reply_markup as {
+      inline_keyboard: Array<Array<{ callback_data: string }>>;
+    };
+    const callbackData = approvalKeyboard.inline_keyboard[0][0].callback_data;
+    const approved = await postJson(
+      address.port,
+      `/api/bale/webhook/${webhookSecret}`,
+      {
+        update_id: 6,
+        callback_query: {
+          id: 'approval-callback-id',
+          from: { id: 987654321 },
+          message: { chat: { id: 987654321, type: 'private' } },
+          data: callbackData,
+        },
+      }
+    );
+    assert.equal(approved.statusCode, 200);
+    assert.equal(sentMessages[sentMessages.length - 1].callback_query_id, 'approval-callback-id');
+    assert.equal(consumeBaleLoginApproval(approvalToken!), 'approved');
+    await postJson(address.port, `/api/bale/webhook/${webhookSecret}`, {
+      update_id: 7,
+      callback_query: {
+        id: 'approval-replay-id',
+        from: { id: 987654321 },
+        message: { chat: { id: 987654321, type: 'private' } },
+        data: callbackData,
+      },
+    });
+    assert.equal(sentMessages[sentMessages.length - 1].callback_query_id, 'approval-replay-id');
+    assert.match(String(sentMessages[sentMessages.length - 1].text), /منقضی شده است/);
+
     await postJson(address.port, `/api/bale/webhook/${webhookSecret}`, {
       update_id: 4,
       message: {
@@ -135,6 +180,7 @@ async function run() {
     });
     globalThis.fetch = originalFetch;
     closeBaleSettingsRepository();
+    closeTsmsSettingsRepository();
     if (originalSecret === undefined) delete process.env.BALE_WEBHOOK_SECRET;
     else process.env.BALE_WEBHOOK_SECRET = originalSecret;
     if (originalToken === undefined) delete process.env.BALE_BOT_TOKEN;

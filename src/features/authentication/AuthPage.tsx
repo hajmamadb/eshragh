@@ -127,6 +127,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
       bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
     };
     botUrl?: string | null;
+    baleApprovalToken?: string;
   }>({
     open: false,
     phone: '',
@@ -255,6 +256,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
       channel,
       channels: result.channels,
       botUrl: result.botUrl,
+      baleApprovalToken: result.baleApprovalToken,
     });
   };
 
@@ -339,6 +341,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
       simulated: result.delivery === 'simulated',
       channels: result.channels,
       botUrl: result.botUrl,
+      baleApprovalToken: result.baleApprovalToken,
     });
   };
 
@@ -1342,6 +1345,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
           channel={otpModal.channel}
           channels={otpModal.channels}
           botUrl={otpModal.botUrl}
+          baleApprovalToken={otpModal.baleApprovalToken}
           title={
             otpModal.context === 'register'
               ? 'تأیید شماره همراه برای تکمیل ثبت‌نام'

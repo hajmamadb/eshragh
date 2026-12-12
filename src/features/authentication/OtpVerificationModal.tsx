@@ -2,10 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { formatPhoneDisplay, toEnglishDigits, toPersianDigits } from '../../lib/normalization';
 import {
+  requestBaleApprovalStatus,
   OtpChannelPreference,
   requestOtp,
   verifyOtpCode,
 } from '../../services/auth.service';
+import { reportDiagnosticEvent } from '../../lib/diagnostics';
+
+interface OtpCredentialRequestOptions extends CredentialRequestOptions {
+  otp: { transport: string[] };
+}
 
 interface OtpVerificationModalProps {
   open: boolean;
@@ -19,6 +25,7 @@ interface OtpVerificationModalProps {
     bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
   };
   botUrl?: string | null;
+  baleApprovalToken?: string;
   onClose: () => void;
   onVerified: () => void;
 }
@@ -32,6 +39,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   channel = 'both',
   channels,
   botUrl,
+  baleApprovalToken,
   onClose,
   onVerified,
 }) => {
@@ -43,7 +51,19 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   const [isSimulated, setIsSimulated] = useState(simulated);
   const [deliveryChannels, setDeliveryChannels] = useState(channels);
   const [activeBotUrl, setActiveBotUrl] = useState(botUrl);
+  const [activeBaleApprovalToken, setActiveBaleApprovalToken] =
+    useState(baleApprovalToken);
+  const [baleApprovalExpired, setBaleApprovalExpired] = useState(false);
+  const [baleApprovalConnectionIssue, setBaleApprovalConnectionIssue] =
+    useState(false);
+  const [smsAutofillAttempt, setSmsAutofillAttempt] = useState(0);
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const finishedRef = useRef(false);
+  const onVerifiedRef = useRef(onVerified);
+
+  useEffect(() => {
+    onVerifiedRef.current = onVerified;
+  }, [onVerified]);
 
   useEffect(() => {
     if (!open) return;
@@ -53,11 +73,101 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     setIsSimulated(simulated);
     setDeliveryChannels(channels);
     setActiveBotUrl(botUrl);
+    setActiveBaleApprovalToken(baleApprovalToken);
+    setBaleApprovalExpired(false);
+    setBaleApprovalConnectionIssue(false);
+    finishedRef.current = false;
+    setSmsAutofillAttempt(0);
     const timer = setTimeout(() => {
       inputRefs.current[0]?.focus();
     }, 60);
     return () => clearTimeout(timer);
-  }, [open, simulated, channels, botUrl]);
+  }, [open, simulated, channels, botUrl, baleApprovalToken]);
+
+  useEffect(() => {
+    if (!open || !activeBaleApprovalToken) return;
+    let cancelled = false;
+    let reportedFailure = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const pollApproval = async () => {
+      const result = await requestBaleApprovalStatus(activeBaleApprovalToken);
+      if (cancelled || finishedRef.current) return;
+      if (!result.ok) {
+        setBaleApprovalConnectionIssue(true);
+        if (!reportedFailure) {
+          reportDiagnosticEvent('auth.otp.bale_approval.poll_failed', {
+            httpStatus: result.httpStatus,
+            errorName: result.errorName,
+          });
+          reportedFailure = true;
+        }
+        timeout = setTimeout(() => void pollApproval(), 2000);
+        return;
+      }
+      reportedFailure = false;
+      setBaleApprovalConnectionIssue(false);
+      if (result.status === 'approved') {
+        finishedRef.current = true;
+        setActiveBaleApprovalToken(undefined);
+        reportDiagnosticEvent('auth.otp.bale_approval.succeeded');
+        onVerifiedRef.current();
+        return;
+      }
+      if (result.status === 'expired') {
+        setActiveBaleApprovalToken(undefined);
+        setBaleApprovalExpired(true);
+        reportDiagnosticEvent('auth.otp.bale_approval.expired');
+        return;
+      }
+      timeout = setTimeout(() => void pollApproval(), 2000);
+    };
+    void pollApproval();
+    return () => {
+      cancelled = true;
+      if (timeout) clearTimeout(timeout);
+    };
+  }, [open, activeBaleApprovalToken]);
+
+  useEffect(() => {
+    if (
+      !open ||
+      channel === 'bale' ||
+      (deliveryChannels && deliveryChannels.sms !== 'sent') ||
+      !window.isSecureContext ||
+      !('OTPCredential' in window) ||
+      !navigator.credentials
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const request: OtpCredentialRequestOptions = {
+      otp: { transport: ['sms'] },
+      signal: controller.signal,
+    };
+    reportDiagnosticEvent('auth.otp.autofill.started');
+    void navigator.credentials
+      .get(request)
+      .then((credential) => {
+        if (!credential || !('code' in credential) || typeof credential.code !== 'string') {
+          return;
+        }
+        const code = toEnglishDigits(credential.code).replace(/\D/g, '').slice(0, 6);
+        if (code.length !== 6) return;
+        setDigits(Array.from({ length: 6 }, (_digit, index) => code[index]));
+        setError(null);
+        reportDiagnosticEvent('auth.otp.autofill.succeeded');
+        inputRefs.current[5]?.focus();
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        reportDiagnosticEvent('auth.otp.autofill.failed', {
+          errorName: error instanceof Error ? error.name : 'OtpAutofillError',
+        });
+      });
+
+    return () => controller.abort();
+  }, [open, channel, deliveryChannels?.sms, smsAutofillAttempt]);
 
   useEffect(() => {
     if (!open || secondsLeft <= 0) return;
@@ -112,6 +222,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
       setError(result.message || 'کد تأیید معتبر نیست.');
       return;
     }
+    if (finishedRef.current) return;
+    finishedRef.current = true;
     onVerified();
   };
 
@@ -163,9 +275,13 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     }
     setDeliveryChannels(result.channels);
     setActiveBotUrl(result.botUrl);
+    setActiveBaleApprovalToken(result.baleApprovalToken);
+    setBaleApprovalExpired(false);
+    setBaleApprovalConnectionIssue(false);
     setIsSimulated(result.delivery === 'simulated');
     setSecondsLeft(60);
     setDigits(['', '', '', '', '', '']);
+    setSmsAutofillAttempt((attempt) => attempt + 1);
   };
 
   return (
@@ -222,6 +338,43 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
             )}
           </div>
         )}
+        {activeBaleApprovalToken && (
+          <div className="mt-3 rounded-[12px] border border-ui-border bg-ui-subtle p-3 text-xs leading-5 text-brand-text">
+            <p>
+              اگر ورود را خودتان آغاز کرده‌اید، دکمهٔ تأیید را در گفت‌وگوی ربات بله بزنید؛
+              این صفحه پس از تأیید خودکار ادامه می‌یابد. اگر درخواست را آغاز نکرده‌اید،
+              آن را تأیید نکنید.
+            </p>
+            {activeBotUrl ? (
+              <a
+                href={activeBotUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-flex min-h-[40px] items-center font-bold text-brand-primary underline"
+              >
+                باز کردن ربات بله برای تأیید
+              </a>
+            ) : (
+              <p className="mt-2 text-status-gray">
+                پیوند ربات بله در تنظیمات سرور موجود نیست؛ کد را به‌صورت دستی وارد کنید.
+              </p>
+            )}
+          </div>
+        )}
+        {baleApprovalExpired && (
+          <p role="status" className="mt-3 text-xs text-status-gray">
+            درخواست تأیید بله منقضی شد؛ می‌توانید کد را دستی وارد یا دوباره درخواست کنید.
+          </p>
+        )}
+        {baleApprovalConnectionIssue && activeBaleApprovalToken && (
+          <p role="status" className="mt-3 text-xs text-status-gray">
+            ارتباط برای بررسی تأیید بله برقرار نشد؛ تلاش دوباره ادامه دارد و می‌توانید کد را دستی وارد کنید.
+          </p>
+        )}
+        <p className="mt-3 text-[11px] leading-5 text-status-gray">
+          کد پیامکی در مرورگرهای پشتیبان خودکار وارد می‌شود. در بله می‌توانید کد را دستی
+          وارد کنید یا فقط اگر خودتان درخواست ورود داده‌اید، دکمهٔ تأیید را بزنید.
+        </p>
         {isSimulated && !deliveryChannels && (
           <div className="mt-3 rounded-[12px] border border-ui-border bg-ui-subtle p-3 text-xs text-brand-text">
             <div className="flex items-start gap-2">
@@ -243,6 +396,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
                 }}
                 type="text"
                 inputMode="numeric"
+                autoComplete={index === 0 ? 'one-time-code' : 'off'}
                 maxLength={6}
                 value={digit ? toPersianDigits(digit) : ''}
                 onChange={(e) => handleDigitChange(index, e.target.value)}

@@ -1,8 +1,14 @@
 import { timingSafeEqual } from 'crypto';
 import express, { Request, Response } from 'express';
 import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
-import { sendBaleContactRequest, sendBaleMessage } from './client';
+import {
+  answerBaleCallbackQuery,
+  sendBaleContactRequest,
+  sendBaleMessage,
+} from './client';
 import { getBaleSettingsRepository } from './settings';
+import { approveBaleLogin } from '../sms/tsms';
+import { reportServerDiagnostic } from '../diagnostics/logger';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -49,6 +55,52 @@ async function handleUpdate(
   database: EshraghCoreDatabase
 ): Promise<void> {
   const update = asRecord(body);
+  const callback = asRecord(update?.callback_query);
+  if (callback) {
+    const callbackId =
+      typeof callback.id === 'string' && callback.id.length <= 256
+        ? callback.id
+        : null;
+    const callbackMessage = asRecord(callback.message);
+    const callbackChat = asRecord(callbackMessage?.chat);
+    const callbackSender = asRecord(callback.from);
+    const callbackChatId = asChatId(callbackChat?.id);
+    const callbackSenderId = asChatId(callbackSender?.id);
+    const callbackData =
+      typeof callback.data === 'string' ? callback.data : '';
+    if (
+      callbackId &&
+      callbackChat?.type === 'private' &&
+      callbackChatId &&
+      callbackSenderId === callbackChatId
+    ) {
+      const tokenMatch = /^otp_approve_([A-Za-z0-9_-]{43})$/.exec(callbackData);
+      const result = tokenMatch
+        ? approveBaleLogin(
+            tokenMatch[1],
+            callbackChatId,
+            (phone) => database.getBaleChatId(phone)
+          )
+        : { accepted: false };
+      if (result.traceId) {
+        reportServerDiagnostic({
+          traceId: result.traceId,
+          event: result.accepted
+            ? 'server.bale.login_approval.accepted'
+            : 'server.bale.login_approval.rejected',
+          context: { otpChannel: 'bale' },
+        });
+      }
+      await answerBaleCallbackQuery(
+        callbackId,
+        result.accepted
+          ? 'ورود تأیید شد. به صفحهٔ ورود برگردید.'
+          : 'درخواست ورود معتبر نیست یا منقضی شده است.'
+      );
+    }
+    return;
+  }
+
   const message = asRecord(update?.message);
   const chat = asRecord(message?.chat);
   const sender = asRecord(message?.from);
@@ -59,10 +111,6 @@ async function handleUpdate(
   if (!chatId || !senderId || chatId !== senderId) return;
 
   const text = typeof message.text === 'string' ? message.text.trim() : '';
-  if (/^\/id(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) {
-    await sendBaleMessage(chatId, `شناسه گفت‌وگوی شما: ${chatId}`);
-    return;
-  }
   if (/^\/id(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) {
     await sendBaleMessage(chatId, `شناسه گفت‌وگوی شما: ${chatId}`);
     return;

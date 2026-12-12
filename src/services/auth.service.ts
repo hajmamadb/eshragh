@@ -162,8 +162,14 @@ export interface OtpRequestResponse {
     bale: 'sent' | 'failed' | 'not_linked' | 'skipped';
   };
   botUrl?: string | null;
+  baleApprovalToken?: string;
   message?: string;
 }
+
+export type BaleApprovalStatus = 'pending' | 'approved' | 'expired';
+export type BaleApprovalStatusResult =
+  | { ok: true; status: BaleApprovalStatus }
+  | { ok: false; errorName: string; httpStatus?: number };
 
 async function postOtpRequest(
   path: string,
@@ -230,6 +236,47 @@ export function requestOtp(
     { phone: normalizePhone(phone), channel },
     'send'
   );
+}
+
+export async function requestBaleApprovalStatus(
+  token: string
+): Promise<BaleApprovalStatusResult> {
+  try {
+    const response = await fetch('/api/auth/bale-approval/status', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getDiagnosticRequestHeaders(),
+      },
+      body: JSON.stringify({ token }),
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        errorName: 'BaleApprovalRequestError',
+        httpStatus: response.status,
+      };
+    }
+    const data = (await response.json()) as {
+      ok?: boolean;
+      status?: BaleApprovalStatus;
+    };
+    if (
+      !data.ok ||
+      (data.status !== 'pending' &&
+        data.status !== 'approved' &&
+        data.status !== 'expired')
+    ) {
+      return { ok: false, errorName: 'InvalidBaleApprovalResponse' };
+    }
+    return { ok: true, status: data.status };
+  } catch (error) {
+    return {
+      ok: false,
+      errorName: error instanceof Error ? error.name : 'NetworkError',
+    };
+  }
 }
 
 export function verifyOtpCode(phone: string, code: string): Promise<OtpRequestResponse> {
@@ -322,6 +369,23 @@ export function hasQuickLoginCredential(profile: UserProfile): boolean {
     getAccountScopeKey(profile)
   );
   return Boolean(stored?.credentialId);
+}
+
+export async function isPlatformAuthenticatorAvailable(): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    !window.isSecureContext ||
+    !navigator.credentials ||
+    !window.PublicKeyCredential
+  ) {
+    return false;
+  }
+
+  const check =
+    window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable;
+  return typeof check === 'function'
+    ? check.call(window.PublicKeyCredential)
+    : true;
 }
 
 export function removeQuickLoginCredential(profile: UserProfile): void {

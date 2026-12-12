@@ -5,6 +5,12 @@ export const DIAGNOSTIC_EVENTS = [
   'auth.otp.verify.started',
   'auth.otp.verify.succeeded',
   'auth.otp.verify.failed',
+  'auth.otp.autofill.started',
+  'auth.otp.autofill.succeeded',
+  'auth.otp.autofill.failed',
+  'auth.otp.bale_approval.succeeded',
+  'auth.otp.bale_approval.expired',
+  'auth.otp.bale_approval.poll_failed',
   'auth.password_setup.required',
   'auth.password_setup.not_required',
   'auth.password_setup.succeeded',
@@ -18,6 +24,8 @@ export const DIAGNOSTIC_EVENTS = [
   'auth.passkey.login.started',
   'auth.passkey.login.succeeded',
   'auth.passkey.login.failed',
+  'auth.passkey.availability.checked',
+  'auth.passkey.availability.failed',
   'pwa.sw.register.started',
   'pwa.sw.register.succeeded',
   'pwa.sw.register.failed',
@@ -42,6 +50,8 @@ export const DIAGNOSTIC_EVENTS = [
   'server.otp.verify.started',
   'server.otp.verify.succeeded',
   'server.otp.verify.failed',
+  'server.bale.login_approval.accepted',
+  'server.bale.login_approval.rejected',
 ] as const;
 
 export type DiagnosticEvent = (typeof DIAGNOSTIC_EVENTS)[number];

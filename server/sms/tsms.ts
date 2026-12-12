@@ -1,13 +1,35 @@
-import { randomInt } from 'crypto';
+import { randomBytes, randomInt } from 'crypto';
 import { getCoreDatabase } from '../database/core';
-import { BaleBotError, getBaleBotUrl, sendBaleMessage } from '../bale/client';
+import {
+  BaleBotError,
+  getBaleBotUrl,
+  sendBaleLoginApprovalMessage,
+  sendBaleMessage,
+} from '../bale/client';
 import { getBaleSettingsRepository, renderOtpMessage } from '../bale/settings';
 import { getTsmsSettingsRepository, TsmsSettings } from './settings';
 
 const TSMS_SEND_URL = 'http://tsms.ir/url/tsmshttp.php';
 const OTP_LIFETIME_MS = 2 * 60 * 1000;
 const OTP_RESEND_DELAY_MS = 60 * 1000;
-const otpChallenges = new Map<string, { code: string; expiresAt: number; nextSendAt: number }>();
+const DEFAULT_OTP_WEBOTP_DOMAIN = 'masalname.ir';
+interface OtpChallenge {
+  code: string;
+  expiresAt: number;
+  nextSendAt: number;
+  baleApprovalToken?: string;
+}
+
+interface BaleLoginApproval {
+  phone: string;
+  chatId: string;
+  expiresAt: number;
+  approved: boolean;
+  traceId?: string;
+}
+
+const otpChallenges = new Map<string, OtpChallenge>();
+const baleLoginApprovals = new Map<string, BaleLoginApproval>();
 
 export type SmsDelivery = 'sent' | 'simulated';
 export type OtpChannelPreference = 'both' | 'sms' | 'bale';
@@ -20,6 +42,7 @@ export interface OtpDeliveryResult {
   };
   botUrl: string | null;
   diagnosticCodes?: { sms?: string; bale?: string };
+  baleApprovalToken?: string;
 }
 
 export interface OtpChannelResults {
@@ -37,6 +60,31 @@ export class SmsServiceError extends Error {
     super(message);
     this.name = 'SmsServiceError';
   }
+}
+
+function isValidWebOtpDomain(domain: string): boolean {
+  if (domain.length > 253) return false;
+  const labels = domain.split('.');
+  return (
+    labels.length >= 2 &&
+    labels.every(
+      (label) =>
+        label.length > 0 &&
+        label.length <= 63 &&
+        /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label)
+    )
+  );
+}
+
+export function formatOtpSmsMessage(
+  message: string,
+  code: string,
+  domain = process.env.OTP_WEBOTP_DOMAIN?.trim() || DEFAULT_OTP_WEBOTP_DOMAIN
+): string {
+  if (!/^\d{6}$/.test(code) || !isValidWebOtpDomain(domain)) return message;
+  const bindingLine = `@${domain.toLowerCase()} #${code}`;
+  if (message.trimEnd().endsWith(bindingLine)) return message;
+  return `${message.trimEnd()}\n\n${bindingLine}`;
 }
 
 function credentials() {
@@ -132,10 +180,12 @@ export async function deliverOtpMessage(
   phone: string,
   message: string,
   chatId: string | null,
-  channel: OtpChannelPreference = 'both'
+  channel: OtpChannelPreference = 'both',
+  smsMessage = message,
+  baleApprovalToken?: string
 ): Promise<OtpChannelResults> {
   if (channel === 'sms') {
-    const sms = await sendTextSms(phone, message);
+    const sms = await sendTextSms(phone, smsMessage);
     return { sms, bale: 'skipped' };
   }
 
@@ -148,7 +198,15 @@ export async function deliverOtpMessage(
       );
     }
     try {
-      await sendBaleMessage(chatId, message);
+      if (baleApprovalToken) {
+        await sendBaleLoginApprovalMessage(
+          chatId,
+          message,
+          `otp_approve_${baleApprovalToken}`
+        );
+      } else {
+        await sendBaleMessage(chatId, message);
+      }
       return { sms: 'skipped', bale: 'sent' };
     } catch (error) {
       throw new SmsServiceError(
@@ -164,8 +222,16 @@ export async function deliverOtpMessage(
   }
 
   const [smsResult, baleResult] = await Promise.allSettled([
-    sendTextSms(phone, message),
-    chatId ? sendBaleMessage(chatId, message) : Promise.resolve(),
+    sendTextSms(phone, smsMessage),
+    chatId
+      ? baleApprovalToken
+        ? sendBaleLoginApprovalMessage(
+            chatId,
+            message,
+            `otp_approve_${baleApprovalToken}`
+          )
+        : sendBaleMessage(chatId, message)
+      : Promise.resolve(),
   ]);
   const sms: OtpChannelResults['sms'] =
     smsResult.status === 'fulfilled' ? smsResult.value : 'failed';
@@ -224,26 +290,73 @@ export async function deliverOtpMessage(
 
 export async function sendOtp(
   phone: string,
-  channel: OtpChannelPreference = 'both'
+  channel: OtpChannelPreference = 'both',
+  traceId?: string,
+  getLinkedBaleChatId: (phone: string) => string | null = (value) =>
+    getCoreDatabase().getBaleChatId(value)
 ): Promise<OtpDeliveryResult> {
   const now = Date.now();
   const previous = otpChallenges.get(phone);
   if (previous && previous.nextSendAt > now) {
     throw new SmsServiceError('برای ارسال دوباره کد، کمی صبر کنید.', 429);
   }
+  if (previous?.baleApprovalToken) {
+    baleLoginApprovals.delete(previous.baleApprovalToken);
+  }
 
   const code = String(randomInt(100_000, 1_000_000));
   const template = getBaleSettingsRepository().get().otpMessageTemplate;
   const message = renderOtpMessage(template, code);
-  const chatId = getCoreDatabase().getBaleChatId(phone);
-  const channels = await deliverOtpMessage(phone, message, chatId, channel);
-  const delivery: SmsDelivery =
-    channels.sms === 'sent' || channels.bale === 'sent' ? 'sent' : 'simulated';
-  otpChallenges.set(phone, {
+  const smsMessage = formatOtpSmsMessage(message, code);
+  const chatId = getLinkedBaleChatId(phone);
+  const baleApprovalToken =
+    channel !== 'sms' && chatId
+      ? randomBytes(32).toString('base64url')
+      : undefined;
+  const challenge: OtpChallenge = {
     code,
     expiresAt: now + OTP_LIFETIME_MS,
     nextSendAt: now + OTP_RESEND_DELAY_MS,
-  });
+    ...(baleApprovalToken ? { baleApprovalToken } : {}),
+  };
+  otpChallenges.set(phone, challenge);
+  if (baleApprovalToken && chatId) {
+    baleLoginApprovals.set(baleApprovalToken, {
+      phone,
+      chatId,
+      expiresAt: challenge.expiresAt,
+      approved: false,
+      ...(traceId ? { traceId } : {}),
+    });
+  }
+
+  let channels: OtpChannelResults;
+  try {
+    const baleMessage = baleApprovalToken
+      ? `${message}\n\nاگر خودتان درخواست ورود داده‌اید، برای ورود سریع دکمهٔ «تأیید ورود» را بزنید؛ اگر نه، این پیام را نادیده بگیرید.`
+      : message;
+    channels = await deliverOtpMessage(
+      phone,
+      baleMessage,
+      chatId,
+      channel,
+      smsMessage,
+      baleApprovalToken
+    );
+  } catch (error) {
+    if (otpChallenges.get(phone) === challenge) otpChallenges.delete(phone);
+    if (baleApprovalToken) baleLoginApprovals.delete(baleApprovalToken);
+    throw error;
+  }
+
+  const deliveredBaleApproval =
+    baleApprovalToken && channels.bale === 'sent' ? baleApprovalToken : undefined;
+  if (baleApprovalToken && !deliveredBaleApproval) {
+    baleLoginApprovals.delete(baleApprovalToken);
+    delete challenge.baleApprovalToken;
+  }
+  const delivery: SmsDelivery =
+    channels.sms === 'sent' || channels.bale === 'sent' ? 'sent' : 'simulated';
   return {
     delivery,
     channels,
@@ -251,7 +364,66 @@ export async function sendOtp(
     ...(channels.diagnosticCodes
       ? { diagnosticCodes: channels.diagnosticCodes }
       : {}),
+    ...(deliveredBaleApproval
+      ? { baleApprovalToken: deliveredBaleApproval }
+      : {}),
   };
+}
+
+export function approveBaleLogin(
+  token: string,
+  chatId: string,
+  getLinkedChatId: (phone: string) => string | null
+): { accepted: boolean; traceId?: string } {
+  const approval = baleLoginApprovals.get(token);
+  if (!approval) return { accepted: false };
+  const trace = approval.traceId ? { traceId: approval.traceId } : {};
+  if (approval.expiresAt <= Date.now()) {
+    baleLoginApprovals.delete(token);
+    return { accepted: false, ...trace };
+  }
+  if (
+    approval.chatId !== chatId ||
+    getLinkedChatId(approval.phone) !== chatId
+  ) {
+    return { accepted: false, ...trace };
+  }
+
+  const challenge = otpChallenges.get(approval.phone);
+  if (
+    !challenge ||
+    challenge.expiresAt <= Date.now() ||
+    challenge.baleApprovalToken !== token
+  ) {
+    baleLoginApprovals.delete(token);
+    return { accepted: false, ...trace };
+  }
+
+  approval.approved = true;
+  return { accepted: true, ...trace };
+}
+
+export function consumeBaleLoginApproval(
+  token: string
+): 'pending' | 'approved' | 'expired' {
+  const approval = baleLoginApprovals.get(token);
+  if (!approval || approval.expiresAt <= Date.now()) {
+    if (approval) baleLoginApprovals.delete(token);
+    return 'expired';
+  }
+  if (!approval.approved) return 'pending';
+
+  const challenge = otpChallenges.get(approval.phone);
+  baleLoginApprovals.delete(token);
+  if (
+    !challenge ||
+    challenge.expiresAt <= Date.now() ||
+    challenge.baleApprovalToken !== token
+  ) {
+    return 'expired';
+  }
+  delete challenge.baleApprovalToken;
+  return 'approved';
 }
 
 export function verifyOtp(phone: string, code: string): boolean {
@@ -262,5 +434,8 @@ export function verifyOtp(phone: string, code: string): boolean {
   }
   if (challenge.code !== code) return false;
   otpChallenges.delete(phone);
+  if (challenge.baleApprovalToken) {
+    baleLoginApprovals.delete(challenge.baleApprovalToken);
+  }
   return true;
 }

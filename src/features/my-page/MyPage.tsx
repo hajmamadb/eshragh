@@ -66,6 +66,7 @@ import {
   changeUserPassword,
   hasConfiguredPassword,
   hasQuickLoginCredential,
+  isPlatformAuthenticatorAvailable,
   registerQuickLoginCredential,
   removeQuickLoginCredential,
   setUserPassword,
@@ -282,10 +283,41 @@ export const MyPage: React.FC<MyPageProps> = ({
   const [isQuickLoginEnabled, setIsQuickLoginEnabled] = useState(() =>
     Boolean(user && hasQuickLoginCredential(user))
   );
+  const [platformAuthenticatorState, setPlatformAuthenticatorState] = useState<
+    'checking' | 'available' | 'unavailable' | 'unknown'
+  >('checking');
   const [isUpdatingQuickLogin, setIsUpdatingQuickLogin] = useState(false);
 
   useEffect(() => {
     setIsQuickLoginEnabled(Boolean(user && hasQuickLoginCredential(user)));
+    if (!user) {
+      setPlatformAuthenticatorState('unavailable');
+      return;
+    }
+
+    let isCurrent = true;
+    setPlatformAuthenticatorState('checking');
+    void isPlatformAuthenticatorAvailable()
+      .then((available) => {
+        if (!isCurrent) return;
+        setPlatformAuthenticatorState(available ? 'available' : 'unavailable');
+        reportDiagnosticEvent('auth.passkey.availability.checked', {
+          errorCode: available
+            ? 'PLATFORM_AUTHENTICATOR_AVAILABLE'
+            : 'PLATFORM_AUTHENTICATOR_UNAVAILABLE',
+        });
+      })
+      .catch((error: unknown) => {
+        if (!isCurrent) return;
+        setPlatformAuthenticatorState('unknown');
+        reportDiagnosticEvent('auth.passkey.availability.failed', {
+          errorName: error instanceof Error ? error.name : 'AvailabilityCheckError',
+        });
+      });
+
+    return () => {
+      isCurrent = false;
+    };
   }, [accountScopeKey, user]);
 
   const handleChangePassword = async (event: React.FormEvent) => {
@@ -1216,14 +1248,19 @@ export const MyPage: React.FC<MyPageProps> = ({
                         ورود سریع بیومتریک
                       </h4>
                       <p className="text-[11px] leading-5 text-[#6C7182]">
-                        فعال‌سازی روی همین دستگاه؛ روش تأیید مانند اثر انگشت، تشخیص چهره
-                        یا قفل دستگاه را خود دستگاه تعیین می‌کند.
+                        در موبایل، مرورگر از حسگر داخلی دستگاه استفاده می‌کند؛ خود گوشی
+                        اثر انگشت، تشخیص چهره یا قفل صفحه را انتخاب می‌کند.
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    disabled={isUpdatingQuickLogin}
+                    disabled={
+                      isUpdatingQuickLogin ||
+                      (!isQuickLoginEnabled &&
+                        (platformAuthenticatorState === 'checking' ||
+                          platformAuthenticatorState === 'unavailable'))
+                    }
                     onClick={() => void handleToggleQuickLogin()}
                     className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[9px] border border-[#242760]/20 bg-white px-4 text-xs font-bold text-[#242760] disabled:opacity-60"
                   >
@@ -1242,6 +1279,17 @@ export const MyPage: React.FC<MyPageProps> = ({
                       {isQuickLoginEnabled ? 'فعال در این دستگاه' : 'غیرفعال'}
                     </span>
                   </p>
+                  {!isQuickLoginEnabled && (
+                    <p className="text-[10px] leading-5 text-[#6C7182]" role="status">
+                      {platformAuthenticatorState === 'checking'
+                        ? 'در حال بررسی سازگاری حسگر امنیتی دستگاه...'
+                        : platformAuthenticatorState === 'unavailable'
+                          ? 'برای فعال‌سازی، قفل صفحه یا اثر انگشت گوشی را فعال و از مرورگر امن و به‌روز استفاده کنید.'
+                          : platformAuthenticatorState === 'unknown'
+                            ? 'بررسی خودکار ممکن نشد؛ می‌توانید فعال‌سازی را امتحان کنید.'
+                            : 'تأیید نهایی را گوشی با اثر انگشت، تشخیص چهره یا قفل صفحه انجام می‌دهد.'}
+                    </p>
+                  )}
                 </div>
               </div>
             )}

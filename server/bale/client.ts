@@ -12,6 +12,12 @@ interface BaleReplyKeyboardMarkup {
   keyboard: Array<Array<{ text: string; request_contact?: boolean }>>;
 }
 
+interface BaleInlineKeyboardMarkup {
+  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+}
+
+type BaleReplyMarkup = BaleReplyKeyboardMarkup | BaleInlineKeyboardMarkup;
+
 export class BaleBotError extends Error {
   constructor(message: string, readonly statusCode = 502) {
     super(message);
@@ -47,10 +53,23 @@ export async function sendBaleMessage(chatId: string, text: string): Promise<voi
   return sendBaleMessageWithMarkup(chatId, text);
 }
 
+export async function sendBaleLoginApprovalMessage(
+  chatId: string,
+  text: string,
+  callbackData: string
+): Promise<void> {
+  if (!/^otp_approve_[A-Za-z0-9_-]{43}$/.test(callbackData)) {
+    throw new BaleBotError('شناسهٔ تأیید ورود بله معتبر نیست.', 400);
+  }
+  return sendBaleMessageWithMarkup(chatId, text, {
+    inline_keyboard: [[{ text: 'تأیید ورود به اشراق', callback_data: callbackData }]],
+  });
+}
+
 async function sendBaleMessageWithMarkup(
   chatId: string,
   text: string,
-  replyMarkup?: BaleReplyKeyboardMarkup
+  replyMarkup?: BaleReplyMarkup
 ): Promise<void> {
   if (!/^\d+$/.test(chatId)) {
     throw new BaleBotError('شناسهٔ گفت‌وگوی بله معتبر نیست.', 400);
@@ -59,17 +78,37 @@ async function sendBaleMessageWithMarkup(
     throw new BaleBotError('متن پیام بله خالی یا بیش از حد مجاز است.', 400);
   }
 
+  await callBaleApi('sendMessage', {
+    chat_id: chatId,
+    text,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+}
+
+export async function answerBaleCallbackQuery(
+  callbackQueryId: string,
+  text: string
+): Promise<void> {
+  if (!callbackQueryId || callbackQueryId.length > 256 || text.length > 200) {
+    throw new BaleBotError('پاسخ تأیید بله معتبر نیست.', 400);
+  }
+  await callBaleApi('answerCallbackQuery', {
+    callback_query_id: callbackQueryId,
+    text,
+  });
+}
+
+async function callBaleApi(
+  method: 'sendMessage' | 'answerCallbackQuery',
+  body: Record<string, unknown>
+): Promise<void> {
   const token = getBotToken();
   let response: Response;
   try {
-    response = await fetch(`${BALE_API_BASE_URL}/bot${token}/sendMessage`, {
+    response = await fetch(`${BALE_API_BASE_URL}/bot${token}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-      }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(10_000),
     });
   } catch {

@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { BaleBotError, sendBaleMessage } from '../server/bale/client';
+import {
+  answerBaleCallbackQuery,
+  BaleBotError,
+  sendBaleLoginApprovalMessage,
+  sendBaleMessage,
+} from '../server/bale/client';
 import {
   closeBaleSettingsRepository,
   getBaleSettingsRepository,
@@ -30,6 +35,33 @@ async function run() {
     assert.deepEqual(JSON.parse(requests[0].body), {
       chat_id: '1234567890123',
       text: 'کد ورود: 123456',
+    });
+
+    const callbackToken = 'a'.repeat(43);
+    await sendBaleLoginApprovalMessage(
+      '1234567890123',
+      'ورود را فقط در صورت آغاز درخواست تأیید کنید.',
+      `otp_approve_${callbackToken}`
+    );
+    assert.deepEqual(JSON.parse(requests[1].body), {
+      chat_id: '1234567890123',
+      text: 'ورود را فقط در صورت آغاز درخواست تأیید کنید.',
+      reply_markup: {
+        inline_keyboard: [[{
+          text: 'تأیید ورود به اشراق',
+          callback_data: `otp_approve_${callbackToken}`,
+        }]],
+      },
+    });
+    await assert.rejects(
+      () => sendBaleLoginApprovalMessage('123456789', 'ورود', 'otp_approve_invalid'),
+      (error: unknown) =>
+        error instanceof BaleBotError && error.statusCode === 400
+    );
+    await answerBaleCallbackQuery('callback-id', 'ورود تأیید شد.');
+    assert.deepEqual(JSON.parse(requests[2].body), {
+      callback_query_id: 'callback-id',
+      text: 'ورود تأیید شد.',
     });
 
     globalThis.fetch = async () =>
