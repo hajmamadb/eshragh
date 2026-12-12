@@ -1,23 +1,22 @@
 # استقرار production
 
-پس از push شدن commit به شاخهٔ `main`، workflow مربوطه ابتدا lint و build را اجرا می‌کند. استقرار به `masalname.ir` فقط وقتی فعال می‌شود که متغیر مخزن `DEPLOY_ENABLED` برابر `true` باشد.
+workflow پس از push به `main` ابتدا lint و build را در GitHub Actions اجرا می‌کند. استقرار frontend فقط وقتی فعال می‌شود که متغیر مخزن `DEPLOY_ENABLED` برابر `true` باشد. این workflow فقط artifact پوشهٔ `dist` را روی سرویس systemd موجود منتشر می‌کند؛ سرویس را restart نمی‌کند، چون برنامه فایل‌های frontend و `build-info.json` را در هر درخواست از همین مسیر می‌خواند.
 
 ## راه‌اندازی یک‌باره
 
-1. گذرواژه‌ای را که قبلاً در گفتگو فرستاده شد، پیش از فعال‌سازی deploy عوض کنید. از گذرواژه برای GitHub Actions استفاده نکنید.
-2. یک SSH key اختصاصی برای deploy بسازید؛ کلید عمومی را برای کاربر SSH روی سرور در `authorized_keys` ثبت کنید.
-3. در تنظیمات GitHub مخزن، بخش **Secrets and variables → Actions**، این دو secret را ثبت کنید:
+1. یک SSH key اختصاصی برای deploy بسازید؛ کلید عمومی را برای کاربر deploy روی سرور در `authorized_keys` ثبت کنید.
+2. در تنظیمات GitHub مخزن، بخش **Secrets and variables → Actions**، این دو secret را ثبت کنید:
    - `DEPLOY_SSH_KEY`: کلید خصوصی اختصاصی deploy.
    - `DEPLOY_KNOWN_HOSTS`: خط `known_hosts` سرور روی پورت SSH تنظیم‌شده. fingerprint را پیش از ثبت، از پنل معتبر میزبان تأیید کنید.
-4. این repository variables برای مقصد تنظیم شده‌اند: `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER`. در صورت تغییر میزبان، آن‌ها را در همین بخش به‌روز کنید.
-5. سرور باید Node.js `24.22.3`، pnpm `12.25.1` و PM2 داشته باشد. نصب وابستگی‌ها فقط lifecycle scriptهای صریحاً مجاز در `pnpm-workspace.yaml` را اجرا می‌کند. فرایند PM2 باید از یک checkout تمیز همین مخزن روی شاخهٔ `main` اجرا شود و `origin` آن به `hajmamadb/eshragh` اشاره کند؛ سرور نیز باید بتواند بدون prompt شاخهٔ `main` را از GitHub دریافت کند.
-6. پس از چرخاندن گذرواژه، نصب کلید و ثبت secrets، متغیر repository با نام `DEPLOY_ENABLED` و مقدار `true` را اضافه کنید. برای توقف deploy آن را به `false` تغییر دهید.
+3. این repository variables را تنظیم کنید: `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER` و `DEPLOY_APP_DIR`. `DEPLOY_APP_DIR` باید با `WorkingDirectory` سرویس systemd یکی باشد؛ مقدار فعلی `/home/bakhtiari/eshragh-masalname` است.
+4. سرویس `eshragh-masalname.service` باید فعال باشد، کاربرش با `DEPLOY_USER` یکی باشد و کاربر deploy اجازهٔ نوشتن در `dist` را داشته باشد. workflow نسخهٔ Node/pnpm سرور را تغییر نمی‌دهد.
+5. مقدار `DEPLOY_ENABLED` را برای انتشار روی `true` بگذارید و پس از پایان انتشار، در صورت نخواستن deploy خودکار pushهای بعدی، آن را دوباره `false` کنید.
 
-## جلوگیری از به‌روزرسانی سرویس اشتباه
+## محدوده و ایمنی استقرار
 
-Workflow فهرست PM2 را بدون چاپ محیط فرایندها بررسی می‌کند و فقط وقتی deploy می‌کند که دقیقاً یک فرایند PM2 به checkoutای با remote برابر `hajmamadb/eshragh` اشاره کند. اگر صفر یا چند فرایند پیدا شود، deploy متوقف می‌شود. همچنین اگر checkout تغییر محلی داشته باشد یا روی شاخهٔ `main` نباشد، هیچ reset یا پاک‌سازی انجام نمی‌شود و job شکست می‌خورد تا بررسی شود.
+Workflow پیش از deploy فعال بودن سرویس، مسیر `WorkingDirectory` و کاربر systemd را با تنظیمات مخزن تطبیق می‌دهد. artifact ابتدا در پوشهٔ موقت extract و اعتبارسنجی می‌شود، سپس `dist` قبلی برای rollback نگه‌داری و پوشهٔ جدید جایگزین می‌شود. `.env`، `data`، `node_modules` و کد server دست‌نخورده می‌مانند. پس از جابه‌جایی، endpoint `/api/app-version` باید نسخه و build ID مورد انتظار را اعلام کند؛ در غیر این صورت artifact قبلی بازگردانده می‌شود.
 
-پس از build روی سرور، فقط همان فرایند PM2 reload می‌شود و سپس `https://masalname.ir/` بررسی سلامت می‌شود. داده‌های runtime و فایل `.env` تغییر داده یا جایگزین نمی‌شوند.
+این workflow فقط تغییرات frontend را منتشر می‌کند و در صورت تغییر `server.ts`، `server/` یا فایل‌های وابستگی server متوقف می‌شود. برای تغییرات backend باید workflow جداگانه‌ای طراحی و مجوز restart سرویس systemd به‌طور محدود و امن پیکربندی شود.
 
 نسخهٔ قابل نمایش در فایل `APP_VERSION` نگه‌داری می‌شود؛ برای هر انتشار، بخش آخر را یک واحد افزایش دهید (برای نمونه `mb_000.12.1` به `mb_000.12.2`). هر build شناسهٔ یکتای خود را در `build-info.json` و URL سرویس‌ورکر قرار می‌دهد تا مرورگر نسخهٔ جدید را تشخیص دهد. endpoint بدون cache در `/api/app-version` نسخهٔ build مستقرشده را اعلام می‌کند؛ PWA آن را هنگام بازشدن و هنگام بررسی‌های دوره‌ای با نسخهٔ داخل برنامه مقایسه می‌کند و در صورت تفاوت به کاربر اطلاع می‌دهد. برای کاربر در مرورگر، نسخهٔ سرور با عنوان «آمادهٔ نصب» نشان داده می‌شود و نسخهٔ جاری فقط برای PWA نصب‌شده نمایش داده می‌شود. سرویس‌ورکر جدید پس از نصب فعال می‌شود و صفحهٔ باز پس از گرفتن کنترل جدید، خودکار بارگذاری مجدد خواهد شد؛ برنامه نیز هنگام بازگشت به حالت فعال و هر ۱۵ دقیقه نسخه را بررسی می‌کند. این رفتار به HTTPS نیاز دارد؛ روی HTTP سرویس‌ورکر در مرورگرهای معمول فعال نمی‌شود.
 

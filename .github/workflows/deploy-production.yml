@@ -21,6 +21,28 @@ jobs:
       - name: دریافت کد
         uses: actions/checkout@v4
 
+      - name: بررسی محدودهٔ استقرار فرانت‌اند
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            base_sha="$(git rev-parse "$COMMIT_SHA^")"
+          else
+            base_sha="$EVENT_BEFORE"
+          fi
+          [[ "$base_sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::مبنای مقایسهٔ تغییرات معتبر نیست."
+            exit 1
+          }
+          if git diff --name-only "$base_sha" "$COMMIT_SHA" |
+            grep -Eq '^(server\.ts|server/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$'; then
+            echo "::error::این workflow فقط فایل‌های frontend را منتشر می‌کند؛ تغییرات server یا وابستگی‌های آن نیازمند استقرار جداگانه است."
+            exit 1
+          fi
+
       - name: راه‌اندازی pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -39,7 +61,17 @@ jobs:
         run: pnpm lint
 
       - name: ساخت برنامه
+        env:
+          GITHUB_SHA: ${{ github.sha }}
         run: pnpm build
+
+      - name: ذخیرهٔ فایل‌های frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
 
   deploy:
     name: استقرار روی masalname.ir
@@ -61,92 +93,167 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
 
-      - name: استقرار فقط روی فرایند PM2 متعلق به این مخزن
+      - name: دریافت فایل‌های frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: استقرار artifact روی سرویس systemd
         env:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_APP_DIR: ${{ vars.DEPLOY_APP_DIR }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::DEPLOY_HOST نامعتبر است."; exit 1; }
-          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::DEPLOY_PORT نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$DEPLOY_PORT >= 1 && 10#$DEPLOY_PORT <= 65535 )) || { echo "::error::DEPLOY_PORT نامعتبر است."; exit 1; }
           [[ "$DEPLOY_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo "::error::DEPLOY_USER نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_APP_DIR" =~ ^/home/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || { echo "::error::DEPLOY_APP_DIR نامعتبر است."; exit 1; }
+          case "/$DEPLOY_APP_DIR/" in */../*|*/./*) echo "::error::DEPLOY_APP_DIR نامعتبر است."; exit 1 ;; esac
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::GITHUB_SHA نامعتبر است."; exit 1; }
 
-          remote_command="bash -s"
+          APP_VERSION="$(node -p "require('./dist/build-info.json').version")"
+          BUILD_ID="$(node -p "require('./dist/build-info.json').buildId")"
+          [[ "$APP_VERSION" =~ ^mb_[0-9]{3}\.[0-9]{2}\.[0-9]+$ ]] || { echo "::error::نسخهٔ artifact نامعتبر است."; exit 1; }
+          [[ "$BUILD_ID" == "$GITHUB_SHA" ]] || { echo "::error::شناسهٔ build با commit جاری منطبق نیست."; exit 1; }
+
+          archive="$RUNNER_TEMP/eshragh-frontend-$GITHUB_SHA.tar.gz"
+          tar -C dist -czf "$archive" .
+          scp -i "$HOME/.ssh/deploy_key" \
+            -P "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$archive" "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_APP_DIR/.dist-upload-$GITHUB_SHA.tar.gz"
+
           ssh -i "$HOME/.ssh/deploy_key" \
             -p "$DEPLOY_PORT" \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" "$remote_command" <<'REMOTE'
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_APP_DIR' '$GITHUB_SHA' '$APP_VERSION' '$DEPLOY_USER'" <<'REMOTE'
           set -euo pipefail
-          expected_remote='https://github.com/hajmamadb/eshragh'
+          app_dir="$1"
+          commit_sha="$2"
+          expected_version="$3"
+          deploy_user="$4"
+          service='eshragh-masalname.service'
+          archive="$app_dir/.dist-upload-$commit_sha.tar.gz"
+          stage="$app_dir/.dist-stage-$commit_sha"
+          backup="$app_dir/.dist-backup-$commit_sha"
 
-          target="$(pm2 jlist | EXPECTED_REMOTE="$expected_remote" node -e '
-          const { execFileSync } = require("node:child_process");
-          let raw = "";
-          process.stdin.setEncoding("utf8");
-          process.stdin.on("data", (chunk) => raw += chunk);
-          process.stdin.on("end", () => {
-            const normalize = (url) => url.trim().toLowerCase()
-              .replace(/^git@github\.com:/, "https://github.com/")
-              .replace(/^ssh:\/\/git@github\.com\//, "https://github.com/")
-              .replace(/\.git$/, "")
-              .replace(/\/+$/, "");
-            const matches = new Map();
-            for (const app of JSON.parse(raw)) {
-              const cwd = app.pm2_env?.pm_cwd;
-              if (!cwd || !app.name) continue;
-              try {
-                const remote = execFileSync("git", ["-C", cwd, "remote", "get-url", "origin"], {
-                  encoding: "utf8",
-                  stdio: ["ignore", "pipe", "ignore"],
-                });
-                if (normalize(remote) === process.env.EXPECTED_REMOTE) {
-                  matches.set(`${app.name}\t${cwd}`, { name: app.name, cwd });
-                }
-              } catch (error) {
-                if (![2, 128].includes(error.status)) throw error;
-              }
-            }
-            if (matches.size !== 1) {
-              console.error(`Expected exactly one PM2 app for this repository; found ${matches.size}. Refusing deployment.`);
-              process.exit(1);
-            }
-            const [match] = matches.values();
-            process.stdout.write(`${match.name}\t${match.cwd}\n`);
-          });
-          ')"
-          IFS=$'\t' read -r app_name project_path <<< "$target"
-          [[ -n "$app_name" && "$project_path" == /* ]] || { echo "::error::مسیر برنامه از PM2 معتبر نیست."; exit 1; }
-          printf 'مخزن منطبق پیدا شد؛ فقط فرایند PM2 «%s» به‌روزرسانی می‌شود.\n' "$app_name"
-
-          if [[ -n "$(git -C "$project_path" status --porcelain)" ]]; then
-            echo "::error::دایرکتوری استقرار تغییر محلی دارد؛ برای جلوگیری از حذف داده‌ها deploy متوقف شد."
-            exit 1
-          fi
-          [[ "$(git -C "$project_path" branch --show-current)" == "main" ]] || {
-            echo "::error::دایرکتوری مخزن روی شاخه main نیست؛ deploy متوقف شد."
+          [[ "$app_dir" =~ ^/home/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]
+          case "/$app_dir/" in */../*|*/./*) exit 1 ;; esac
+          [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$expected_version" =~ ^mb_[0-9]{3}\.[0-9]{2}\.[0-9]+$ ]]
+          [[ "$deploy_user" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
+          [[ "$(systemctl is-active "$service")" == "active" ]] || {
+            echo "::error::سرویس systemd فعال نیست؛ deploy متوقف شد."
             exit 1
           }
+          [[ "$(systemctl show "$service" -p WorkingDirectory --value)" == "$app_dir" ]] || {
+            echo "::error::مسیر سرویس systemd با DEPLOY_APP_DIR منطبق نیست."
+            exit 1
+          }
+          [[ "$(systemctl show "$service" -p User --value)" == "$deploy_user" ]] || {
+            echo "::error::کاربر سرویس systemd با DEPLOY_USER منطبق نیست."
+            exit 1
+          }
+          [[ -d "$app_dir/dist" && -w "$app_dir" && -w "$app_dir/dist" ]] || {
+            echo "::error::مسیر artifact قابل نوشتن نیست."
+            exit 1
+          }
+          [[ -f "$archive" && ! -e "$stage" ]] || {
+            echo "::error::فایل موقت artifact از قبل وجود دارد یا آپلود نشده است."
+            exit 1
+          }
+          if [[ -e "$backup" ]]; then
+            if [[ ! -e "$app_dir/dist" ]]; then
+              mv "$backup" "$app_dir/dist"
+            elif node -e 'const fs = require("node:fs"); const [file, version, buildId] = process.argv.slice(1); const info = JSON.parse(fs.readFileSync(file, "utf8")); if (info.version !== version || info.buildId !== buildId) process.exit(1);' \
+              "$app_dir/dist/build-info.json" "$expected_version" "$commit_sha"; then
+              rm -f -- "$archive"
+              echo "این artifact قبلاً مستقر شده است."
+              exit 0
+            else
+              echo "::error::پشتیبان همین commit موجود است اما artifact فعال متفاوت است؛ deploy متوقف شد."
+              exit 1
+            fi
+          fi
 
-          git -C "$project_path" pull --ff-only origin main
-          cd "$project_path"
-          pnpm install --frozen-lockfile
-          pnpm build
-          pm2 reload "$app_name" --update-env
+          cleanup() {
+            rm -rf -- "$stage"
+            rm -f -- "$archive"
+          }
+          trap cleanup EXIT
+
+          if tar -tzf "$archive" | grep -E '(^/|(^|/)\.\.(/|$))' >/dev/null; then
+            echo "::error::مسیر نامعتبر در artifact وجود دارد."
+            exit 1
+          fi
+          mkdir -m 755 "$stage"
+          tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$stage"
+          unexpected_symlink="$(find "$stage" -type l -print -quit)"
+          if [[ -n "$unexpected_symlink" ]]; then
+            echo "::error::artifact شامل symlink غیرمنتظره است."
+            exit 1
+          fi
+          [[ -s "$stage/index.html" && -s "$stage/sw.js" && -s "$stage/build-info.json" ]] || {
+            echo "::error::artifact ناقص است."
+            exit 1
+          }
+          node -e 'const fs = require("node:fs"); const [file, version, buildId] = process.argv.slice(1); const info = JSON.parse(fs.readFileSync(file, "utf8")); if (info.version !== version || info.buildId !== buildId) process.exit(1);' \
+            "$stage/build-info.json" "$expected_version" "$commit_sha"
+
+          mv "$app_dir/dist" "$backup"
+          if ! mv "$stage" "$app_dir/dist"; then
+            mv "$backup" "$app_dir/dist"
+            echo "::error::جایگزینی artifact ناموفق بود؛ نسخهٔ قبلی بازگردانده شد."
+            exit 1
+          fi
+          printf 'فایل‌های frontend برای %s مستقر شدند؛ سرویس systemd بدون restart فعال ماند.\n' "$commit_sha"
           REMOTE
 
       - name: بررسی سلامت سایت
         env:
           HEALTHCHECK_URL: ${{ vars.DEPLOY_HEALTHCHECK_URL || 'https://masalname.ir/' }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_APP_DIR: ${{ vars.DEPLOY_APP_DIR }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          APP_VERSION="$(node -p "require('./dist/build-info.json').version")"
+          HEALTHCHECK_URL="${HEALTHCHECK_URL%/}"
           for attempt in {1..12}; do
-            if curl --fail --silent --max-time 10 "$HEALTHCHECK_URL" >/dev/null; then
-              echo "سایت پس از استقرار پاسخ‌گو است."
+            response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL/api/app-version" || true)"
+            if printf '%s' "$response" | jq -e --arg version "$APP_VERSION" --arg buildId "$GITHUB_SHA" \
+              '.version == $version and .buildId == $buildId' >/dev/null; then
+              echo "نسخهٔ frontend مستقرشده از endpoint تأیید شد."
               exit 0
             fi
             sleep 5
           done
-          echo "::error::سایت پس از استقرار در دسترس نشد."
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -p "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_APP_DIR' '$GITHUB_SHA'" <<'REMOTE'
+          set -euo pipefail
+          app_dir="$1"
+          commit_sha="$2"
+          backup="$app_dir/.dist-backup-$commit_sha"
+          failed="$app_dir/.dist-failed-$commit_sha-$(date +%s)"
+          if [[ -d "$backup" && -d "$app_dir/dist" ]]; then
+            mv "$app_dir/dist" "$failed"
+            mv "$backup" "$app_dir/dist"
+            echo "نسخهٔ قبلی frontend بازگردانده شد."
+          else
+            echo "::error::بازگردانی خودکار ممکن نشد؛ مسیرهای نسخه‌ها نیازمند بررسی هستند."
+            exit 1
+          fi
+          REMOTE
+          echo "::error::نسخهٔ جدید پاسخ سلامت مورد انتظار نداد؛ frontend قبلی بازگردانده شد."
           exit 1
