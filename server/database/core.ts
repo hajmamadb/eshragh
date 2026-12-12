@@ -1435,6 +1435,88 @@ export class EshraghCoreDatabase {
     };
   }
 
+  public listPublicExploreFeed(): Array<{
+    userId: string;
+    fullName: string;
+    username: string;
+    initials: string;
+    province: string;
+    groups: string[];
+    followersCount: number;
+    avatarDataUrl: string | null;
+    profileCards: Array<Record<string, unknown>>;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT account_scope_key, user_id, phone, profile_json, activity_json, social_profile_json
+         FROM user_accounts_state
+         WHERE activity_json IS NOT NULL AND activity_json != ''
+         ORDER BY updated_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const seenUserIds = new Set<string>();
+    const feed: Array<{
+      userId: string;
+      fullName: string;
+      username: string;
+      initials: string;
+      province: string;
+      groups: string[];
+      followersCount: number;
+      avatarDataUrl: string | null;
+      profileCards: Array<Record<string, unknown>>;
+    }> = [];
+
+    for (const r of rows) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(r.profile_json) || {};
+      const activity = this.safeJsonParse<Record<string, unknown>>(r.activity_json);
+      const social = this.safeJsonParse<Record<string, unknown>>(r.social_profile_json) || {};
+      const cards = Array.isArray(activity?.profileCards)
+        ? (activity.profileCards as Array<Record<string, unknown>>)
+        : [];
+      if (cards.length === 0) continue;
+
+      const userId = String(profile.id || r.user_id || r.account_scope_key || '');
+      if (!userId || seenUserIds.has(userId)) continue;
+      seenUserIds.add(userId);
+
+      const firstName = String(profile.firstName || '').trim();
+      const lastName = String(profile.lastName || '').trim();
+      const fullName = `${firstName} ${lastName}`.trim() || 'کنشگر اشراق';
+      const initials = `${firstName[0] || ''}${lastName[0] || ''}`.trim() || 'ا';
+      const phoneStr = String(profile.phone || r.phone || '');
+      const fallbackSuffix = phoneStr.slice(-4) || userId.slice(-4) || '1404';
+      const username = String(social.username || '').trim() || `eshragh_${fallbackSuffix}`;
+      const province = String(profile.province || '').trim() || 'ثبت نشده';
+      const groups = Array.isArray(social.groups)
+        ? social.groups.filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+        : [];
+      const followersCount =
+        typeof social.followersCount === 'number' && Number.isFinite(social.followersCount)
+          ? Math.max(0, Math.round(social.followersCount))
+          : 0;
+      const avatarDataUrl =
+        typeof social.avatarDataUrl === 'string' && social.avatarDataUrl.startsWith('data:image/')
+          ? social.avatarDataUrl
+          : null;
+
+      feed.push({
+        userId,
+        fullName,
+        username,
+        initials,
+        province,
+        groups,
+        followersCount,
+        avatarDataUrl,
+        profileCards: cards,
+      });
+    }
+
+    return feed;
+  }
+
   public getUnifiedDatabaseOverview(): UnifiedDatabaseOverview {
     const dbDefs: Array<{ file: string; label: string }> = [
       { file: 'eshragh-core.sqlite', label: 'هسته مرکزی، گزارش‌ها، صفحات و کاربران' },

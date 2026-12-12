@@ -37,6 +37,10 @@ import {
   STORAGE_KEYS,
   writeScopedStorage,
 } from '../../lib/storage';
+import {
+  fetchPublicExploreFeedFromDb,
+  PublicExploreFeedEntry,
+} from '../../services/state-sync.service';
 import { ActivityRecord, ProfileActivityCard } from '../../types/activity';
 import { UserProfile } from '../../types/user';
 import { isSocialOrMessengerPlatform } from '../activity-registration/ChannelMetricsDetectorModal';
@@ -239,6 +243,17 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   const [interactions, setInteractions] = useState<StoredExploreInteractions>(() =>
     loadInteractionsForAccount(accountScopeKey)
   );
+  const [dbCommunityEntries, setDbCommunityEntries] = useState<PublicExploreFeedEntry[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchPublicExploreFeedFromDb().then((entries) => {
+      if (active) setDbCommunityEntries(entries);
+    });
+    return () => {
+      active = false;
+    };
+  }, [accountScopeKey, activity.profileCards.length]);
 
   useEffect(() => {
     setInteractions(loadInteractionsForAccount(accountScopeKey));
@@ -253,7 +268,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     ? `${user.firstName?.[0] || ''}${user.lastName?.[0] || ''}`.trim() || 'ا'
     : 'ا';
 
-  // Combine user's own confirmed activity cards with community Explore cards
+  // Combine user's own confirmed activity cards with REAL SQLite users' published cards
   const allItems = useMemo<ExploreActivityItem[]>(() => {
     const socialMeta = readScopedStorage<{
       username?: string;
@@ -286,8 +301,43 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       card,
     }));
 
-    return [...ownItems, ...COMMUNITY_EXPLORE_ACTIVITIES];
-  }, [activity.profileCards, user, currentUserFullName, currentUserInitials, accountScopeKey]);
+    const ownCardIds = new Set(activity.profileCards.map((c) => c.id));
+    const dbOtherItems: ExploreActivityItem[] = [];
+
+    for (const entry of dbCommunityEntries) {
+      if (user?.id && entry.userId === user.id) continue;
+      if (entry.username.toLowerCase() === ownerUsername.toLowerCase()) continue;
+      for (const card of entry.profileCards || []) {
+        if (!card?.id || ownCardIds.has(card.id)) continue;
+        dbOtherItems.push({
+          id: `db-${entry.userId}-${card.id}`,
+          ownerFullName: entry.fullName,
+          ownerUsername: entry.username,
+          ownerInitials: entry.initials,
+          ownerProvince: entry.province,
+          ownerCity: entry.province,
+          ownerGroup: entry.groups[0] || '',
+          followersCount: entry.followersCount,
+          filterGroups: inferFilterGroupsFromCard(card),
+          synergyRequesters: [],
+          initialComments: [],
+          initialRating: 0,
+          initialRatingsCount: 0,
+          isOwnActivity: false,
+          card,
+        });
+      }
+    }
+
+    return [...ownItems, ...dbOtherItems, ...COMMUNITY_EXPLORE_ACTIVITIES];
+  }, [
+    activity.profileCards,
+    user,
+    currentUserFullName,
+    currentUserInitials,
+    accountScopeKey,
+    dbCommunityEntries,
+  ]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

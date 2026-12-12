@@ -40,6 +40,10 @@ import {
   saveDirectState,
   toggleMessageReaction,
 } from '../../services/direct.service';
+import {
+  fetchPublicExploreFeedFromDb,
+  PublicExploreFeedEntry,
+} from '../../services/state-sync.service';
 import { ActivityRecord } from '../../types/activity';
 import {
   DirectFolder,
@@ -212,6 +216,18 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
   }, [directState.threads, activeFolder, searchQuery]);
 
   // Unique community contacts for New Chat modal
+  const [dbContacts, setDbContacts] = useState<PublicExploreFeedEntry[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchPublicExploreFeedFromDb().then((entries) => {
+      if (active) setDbContacts(entries);
+    });
+    return () => {
+      active = false;
+    };
+  }, [accountScopeKey]);
+
   const communityContacts = useMemo(() => {
     const map = new Map<
       string,
@@ -224,6 +240,22 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
         isVerified: boolean;
       }
     >();
+    for (const entry of dbContacts) {
+      if (user?.id && entry.userId === user.id) continue;
+      const firstCard = entry.profileCards[0];
+      if (!map.has(entry.username)) {
+        map.set(entry.username, {
+          username: entry.username,
+          fullName: entry.fullName,
+          initials: entry.initials,
+          subtitle: `${firstCard?.detectedRole || 'کنشگر اشراق'} · ${entry.province}`,
+          groupName: entry.groups[0] || '',
+          isVerified: (firstCard?.environments || []).some(
+            (e) => e.verificationStatus === 'verified'
+          ),
+        });
+      }
+    }
     for (const item of COMMUNITY_EXPLORE_ACTIVITIES) {
       if (!map.has(item.ownerUsername)) {
         map.set(item.ownerUsername, {
@@ -245,7 +277,7 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
         c.username.toLowerCase().includes(q) ||
         c.subtitle.toLowerCase().includes(q)
     );
-  }, [newChatSearch]);
+  }, [newChatSearch, dbContacts, user?.id]);
 
   const handleOpenThread = (thread: DirectThread) => {
     setMenuThreadId(null);

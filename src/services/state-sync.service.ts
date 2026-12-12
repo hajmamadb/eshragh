@@ -560,3 +560,26 @@ export async function fetchAdminDossiersFromDb(): Promise<AdminDossiersDbRespons
     return null;
   }
 }
+
+export interface PublicExploreFeedEntry {
+  userId: string;
+  fullName: string;
+  username: string;
+  initials: string;
+  province: string;
+  groups: string[];
+  followersCount: number;
+  avatarDataUrl: string | null;
+  profileCards: ActivityRecord['profileCards'];
+}
+
+export async function fetchPublicExploreFeedFromDb(): Promise<PublicExploreFeedEntry[]> {
+  try {
+    const response = await fetch('/api/state/explore-feed', { cache: 'no-store' });
+    if (!response.ok) return [];
+    const data = (await response.json()) as { entries?: PublicExploreFeedEntry[] };
+    return Array.isArray(data.entries) ? data.entries : [];
+  } catch {
+    return [];
+  }
+}

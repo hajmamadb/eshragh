@@ -156,5 +156,23 @@ export function createStateRouter(): express.Router {
     }
   });
 
+  // Public Explore feed straight from real SQLite users & published activity cards
+  router.get('/explore-feed', (_req, res) => {
+    try {
+      const entries = db.listPublicExploreFeed();
+      return res.json({
+        entries,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در دریافت فید اکسپلور از دیتابیس.',
+      });
+    }
+  });
+
   return router;
 }
