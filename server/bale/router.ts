@@ -68,14 +68,9 @@ async function handleUpdate(
     const callbackSenderId = asChatId(callbackSender?.id);
     const callbackData =
       typeof callback.data === 'string' ? callback.data : '';
-    if (
-      callbackId &&
-      callbackChat?.type === 'private' &&
-      callbackChatId &&
-      callbackSenderId === callbackChatId
-    ) {
+    if (callbackId && callbackChat?.type === 'private' && callbackChatId) {
       const tokenMatch = /^otp_approve_([A-Za-z0-9_-]{43})$/.exec(callbackData);
-      const result = tokenMatch
+      const result = tokenMatch && callbackSenderId === callbackChatId
         ? approveBaleLogin(
             tokenMatch[1],
             callbackChatId,
@@ -96,6 +91,12 @@ async function handleUpdate(
         result.accepted
           ? 'ورود تأیید شد. به صفحهٔ ورود برگردید.'
           : 'درخواست ورود معتبر نیست یا منقضی شده است.'
+      );
+      await sendBaleMessage(
+        callbackChatId,
+        result.accepted
+          ? 'تأیید ورود به اشراق با موفقیت انجام شد. اگر صفحهٔ اشراق باز است، آن را باز نگه دارید تا ورود خودکار تکمیل شود.'
+          : 'ورود به اشراق ممکن نشد؛ درخواست نامعتبر است یا مهلت آن پایان یافته است. به صفحهٔ ورود برگردید و دوباره درخواست دهید.'
       );
     }
     return;

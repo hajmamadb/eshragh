@@ -156,7 +156,9 @@ async function run() {
       }
     );
     assert.equal(approved.statusCode, 200);
-    assert.equal(sentMessages[sentMessages.length - 1].callback_query_id, 'approval-callback-id');
+    assert.equal(sentMessages[sentMessages.length - 2].callback_query_id, 'approval-callback-id');
+    assert.equal(sentMessages[sentMessages.length - 1].chat_id, '987654321');
+    assert.match(String(sentMessages[sentMessages.length - 1].text), /با موفقیت انجام شد/);
     closeBaleLoginApprovalRepository();
     assert.equal(consumeBaleLoginApproval(approvalToken!).status, 'approved');
     await postJson(address.port, `/api/bale/webhook/${webhookSecret}`, {
@@ -168,8 +170,9 @@ async function run() {
         data: callbackData,
       },
     });
-    assert.equal(sentMessages[sentMessages.length - 1].callback_query_id, 'approval-replay-id');
-    assert.match(String(sentMessages[sentMessages.length - 1].text), /منقضی شده است/);
+    assert.equal(sentMessages[sentMessages.length - 2].callback_query_id, 'approval-replay-id');
+    assert.equal(sentMessages[sentMessages.length - 1].chat_id, '987654321');
+    assert.match(String(sentMessages[sentMessages.length - 1].text), /مهلت آن پایان یافته است/);
 
     await postJson(address.port, `/api/bale/webhook/${webhookSecret}`, {
       update_id: 4,
