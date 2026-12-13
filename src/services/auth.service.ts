@@ -313,6 +313,9 @@ function upsertRegisteredUser(profile: UserProfile, passwordMock?: string): bool
 }
 
 export function hasConfiguredPassword(profile: UserProfile): boolean {
+  if (profile.passwordSet === true) {
+    return true;
+  }
   const user = getRegisteredUsers().find(
     (entry) => getAccountScopeKey(entry.profile) === getAccountScopeKey(profile)
   );
@@ -669,6 +672,12 @@ export async function loginWithPasswordMock(
   }
 
   const found = findUserByPhone(normalizedPhone);
+  if (!found) {
+    return {
+      ok: false,
+      error: 'حسابی با این شماره یافت نشد. با رمز یک‌بارمصرف وارد شوید یا حساب جدید بسازید.',
+    };
+  }
   if (found && !hasConfiguredPassword(found.profile)) {
     return {
       ok: false,
@@ -740,6 +749,12 @@ export async function loginWithForeignUniqueCodeMock(
   }
 
   const found = findUserByIdentifier(normalizedCode);
+  if (!found) {
+    return {
+      ok: false,
+      error: 'حسابی با این کد یکتا یافت نشد. با حساب تأییدشده وارد شوید یا ثبت‌نام کنید.',
+    };
+  }
   if (found && !hasConfiguredPassword(found.profile)) {
     return {
       ok: false,
@@ -877,6 +892,7 @@ export function loginWithExternalGatewayMock(
     ? {
         ...found.profile,
         identifierValue: normalizedId,
+        passwordSet: true,
         shahkarVerified: true,
         shahkarTrackingId: shahkarMeta?.trackingId,
         shahkarMode: shahkarMeta?.mode,
@@ -888,6 +904,7 @@ export function loginWithExternalGatewayMock(
         nationality: 'iranian',
         identifierType: 'national_code',
         identifierValue: normalizedId,
+        passwordSet: true,
         firstName: defaults.firstName,
         lastName: defaults.lastName,
         province: defaults.province,

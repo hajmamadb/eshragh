@@ -1,6 +1,7 @@
 export type AppPageKey =
   | 'auth'
   | 'security-setup'
+  | 'profile-completion'
   | 'dashboard'
   | 'my-page'
   | 'explore'
@@ -44,6 +45,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     code: 'SEC_SETUP',
     routePath: '/security-setup',
     titleFa: 'تنظیم امنیت ورود',
+    moduleGroup: 'auth',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'profile-completion',
+    code: 'PROFILE_COMPLETION',
+    routePath: '/profile-completion',
+    titleFa: 'تکمیل اطلاعات اولیه',
     moduleGroup: 'auth',
     requiresAuth: true,
   },
@@ -229,6 +238,9 @@ export function parseAppLocation(loc: {
   if (cleanPath === '/security-setup') {
     return { page: 'security-setup' };
   }
+  if (cleanPath === '/profile-completion') {
+    return { page: 'profile-completion' };
+  }
   if (cleanPath === '/dashboard') {
     return { page: 'dashboard' };
   }
@@ -280,6 +292,8 @@ export function buildAppRouteUrl(params: {
       return '/auth';
     case 'security-setup':
       return '/security-setup';
+    case 'profile-completion':
+      return '/profile-completion';
     case 'dashboard':
       return '/dashboard';
     case 'my-page':
@@ -328,7 +342,9 @@ export function getPageMetaForContext(
       moduleGroup:
         page === 'admin'
           ? 'admin'
-          : page === 'auth' || page === 'security-setup'
+          : page === 'auth' ||
+            page === 'security-setup' ||
+            page === 'profile-completion'
           ? 'auth'
           : 'portal',
       requiresAuth: page !== 'auth' && page !== 'admin',

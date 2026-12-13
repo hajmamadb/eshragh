@@ -545,7 +545,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                               setLoginError(null);
                             }}
                             placeholder="09XXXXXXXXX"
-                            className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-end text-sm font-normal text-brand-text placeholder:text-status-gray/60 tabular-nums"
+                            className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-center text-sm font-normal text-brand-text placeholder:text-status-gray/60 tabular-nums"
                           />
                         </div>
                       </div>

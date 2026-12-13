@@ -18,6 +18,7 @@ import { ActivityRegistrationPage } from './features/activity-registration/Activ
 import { RoleQaPage } from './features/activity-registration/RoleQaPage';
 import { AdminDashboardPage } from './features/admin/AdminDashboardPage';
 import { AuthPage } from './features/authentication/AuthPage';
+import { InitialProfileCompletionPage } from './features/authentication/InitialProfileCompletionPage';
 import { PasswordSetupPage } from './features/authentication/PasswordSetupPage';
 import { UserDashboardPage } from './features/dashboard/UserDashboardPage';
 import { DirectMessagesPage } from './features/direct/DirectMessagesPage';
@@ -111,6 +112,42 @@ function diagnosticAuthMethod(
   return undefined;
 }
 
+function isExternallyCompletedProfile(session: AuthSession): boolean {
+  const authMethod = String(session.authMethod);
+  return (
+    authMethod === 'howzeh_sso' ||
+    authMethod === 'gov_sso' ||
+    Boolean(
+      session.user?.shahkarVerified &&
+        (authMethod === 'howzeh_sso' || authMethod === 'gov_sso')
+    )
+  );
+}
+
+function hasCompleteInitialProfile(session: AuthSession): boolean {
+  if (isExternallyCompletedProfile(session)) return true;
+  const user = session.user;
+  if (!user) return false;
+  if (!user.identifierValue?.trim()) return false;
+  if (!user.firstName?.trim() || !user.lastName?.trim()) return false;
+  if (
+    user.firstName.trim() === 'کاربر' ||
+    /^کاربر/.test(user.firstName.trim()) ||
+    /^کاربر/.test(user.lastName.trim())
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function hasRegisteredActivity(activity: ActivityRecord): boolean {
+  return (
+    activity.profileCards.length > 0 ||
+    activity.categories.length > 0 ||
+    activity.description.trim().length >= 20
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState<AuthSession>(() => getAuthSession());
   const accountScopeKey = getAccountScopeKey(session.user);
@@ -191,6 +228,7 @@ export default function App() {
     if (initialRoute.page === 'admin') return 'admin';
     const savedAuth = getAuthSession();
     if (!savedAuth.isAuthenticated || !savedAuth.user) return 'auth';
+    if (!hasCompleteInitialProfile(savedAuth)) return 'profile-completion';
     if (!hasConfiguredPassword(savedAuth.user)) return 'security-setup';
     if (initialRoute.page === 'auth') return 'auth';
     if (initialRoute.page === 'security-setup') return postSetupPage;
@@ -331,8 +369,18 @@ export default function App() {
       if (
         session.isAuthenticated &&
         session.user &&
+        !hasCompleteInitialProfile(session) &&
+        parsed.page !== 'profile-completion'
+      ) {
+        setCurrentPage('profile-completion');
+        return;
+      }
+      if (
+        session.isAuthenticated &&
+        session.user &&
         !hasConfiguredPassword(session.user) &&
-        parsed.page !== 'security-setup'
+        parsed.page !== 'security-setup' &&
+        parsed.page !== 'profile-completion'
       ) {
         setCurrentPage('security-setup');
         return;
@@ -457,7 +505,16 @@ export default function App() {
         authMethod: diagnosticAuthMethod(nextSession.authMethod),
       });
     }
-    setCurrentPage(needsPasswordSetup ? 'security-setup' : postSetupPage);
+    const needsProfileCompletion = !hasCompleteInitialProfile(nextSession);
+    if (needsProfileCompletion) {
+      setCurrentPage('profile-completion');
+    } else if (needsPasswordSetup) {
+      setCurrentPage('security-setup');
+    } else if (!hasRegisteredActivity(nextActivity)) {
+      setCurrentPage('activity');
+    } else {
+      setCurrentPage(postSetupPage);
+    }
     pushToast('success', message);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -497,6 +554,34 @@ export default function App() {
       });
       throw error;
     }
+  };
+
+  const handleCompleteInitialProfile = (
+    patch: Pick<UserProfile, 'identifierValue' | 'firstName' | 'lastName'>
+  ) => {
+    if (!session.user) return;
+    const updatedUser: UserProfile = {
+      ...session.user,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextSession: AuthSession = {
+      ...session,
+      user: updatedUser,
+    };
+    setSession(nextSession);
+    saveAuthSession(nextSession);
+    setRegisteredUserProfile(updatedUser);
+
+    if (!hasConfiguredPassword(updatedUser)) {
+      setCurrentPage('security-setup');
+    } else if (!hasRegisteredActivity(activity)) {
+      setCurrentPage('activity');
+    } else {
+      setCurrentPage(postSetupPage);
+    }
+    pushToast('success', 'اطلاعات اولیه تکمیل شد');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleLogout = () => {
@@ -724,10 +809,17 @@ export default function App() {
           user={session.user}
           onPasswordSet={handleSetUserPassword}
           onComplete={() => {
-            setCurrentPage(postSetupPage);
+            setCurrentPage(
+              hasRegisteredActivity(activity) ? postSetupPage : 'activity'
+            );
             pushToast('success', 'تنظیمات امنیتی تکمیل شد');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+        />
+      ) : currentPage === 'profile-completion' && session.user ? (
+        <InitialProfileCompletionPage
+          user={session.user}
+          onComplete={handleCompleteInitialProfile}
         />
       ) : currentPage === 'auth' || !session.isAuthenticated || !session.user ? (
         <div data-eshragh-module="AuthPage">
@@ -736,7 +828,9 @@ export default function App() {
       ) : (
         <MobileAppShell
           activeTab={
-            currentPage === 'security-setup' || currentPage === 'role-qa'
+            currentPage === 'security-setup' ||
+            currentPage === 'profile-completion' ||
+            currentPage === 'role-qa'
               ? 'dashboard'
               : currentPage === 'group-profile'
               ? groupReturnPage
