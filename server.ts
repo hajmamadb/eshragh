@@ -194,6 +194,10 @@ app.post('/api/auth/send-otp', async (req, res) => {
       ok: false,
       message: error instanceof Error ? error.message : 'ارسال کد تأیید انجام نشد.',
       botUrl: getBaleBotUrl(),
+      ...(error instanceof SmsServiceError &&
+      typeof error.retryAfterSeconds === 'number'
+        ? { retryAfterSeconds: error.retryAfterSeconds }
+        : {}),
     });
   }
 });

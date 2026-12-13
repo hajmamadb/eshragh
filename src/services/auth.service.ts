@@ -164,6 +164,7 @@ export interface OtpRequestResponse {
   botUrl?: string | null;
   baleApprovalToken?: string;
   message?: string;
+  retryAfterSeconds?: number;
 }
 
 export type BaleApprovalStatus = 'pending' | 'approved' | 'expired';
@@ -211,6 +212,10 @@ async function postOtpRequest(
         ok: false,
         message: data.message || 'درخواست کد تأیید انجام نشد.',
         botUrl: data.botUrl ?? null,
+        retryAfterSeconds:
+          typeof data.retryAfterSeconds === 'number'
+            ? data.retryAfterSeconds
+            : undefined,
       };
     }
     reportDiagnosticEvent(succeededEvent, {

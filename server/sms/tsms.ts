@@ -12,6 +12,7 @@ import { getTsmsSettingsRepository, TsmsSettings } from './settings';
 const TSMS_SEND_URL = 'http://tsms.ir/url/tsmshttp.php';
 const OTP_LIFETIME_MS = 2 * 60 * 1000;
 const OTP_RESEND_DELAY_MS = 60 * 1000;
+const BALE_OTP_RESEND_DELAY_MS = 15 * 1000;
 const DEFAULT_OTP_WEBOTP_DOMAIN = 'masalname.ir';
 interface OtpChallenge {
   code: string;
@@ -55,7 +56,8 @@ export class SmsServiceError extends Error {
   constructor(
     message: string,
     readonly statusCode = 502,
-    readonly diagnosticCode = 'SMS_SERVICE_FAILED'
+    readonly diagnosticCode = 'SMS_SERVICE_FAILED',
+    readonly retryAfterSeconds?: number
   ) {
     super(message);
     this.name = 'SmsServiceError';
@@ -298,7 +300,13 @@ export async function sendOtp(
   const now = Date.now();
   const previous = otpChallenges.get(phone);
   if (previous && previous.nextSendAt > now) {
-    throw new SmsServiceError('برای ارسال دوباره کد، کمی صبر کنید.', 429);
+    const retryAfterSeconds = Math.ceil((previous.nextSendAt - now) / 1000);
+    throw new SmsServiceError(
+      'برای ارسال دوباره کد، کمی صبر کنید.',
+      429,
+      'OTP_RESEND_TOO_SOON',
+      retryAfterSeconds
+    );
   }
   if (previous?.baleApprovalToken) {
     baleLoginApprovals.delete(previous.baleApprovalToken);
@@ -316,7 +324,11 @@ export async function sendOtp(
   const challenge: OtpChallenge = {
     code,
     expiresAt: now + OTP_LIFETIME_MS,
-    nextSendAt: now + OTP_RESEND_DELAY_MS,
+    nextSendAt:
+      now +
+      (channel === 'bale'
+        ? BALE_OTP_RESEND_DELAY_MS
+        : OTP_RESEND_DELAY_MS),
     ...(baleApprovalToken ? { baleApprovalToken } : {}),
   };
   otpChallenges.set(phone, challenge);

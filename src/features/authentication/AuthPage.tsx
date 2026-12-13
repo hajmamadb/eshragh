@@ -151,6 +151,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     };
     botUrl?: string | null;
     baleApprovalToken?: string;
+    retryAfterSeconds?: number;
   }>({
     open: false,
     phone: '',
@@ -265,6 +266,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     const result = await requestOtp(phone, channel);
     setIsRequestingOtp(false);
     if (!result.ok) {
+      if (
+        typeof result.retryAfterSeconds === 'number' &&
+        result.retryAfterSeconds > 0
+      ) {
+        setLoginError(null);
+        setLoginBotUrl(null);
+        setOtpModal({
+          open: true,
+          phone,
+          context,
+          simulated: false,
+          channel,
+          retryAfterSeconds: result.retryAfterSeconds,
+        });
+        return;
+      }
       setLoginError(result.message || 'ارسال کد تأیید انجام نشد.');
       if (channel === 'bale' && result.botUrl) {
         setLoginBotUrl(result.botUrl);
@@ -1377,6 +1394,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
           channels={otpModal.channels}
           botUrl={otpModal.botUrl}
           baleApprovalToken={otpModal.baleApprovalToken}
+          retryAfterSeconds={otpModal.retryAfterSeconds}
           title={
             otpModal.context === 'register'
               ? 'تأیید شماره همراه برای تکمیل ثبت‌نام'

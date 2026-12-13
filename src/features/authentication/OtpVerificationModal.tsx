@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { formatPhoneDisplay, toEnglishDigits, toPersianDigits } from '../../lib/normalization';
 import {
   requestBaleApprovalStatus,
@@ -26,6 +26,7 @@ interface OtpVerificationModalProps {
   };
   botUrl?: string | null;
   baleApprovalToken?: string;
+  retryAfterSeconds?: number;
   onClose: () => void;
   onVerified: () => void;
 }
@@ -40,12 +41,14 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   channels,
   botUrl,
   baleApprovalToken,
+  retryAfterSeconds,
   onClose,
   onVerified,
 }) => {
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [error, setError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [isSimulated, setIsSimulated] = useState(simulated);
   const [deliveryChannels, setDeliveryChannels] = useState(channels);
@@ -69,7 +72,10 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setDigits(['', '', '', '', '', '']);
-    setSecondsLeft(60);
+    setSecondsLeft(
+      retryAfterSeconds ??
+        (channel === 'bale' ? 15 : channel === 'sms' ? 60 : 60)
+    );
     setError(null);
     setIsSimulated(simulated);
     setDeliveryChannels(channels);
@@ -77,6 +83,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     setActiveBaleApprovalToken(baleApprovalToken);
     setBaleApprovalExpired(false);
     setBaleApprovalConnectionIssue(false);
+    setIsVerifying(false);
     finishedRef.current = false;
     verificationInFlightRef.current = false;
     lastAttemptedCodeRef.current = '';
@@ -85,7 +92,15 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
       inputRefs.current[0]?.focus();
     }, 60);
     return () => clearTimeout(timer);
-  }, [open, simulated, channels, botUrl, baleApprovalToken]);
+  }, [
+    open,
+    simulated,
+    channels,
+    botUrl,
+    baleApprovalToken,
+    channel,
+    retryAfterSeconds,
+  ]);
 
   useEffect(() => {
     if (!open || !activeBaleApprovalToken) return;
@@ -229,6 +244,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
 
     lastAttemptedCodeRef.current = code;
     verificationInFlightRef.current = true;
+    setIsVerifying(true);
     setError(null);
     try {
       const result = await verifyOtpCode(phone, code);
@@ -247,13 +263,9 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
       );
     } finally {
       verificationInFlightRef.current = false;
+      setIsVerifying(false);
     }
   }, [digits, phone]);
-
-  useEffect(() => {
-    if (!open) return;
-    void verifyCompleteCode();
-  }, [open, verifyCompleteCode]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -262,6 +274,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
       setError('لطفاً هر ۶ رقم کد تأیید را وارد کنید.');
       return;
     }
+    lastAttemptedCodeRef.current = '';
     void verifyCompleteCode();
   };
 
@@ -308,6 +321,14 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     const result = await requestOtp(phone, channel);
     setIsResending(false);
     if (!result.ok) {
+      if (
+        typeof result.retryAfterSeconds === 'number' &&
+        result.retryAfterSeconds > 0
+      ) {
+        setError(null);
+        setSecondsLeft(result.retryAfterSeconds);
+        return;
+      }
       setError(result.message || 'ارسال دوباره کد انجام نشد.');
       return;
     }
@@ -317,7 +338,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     setBaleApprovalExpired(false);
     setBaleApprovalConnectionIssue(false);
     setIsSimulated(result.delivery === 'simulated');
-    setSecondsLeft(60);
+    setSecondsLeft(channel === 'bale' ? 15 : channel === 'sms' ? 60 : 60);
     setDigits(['', '', '', '', '', '']);
     verificationInFlightRef.current = false;
     lastAttemptedCodeRef.current = '';
@@ -475,7 +496,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
           <div className="mt-4 flex items-center justify-between text-xs text-status-gray">
             {secondsLeft > 0 ? (
               <span className="tabular-nums">
-                ارسال مجدد تا <bdi dir="ltr">{formatCountdown(secondsLeft)}</bdi>
+                ارسال مجدد تا <bdi dir="ltr">{formatCountdown(secondsLeft)}</bdi> دیگر
               </span>
             ) : (
               <button
@@ -497,6 +518,14 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
             </button>
           </div>
 
+          <button
+            type="submit"
+            disabled={isVerifying}
+            className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            <span>تأیید و ورود به داشبورد</span>
+          </button>
         </form>
       </div>
     </div>
