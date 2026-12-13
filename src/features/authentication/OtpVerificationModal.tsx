@@ -72,10 +72,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setDigits(['', '', '', '', '', '']);
-    setSecondsLeft(
-      retryAfterSeconds ??
-        (channel === 'bale' ? 15 : channel === 'sms' ? 60 : 60)
-    );
+    setSecondsLeft(retryAfterSeconds ?? 60);
     setError(null);
     setIsSimulated(simulated);
     setDeliveryChannels(channels);
@@ -345,7 +342,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     setBaleApprovalExpired(false);
     setBaleApprovalConnectionIssue(false);
     setIsSimulated(result.delivery === 'simulated');
-    setSecondsLeft(channel === 'bale' ? 15 : channel === 'sms' ? 60 : 60);
+    setSecondsLeft(60);
     setDigits(['', '', '', '', '', '']);
     verificationInFlightRef.current = false;
     lastAttemptedCodeRef.current = '';

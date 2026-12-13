@@ -13,7 +13,6 @@ import { getTsmsSettingsRepository, TsmsSettings } from './settings';
 const TSMS_SEND_URL = 'http://tsms.ir/url/tsmshttp.php';
 const OTP_LIFETIME_MS = 2 * 60 * 1000;
 const OTP_RESEND_DELAY_MS = 60 * 1000;
-const BALE_OTP_RESEND_DELAY_MS = 15 * 1000;
 const DEFAULT_OTP_WEBOTP_DOMAIN = 'masalname.ir';
 interface OtpChallenge {
   code: string;
@@ -317,11 +316,7 @@ export async function sendOtp(
   const challenge: OtpChallenge = {
     code,
     expiresAt: now + OTP_LIFETIME_MS,
-    nextSendAt:
-      now +
-      (channel === 'bale'
-        ? BALE_OTP_RESEND_DELAY_MS
-        : OTP_RESEND_DELAY_MS),
+    nextSendAt: now + OTP_RESEND_DELAY_MS,
     ...(baleApprovalToken ? { baleApprovalToken } : {}),
   };
   if (baleApprovalToken && chatId) {

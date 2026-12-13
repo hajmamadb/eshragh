@@ -158,6 +158,13 @@ async function run() {
     assert.equal(consumeBaleLoginApproval(approvalToken!).status, 'expired');
     const deliveredCode = approvalMessage.match(/\b(\d{6})\b/)?.[1];
     assert.ok(deliveredCode);
+    await assert.rejects(
+      () => sendOtp('09123456789', 'bale', undefined, () => linkedChatId),
+      (error: unknown) =>
+        error instanceof SmsServiceError &&
+        error.diagnosticCode === 'OTP_RESEND_TOO_SOON' &&
+        error.retryAfterSeconds === 60
+    );
     assert.equal(verifyOtp('09123456789', deliveredCode), true);
 
     Date.now = () => originalNow() + 61_000;
