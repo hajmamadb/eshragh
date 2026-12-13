@@ -288,7 +288,7 @@ jobs:
           HEALTHCHECK_URL="${BACKEND_HEALTHCHECK_URL%/}"
           for attempt in {1..12}; do
             response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL" || true)"
-            if printf '%s' "$response" | jq -e '.ok == true' >/dev/null; then
+            if printf '%s' "$response" | jq -e '.ok == true and .service == "role-documents"' >/dev/null; then
               echo "سلامت backend و endpoint ذخیره‌سازی خصوصی تأیید شد."
               exit 0
             fi
@@ -524,7 +524,7 @@ jobs:
             backend_response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL/api/role-documents/health" || true)"
             if printf '%s' "$response" | jq -e --arg version "$APP_VERSION" --arg buildId "$GITHUB_SHA" \
               '.version == $version and .buildId == $buildId' >/dev/null &&
-              printf '%s' "$backend_response" | jq -e '.ok == true' >/dev/null; then
+              printf '%s' "$backend_response" | jq -e '.ok == true and .service == "role-documents"' >/dev/null; then
               echo "نسخهٔ frontend و سلامت endpoint خصوصی backend تأیید شدند."
               exit 0
             fi

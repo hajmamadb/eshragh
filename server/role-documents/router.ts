@@ -127,7 +127,7 @@ export function createRoleDocumentsRouter(): express.Router {
 
   router.get('/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true });
+    res.json({ ok: true, service: 'role-documents' });
   });
 
   router.post('/session/logout', (req, res) => {
