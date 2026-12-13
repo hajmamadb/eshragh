@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -72,6 +72,29 @@ type RegisterStep = 1 | 2;
 export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
   const [activeTab, setActiveTab] = useState<AuthTab>('login');
   const [loginMode, setLoginMode] = useState<LoginMode>('password');
+  const [serverVersion, setServerVersion] = useState<string>(
+    typeof __APP_VERSION__ === 'undefined' ? 'development' : __APP_VERSION__
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/app-version', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json()) as { version?: unknown };
+        if (
+          !cancelled &&
+          typeof data.version === 'string' &&
+          /^mb_\d{3}\.\d{2}\.\d+$/.test(data.version)
+        ) {
+          setServerVersion(data.version);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Login form state
   const [loginNationality, setLoginNationality] = useState<Nationality>('iranian');
@@ -1333,6 +1356,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-status-green" />
                 <span>ذخیره‌سازی خودکار اطلاعات در دیتابیس سامانه فعال است.</span>
+              </div>
+              <div className="flex items-center justify-center border-t border-ui-border/70 pt-3">
+                <span className="text-[11px] text-status-gray">
+                  نسخهٔ{' '}
+                  <bdi dir="ltr" className="font-bold text-brand-primary tabular-nums">
+                    {serverVersion}
+                  </bdi>
+                </span>
               </div>
             </div>
           </div>

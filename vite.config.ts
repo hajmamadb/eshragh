@@ -4,12 +4,24 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(({ mode }) => {
-  const appVersion = fs
+export default defineConfig(({ command, mode }) => {
+  let appVersion = fs
     .readFileSync(path.resolve(__dirname, 'APP_VERSION'), 'utf8')
     .trim();
   if (!/^mb_\d{3}\.\d{2}\.\d+$/.test(appVersion)) {
     throw new Error('APP_VERSION must use the mb_000.00.0 format.');
+  }
+  if (command === 'build') {
+    const match = /^mb_(\d{3})\.(\d{2})\.(\d+)$/.exec(appVersion);
+    if (match) {
+      appVersion = `mb_${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
+      fs.writeFileSync(
+        path.resolve(__dirname, 'APP_VERSION'),
+        `${appVersion}\n`,
+        'utf8'
+      );
+      console.log(`APP_VERSION: ${appVersion}`);
+    }
   }
   const buildId =
     process.env.GITHUB_SHA ||
