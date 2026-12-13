@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { closeBaleSettingsRepository } from '../server/bale/settings';
+import { closeBaleLoginApprovalRepository } from '../server/sms/bale-login-approvals';
 import { closeTsmsSettingsRepository } from '../server/sms/settings';
 import {
   approveBaleLogin,
@@ -151,8 +152,10 @@ async function run() {
       approveBaleLogin(approvalToken!, linkedChatId, () => linkedChatId).accepted,
       true
     );
-    assert.equal(consumeBaleLoginApproval(approvalToken!), 'approved');
-    assert.equal(consumeBaleLoginApproval(approvalToken!), 'expired');
+    closeBaleLoginApprovalRepository();
+    assert.equal(consumeBaleLoginApproval(approvalToken!).status, 'approved');
+    closeBaleLoginApprovalRepository();
+    assert.equal(consumeBaleLoginApproval(approvalToken!).status, 'expired');
     const deliveredCode = approvalMessage.match(/\b(\d{6})\b/)?.[1];
     assert.ok(deliveredCode);
     assert.equal(verifyOtp('09123456789', deliveredCode), true);
@@ -166,7 +169,7 @@ async function run() {
     );
     Date.now = () => originalNow() + 182_000;
     assert.equal(
-      consumeBaleLoginApproval(expiredDelivery.baleApprovalToken || ''),
+      consumeBaleLoginApproval(expiredDelivery.baleApprovalToken || '').status,
       'expired'
     );
 
@@ -174,6 +177,7 @@ async function run() {
   } finally {
     globalThis.fetch = originalFetch;
     Date.now = originalNow;
+    closeBaleLoginApprovalRepository();
     closeBaleSettingsRepository();
     closeTsmsSettingsRepository();
     process.chdir(originalCwd);

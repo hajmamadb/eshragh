@@ -7,6 +7,7 @@ import {
   sendBaleMessage,
 } from '../bale/client';
 import { getBaleSettingsRepository, renderOtpMessage } from '../bale/settings';
+import { getBaleLoginApprovalRepository } from './bale-login-approvals';
 import { getTsmsSettingsRepository, TsmsSettings } from './settings';
 
 const TSMS_SEND_URL = 'http://tsms.ir/url/tsmshttp.php';
@@ -21,16 +22,7 @@ interface OtpChallenge {
   baleApprovalToken?: string;
 }
 
-interface BaleLoginApproval {
-  phone: string;
-  chatId: string;
-  expiresAt: number;
-  approved: boolean;
-  traceId?: string;
-}
-
 const otpChallenges = new Map<string, OtpChallenge>();
-const baleLoginApprovals = new Map<string, BaleLoginApproval>();
 
 export type SmsDelivery = 'sent' | 'simulated';
 export type OtpChannelPreference = 'both' | 'sms' | 'bale';
@@ -309,8 +301,9 @@ export async function sendOtp(
     );
   }
   if (previous?.baleApprovalToken) {
-    baleLoginApprovals.delete(previous.baleApprovalToken);
+    getBaleLoginApprovalRepository().delete(previous.baleApprovalToken);
   }
+  getBaleLoginApprovalRepository().deleteForPhone(phone);
 
   const code = String(randomInt(100_000, 1_000_000));
   const template = getBaleSettingsRepository().get().otpMessageTemplate;
@@ -331,9 +324,9 @@ export async function sendOtp(
         : OTP_RESEND_DELAY_MS),
     ...(baleApprovalToken ? { baleApprovalToken } : {}),
   };
-  otpChallenges.set(phone, challenge);
   if (baleApprovalToken && chatId) {
-    baleLoginApprovals.set(baleApprovalToken, {
+    getBaleLoginApprovalRepository().save({
+      token: baleApprovalToken,
       phone,
       chatId,
       expiresAt: challenge.expiresAt,
@@ -341,6 +334,7 @@ export async function sendOtp(
       ...(traceId ? { traceId } : {}),
     });
   }
+  otpChallenges.set(phone, challenge);
 
   let channels: OtpChannelResults;
   try {
@@ -357,14 +351,16 @@ export async function sendOtp(
     );
   } catch (error) {
     if (otpChallenges.get(phone) === challenge) otpChallenges.delete(phone);
-    if (baleApprovalToken) baleLoginApprovals.delete(baleApprovalToken);
+    if (baleApprovalToken) {
+      getBaleLoginApprovalRepository().delete(baleApprovalToken);
+    }
     throw error;
   }
 
   const deliveredBaleApproval =
     baleApprovalToken && channels.bale === 'sent' ? baleApprovalToken : undefined;
   if (baleApprovalToken && !deliveredBaleApproval) {
-    baleLoginApprovals.delete(baleApprovalToken);
+    getBaleLoginApprovalRepository().delete(baleApprovalToken);
     delete challenge.baleApprovalToken;
   }
   const delivery: SmsDelivery =
@@ -387,11 +383,12 @@ export function approveBaleLogin(
   chatId: string,
   getLinkedChatId: (phone: string) => string | null
 ): { accepted: boolean; traceId?: string } {
-  const approval = baleLoginApprovals.get(token);
+  const repository = getBaleLoginApprovalRepository();
+  const approval = repository.get(token);
   if (!approval) return { accepted: false };
   const trace = approval.traceId ? { traceId: approval.traceId } : {};
   if (approval.expiresAt <= Date.now()) {
-    baleLoginApprovals.delete(token);
+    repository.delete(token);
     return { accepted: false, ...trace };
   }
   if (
@@ -401,17 +398,10 @@ export function approveBaleLogin(
     return { accepted: false, ...trace };
   }
 
-  const challenge = otpChallenges.get(approval.phone);
-  if (
-    !challenge ||
-    challenge.expiresAt <= Date.now() ||
-    challenge.baleApprovalToken !== token
-  ) {
-    baleLoginApprovals.delete(token);
+  if (!repository.approve(token, Date.now())) {
     return { accepted: false, ...trace };
   }
 
-  approval.approved = true;
   return { accepted: true, ...trace };
 }
 
@@ -419,24 +409,7 @@ export function consumeBaleLoginApproval(token: string): {
   status: 'pending' | 'approved' | 'expired';
   phone?: string;
 } {
-  const approval = baleLoginApprovals.get(token);
-  if (!approval || approval.expiresAt <= Date.now()) {
-    if (approval) baleLoginApprovals.delete(token);
-    return { status: 'expired' };
-  }
-  if (!approval.approved) return { status: 'pending' };
-
-  const challenge = otpChallenges.get(approval.phone);
-  baleLoginApprovals.delete(token);
-  if (
-    !challenge ||
-    challenge.expiresAt <= Date.now() ||
-    challenge.baleApprovalToken !== token
-  ) {
-    return { status: 'expired' };
-  }
-  delete challenge.baleApprovalToken;
-  return { status: 'approved', phone: approval.phone };
+  return getBaleLoginApprovalRepository().consume(token, Date.now());
 }
 
 export function verifyOtp(phone: string, code: string): boolean {
@@ -448,7 +421,7 @@ export function verifyOtp(phone: string, code: string): boolean {
   if (challenge.code !== code) return false;
   otpChallenges.delete(phone);
   if (challenge.baleApprovalToken) {
-    baleLoginApprovals.delete(challenge.baleApprovalToken);
+    getBaleLoginApprovalRepository().delete(challenge.baleApprovalToken);
   }
   return true;
 }

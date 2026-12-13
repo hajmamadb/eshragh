@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import { createBaleRouter } from '../server/bale/router';
 import { closeBaleSettingsRepository } from '../server/bale/settings';
 import { EshraghCoreDatabase } from '../server/database/core';
+import { closeBaleLoginApprovalRepository } from '../server/sms/bale-login-approvals';
 import {
   consumeBaleLoginApproval,
   sendOtp,
@@ -46,6 +50,9 @@ async function run() {
   const originalToken = process.env.BALE_BOT_TOKEN;
   const originalSettingsPath = process.env.BALE_SETTINGS_DB_PATH;
   const originalFetch = globalThis.fetch;
+  const originalCwd = process.cwd();
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eshragh-bale-router-'));
+  process.chdir(tempDir);
   const sentMessages: Array<Record<string, unknown>> = [];
   const database = new EshraghCoreDatabase(':memory:');
   const webhookSecret = 'test-webhook-secret-12345678901234567890';
@@ -150,7 +157,8 @@ async function run() {
     );
     assert.equal(approved.statusCode, 200);
     assert.equal(sentMessages[sentMessages.length - 1].callback_query_id, 'approval-callback-id');
-    assert.equal(consumeBaleLoginApproval(approvalToken!), 'approved');
+    closeBaleLoginApprovalRepository();
+    assert.equal(consumeBaleLoginApproval(approvalToken!).status, 'approved');
     await postJson(address.port, `/api/bale/webhook/${webhookSecret}`, {
       update_id: 7,
       callback_query: {
@@ -179,8 +187,11 @@ async function run() {
       server.close((error) => (error ? reject(error) : resolve()));
     });
     globalThis.fetch = originalFetch;
+    closeBaleLoginApprovalRepository();
     closeBaleSettingsRepository();
     closeTsmsSettingsRepository();
+    process.chdir(originalCwd);
+    fs.rmSync(tempDir, { recursive: true, force: true });
     if (originalSecret === undefined) delete process.env.BALE_WEBHOOK_SECRET;
     else process.env.BALE_WEBHOOK_SECRET = originalSecret;
     if (originalToken === undefined) delete process.env.BALE_BOT_TOKEN;
