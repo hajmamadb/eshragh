@@ -267,6 +267,13 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     }
   }, [digits, phone]);
 
+  useEffect(() => {
+    if (!open) return;
+    if (digits.join('').length === 6) {
+      void verifyCompleteCode();
+    }
+  }, [open, digits, verifyCompleteCode]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const code = digits.join('');
