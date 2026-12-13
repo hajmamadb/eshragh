@@ -713,6 +713,7 @@ export interface SaveSkillEvaluationPayload {
   activityTitle?: string;
   grade: SkillEvaluationGrade;
   scorePercent?: number | null;
+  rubricVersion?: SkillEvaluationRecord['rubricVersion'];
   criteriaScores?: SkillEvaluationCriteriaScores;
   evaluatorNote?: string;
   evaluatedBy?: string;

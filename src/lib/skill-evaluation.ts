@@ -3,6 +3,7 @@ import type {
   SkillEvaluationGrade,
   SkillEvaluationLifecycleStatus,
   SkillEvaluationRecord,
+  SkillEvaluationRubricVersion,
   SkillEvaluationStore,
 } from '../types/admin';
 import type { ProfileActivityCard } from '../types/activity';
@@ -12,46 +13,67 @@ export const SKILL_CRITERIA_DEFINITIONS: Array<{
   key: keyof SkillEvaluationCriteriaScores;
   label: string;
   shortLabel: string;
+  maxPoints: number;
   hint: string;
 }> = [
   {
     key: 'quantity',
     label: '۱- کمیت',
     shortLabel: 'کمیت',
+    maxPoints: 25,
     hint: 'در نظر گرفتن مؤلفه‌های کمی در هر اثر، فعالیت، تولیدات، تعداد خروجی‌ها و استمرار انتشار',
   },
   {
     key: 'quality',
     label: '۲- کیفیت',
     shortLabel: 'کیفیت',
+    maxPoints: 15,
     hint: 'امتیاز مرتبط با مهارت و تکنیک‌های مهارتی در هر اثر، فعالیت و تولیدات ارائه‌شده',
   },
   {
     key: 'content',
     label: '۳- محتوا',
     shortLabel: 'محتوا',
+    maxPoints: 30,
     hint: 'ارتباط با تبلیغ دینی، اصالت پیام و موضوعات دینی و فرهنگی',
   },
   {
     key: 'environment',
     label: '۴- محیط',
     shortLabel: 'محیط',
+    maxPoints: 30,
     hint: 'رعایت اقتضائات محیطی، رسانه، مخاطب و جامعه هدف',
   },
 ];
 
+export const CURRENT_SKILL_EVALUATION_RUBRIC_VERSION: SkillEvaluationRubricVersion = 2;
+
+const LEGACY_CRITERIA_MAX: SkillEvaluationCriteriaScores = {
+  quantity: 25,
+  quality: 25,
+  content: 25,
+  environment: 25,
+};
+
+const CURRENT_CRITERIA_MAX: SkillEvaluationCriteriaScores = {
+  quantity: 25,
+  quality: 15,
+  content: 30,
+  environment: 30,
+};
+
 export const DEFAULT_SKILL_CRITERIA: SkillEvaluationCriteriaScores = {
   quantity: 18,
-  quality: 18,
-  content: 18,
-  environment: 17,
+  quality: 11,
+  content: 22,
+  environment: 19,
 };
 
 export const GRADE_DEFAULT_CRITERIA: Record<'A' | 'B' | 'C' | 'D', SkillEvaluationCriteriaScores> = {
-  A: { quantity: 23, quality: 23, content: 23, environment: 22 },
-  B: { quantity: 19, quality: 19, content: 19, environment: 19 },
-  C: { quantity: 15, quality: 15, content: 15, environment: 14 },
-  D: { quantity: 8, quality: 8, content: 8, environment: 7 },
+  A: { quantity: 23, quality: 14, content: 28, environment: 25 },
+  B: { quantity: 19, quality: 11, content: 22, environment: 18 },
+  C: { quantity: 15, quality: 9, content: 16, environment: 10 },
+  D: { quantity: 7, quality: 4, content: 8, environment: 6 },
 };
 
 /**
@@ -59,44 +81,56 @@ export const GRADE_DEFAULT_CRITERIA: Record<'A' | 'B' | 'C' | 'D', SkillEvaluati
  * quantity (کمیت), quality (کیفیت), content (محتوا), environment (محیط).
  */
 export function normalizeSkillCriteria(
-  raw?: Record<string, unknown> | null
+  raw?: Record<string, unknown> | null,
+  rubricVersion: SkillEvaluationRubricVersion = 1
 ): SkillEvaluationCriteriaScores {
   if (!raw || typeof raw !== 'object') {
     return { quantity: 0, quality: 0, content: 0, environment: 0 };
   }
+  const maxima =
+    rubricVersion === CURRENT_SKILL_EVALUATION_RUBRIC_VERSION
+      ? CURRENT_CRITERIA_MAX
+      : LEGACY_CRITERIA_MAX;
   const clamp = (val: unknown) => {
     const n = Number(val);
     if (!Number.isFinite(n)) return 0;
-    return Math.max(0, Math.min(25, Math.round(n)));
+    return Math.max(0, Math.round(n));
   };
+  const clampCriterion = (key: keyof SkillEvaluationCriteriaScores, value: unknown) =>
+    Math.min(maxima[key], clamp(value));
 
   const hasNewKeys =
     'quantity' in raw || 'quality' in raw || 'content' in raw || 'environment' in raw;
 
   if (hasNewKeys) {
     return {
-      quantity: clamp(raw.quantity),
-      quality: clamp(raw.quality),
-      content: clamp(raw.content),
-      environment: clamp(raw.environment),
+      quantity: clampCriterion('quantity', raw.quantity),
+      quality: clampCriterion('quality', raw.quality),
+      content: clampCriterion('content', raw.content),
+      environment: clampCriterion('environment', raw.environment),
     };
   }
 
   // Backward compatibility mapping from earlier field names
   return {
-    quantity: clamp(raw.consistency),
-    quality: clamp(raw.outputQuality),
-    content: clamp(raw.evidenceDepth),
-    environment: clamp(raw.audienceImpact),
+    quantity: clampCriterion('quantity', raw.consistency),
+    quality: clampCriterion('quality', raw.outputQuality),
+    content: clampCriterion('content', raw.evidenceDepth),
+    environment: clampCriterion('environment', raw.audienceImpact),
   };
 }
 
-export function computeTotalCriteriaScore(criteria: SkillEvaluationCriteriaScores): number {
-  return (
-    Math.max(0, Math.min(25, Math.round(criteria.quantity || 0))) +
-    Math.max(0, Math.min(25, Math.round(criteria.quality || 0))) +
-    Math.max(0, Math.min(25, Math.round(criteria.content || 0))) +
-    Math.max(0, Math.min(25, Math.round(criteria.environment || 0)))
+export function computeTotalCriteriaScore(
+  criteria: SkillEvaluationCriteriaScores,
+  rubricVersion: SkillEvaluationRubricVersion = CURRENT_SKILL_EVALUATION_RUBRIC_VERSION
+): number {
+  const maxima =
+    rubricVersion === CURRENT_SKILL_EVALUATION_RUBRIC_VERSION
+      ? CURRENT_CRITERIA_MAX
+      : LEGACY_CRITERIA_MAX;
+  return (Object.keys(maxima) as Array<keyof SkillEvaluationCriteriaScores>).reduce(
+    (total, key) => total + Math.max(0, Math.min(maxima[key], Math.round(criteria[key] || 0))),
+    0
   );
 }
 

@@ -1,6 +1,6 @@
 # استقرار production
 
-workflow پس از push به `main` ابتدا lint و build را در GitHub Actions اجرا می‌کند. استقرار frontend فقط وقتی فعال می‌شود که متغیر مخزن `DEPLOY_ENABLED` برابر `true` باشد. این workflow فقط artifact پوشهٔ `dist` را روی سرویس systemd موجود منتشر می‌کند؛ سرویس را restart نمی‌کند، چون برنامه فایل‌های frontend و `build-info.json` را در هر درخواست از همین مسیر می‌خواند.
+workflow پس از push به `main` ابتدا lint، آزمون‌های متمرکز و build را در GitHub Actions اجرا می‌کند. استقرار فقط وقتی فعال می‌شود که متغیر مخزن `DEPLOY_ENABLED` برابر `true` باشد. artifact فرانت‌اند روی سرویس systemd موجود منتشر می‌شود؛ در صورت تغییر فایل‌های runtime backend، فایل‌های backend نیز با پشتیبان‌گیری و restart کنترل‌شده منتشر می‌شوند.
 
 ## راه‌اندازی یک‌باره
 
@@ -9,16 +9,24 @@ workflow پس از push به `main` ابتدا lint و build را در GitHub Ac
    - `DEPLOY_SSH_KEY`: کلید خصوصی اختصاصی deploy.
    - `DEPLOY_KNOWN_HOSTS`: خط `known_hosts` سرور روی پورت SSH تنظیم‌شده. fingerprint را پیش از ثبت، از پنل معتبر میزبان تأیید کنید.
 3. این repository variables را تنظیم کنید: `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER` و `DEPLOY_APP_DIR`. `DEPLOY_APP_DIR` باید با `WorkingDirectory` سرویس systemd یکی باشد؛ مقدار فعلی `/home/bakhtiari/eshragh-masalname` است.
-4. سرویس `eshragh-masalname.service` باید فعال باشد، کاربرش با `DEPLOY_USER` یکی باشد و کاربر deploy اجازهٔ نوشتن در `dist` را داشته باشد. workflow نسخهٔ Node/pnpm سرور را تغییر نمی‌دهد.
+4. سرویس `eshragh-masalname.service` باید فعال باشد، `WorkingDirectory` آن با `DEPLOY_APP_DIR` و کاربرش با `DEPLOY_USER` یکی باشد. کاربر deploy باید در مسیر برنامه اجازهٔ نوشتن داشته باشد. workflow نسخهٔ Node/pnpm سرور را تغییر نمی‌دهد.
 5. مقدار `DEPLOY_ENABLED` را برای انتشار روی `true` بگذارید و پس از پایان انتشار، در صورت نخواستن deploy خودکار pushهای بعدی، آن را دوباره `false` کنید.
 
 ## محدوده و ایمنی استقرار
 
-Workflow پیش از deploy فعال بودن سرویس، مسیر `WorkingDirectory` و کاربر systemd را با تنظیمات مخزن تطبیق می‌دهد. artifact ابتدا در پوشهٔ موقت extract و اعتبارسنجی می‌شود، سپس `dist` قبلی برای rollback نگه‌داری و پوشهٔ جدید جایگزین می‌شود. `.env`، `data`، `node_modules` و کد server دست‌نخورده می‌مانند. پس از جابه‌جایی، endpoint `/api/app-version` باید نسخه و build ID مورد انتظار را اعلام کند؛ در غیر این صورت artifact قبلی بازگردانده می‌شود.
+Workflow پیش از deploy فعال بودن سرویس، مسیر `WorkingDirectory` و کاربر systemd را با تنظیمات مخزن تطبیق می‌دهد. artifact فرانت‌اند ابتدا در پوشهٔ موقت extract و اعتبارسنجی می‌شود، سپس `dist` قبلی برای rollback نگه‌داری و پوشهٔ جدید جایگزین می‌شود. در تغییر backend، workflow فقط `server.ts` و شاخه‌های runtime موردنیاز را با backup همان اجرا جایگزین می‌کند؛ پس از restart، endpoint سلامت backend بررسی می‌شود. اگر بررسی backend یا بررسی نهایی سایت شکست بخورد، نسخهٔ قبلی backend و frontend بازگردانده می‌شود. `.env`، `data`، `node_modules` و داده‌های آپلودی دست‌نخورده می‌مانند.
 
-این workflow فقط تغییرات frontend را منتشر می‌کند و در صورت تغییر `server.ts`، `server/` یا فایل‌های وابستگی server متوقف می‌شود. برای تغییرات backend باید workflow جداگانه‌ای طراحی و مجوز restart سرویس systemd به‌طور محدود و امن پیکربندی شود.
+برای deploy تغییرات backend، دسترسی sudo کاربر deploy را فقط برای بررسی وضعیت و restart همین سرویس محدود کنید. مسیر واقعی `systemctl` را با `command -v systemctl` بررسی کنید و در فایل sudoers (با `visudo`) فقط این دو فرمان را مجاز کنید؛ برای نصب معمول مسیر `/usr/bin/systemctl` است:
 
-نسخهٔ قابل نمایش در فایل `APP_VERSION` نگه‌داری می‌شود؛ برای هر انتشار، بخش آخر را یک واحد افزایش دهید (برای نمونه `mb_000.12.1` به `mb_000.12.2`). هر build شناسهٔ یکتای خود را در `build-info.json` و URL سرویس‌ورکر قرار می‌دهد تا مرورگر نسخهٔ جدید را تشخیص دهد. endpoint بدون cache در `/api/app-version` نسخهٔ build مستقرشده را اعلام می‌کند؛ PWA آن را هنگام بازشدن و هنگام بررسی‌های دوره‌ای با نسخهٔ داخل برنامه مقایسه می‌کند و در صورت تفاوت به کاربر اطلاع می‌دهد. برای کاربر در مرورگر، نسخهٔ سرور با عنوان «آمادهٔ نصب» نشان داده می‌شود و نسخهٔ جاری فقط برای PWA نصب‌شده نمایش داده می‌شود. سرویس‌ورکر جدید پس از نصب فعال می‌شود و صفحهٔ باز پس از گرفتن کنترل جدید، خودکار بارگذاری مجدد خواهد شد؛ برنامه نیز هنگام بازگشت به حالت فعال و هر ۱۵ دقیقه نسخه را بررسی می‌کند. این رفتار به HTTPS نیاز دارد؛ روی HTTP سرویس‌ورکر در مرورگرهای معمول فعال نمی‌شود.
+```sudoers
+deployuser ALL=(root) NOPASSWD: /usr/bin/systemctl is-active eshragh-masalname.service, /usr/bin/systemctl restart eshragh-masalname.service
+```
+
+`deployuser` را با مقدار `DEPLOY_USER` جایگزین کنید. از مجوزهایی مانند `NOPASSWD: ALL` استفاده نکنید. اگر این مجوزها یا متغیر `DEPLOY_ENABLED` تنظیم نشده‌اند، backend مستقر نمی‌شود. در صورت نیاز می‌توان نشانی endpoint سلامت backend را با repository variable اختیاری `DEPLOY_BACKEND_HEALTHCHECK_URL` تغییر داد؛ مقدار پیش‌فرض `https://masalname.ir/api/role-documents/health` است.
+
+فایل‌های خصوصی نقش/مهارت زیر `data/uploads/role-documents` خارج از `dist` ذخیره می‌شوند؛ این مسیر باید برای کاربر سرویس قابل نوشتن و در backup عملیاتی سرور لحاظ شود. دسترسی بازبین به دانلود فایل‌ها فقط زمانی فعال است که `TSMS_ADMIN_TOKEN` روی backend تنظیم شده باشد و درخواست با همان توکن احراز شود. مالک فایل با نشست OTP سروری احراز می‌شود. نبودن توکن بازبین به‌صورت fail-closed عمل می‌کند.
+
+نسخهٔ قابل نمایش در فایل `APP_VERSION` نگه‌داری می‌شود؛ برای هر انتشار، بخش آخر را یک واحد افزایش دهید (برای نمونه `mb_000.12.1` به `mb_000.12.2`). هر build شناسهٔ یکتای خود را در `build-info.json` و URL سرویس‌ورکر قرار می‌دهد تا مرورگر نسخهٔ جدید را تشخیص دهد. endpoint بدون cache در `/api/app-version` نسخهٔ build مستقرشده را اعلام می‌کند؛ PWA آن را هنگام بازشدن و هنگام بررسی‌های دوره‌ای با نسخهٔ داخل برنامه مقایسه می‌کند و در صورت تفاوت به کاربر اطلاع می‌دهد. endpoint `/api/role-documents/health` نیز در deploy برای بررسی سلامت runtime backend استفاده می‌شود. برای کاربر در مرورگر، نسخهٔ سرور با عنوان «آمادهٔ نصب» نشان داده می‌شود و نسخهٔ جاری فقط برای PWA نصب‌شده نمایش داده می‌شود. سرویس‌ورکر جدید پس از نصب فعال می‌شود و صفحهٔ باز پس از گرفتن کنترل جدید، خودکار بارگذاری مجدد خواهد شد؛ برنامه نیز هنگام بازگشت به حالت فعال و هر ۱۵ دقیقه نسخه را بررسی می‌کند. این رفتار به HTTPS نیاز دارد؛ روی HTTP سرویس‌ورکر در مرورگرهای معمول فعال نمی‌شود.
 
 ## لاگ تشخیصی ورود و PWA
 

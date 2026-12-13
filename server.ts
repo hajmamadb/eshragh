@@ -31,6 +31,8 @@ import { createGamificationRouter } from './server/gamification/router';
 import { getRoleSkillsRepository } from './server/role-skills/database';
 import { createRoleSkillsRouter } from './server/role-skills/router';
 import { createStateRouter } from './server/state/router';
+import { createRoleDocumentsRouter } from './server/role-documents/router';
+import { issueOtpVerifiedSession } from './server/auth-sessions';
 import { createTsmsAdminRouter } from './server/sms/router';
 import { getBaleBotUrl } from './server/bale/client';
 import {
@@ -104,6 +106,7 @@ app.use('/api/catalog', createCatalogRouter());
 app.use('/api/feedback', createFeedbackRouter());
 app.use('/api/gamification', createGamificationRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());
+app.use('/api/role-documents', createRoleDocumentsRouter());
 app.use('/api/state', createStateRouter());
 app.use('/api/admin/bale', createBaleAdminRouter());
 app.use('/api/admin/tsms', createTsmsAdminRouter());
@@ -203,6 +206,7 @@ app.post('/api/auth/send-otp', async (req, res) => {
 });
 
 app.post('/api/auth/verify-otp', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const traceId = makeTraceId(req.get('x-diagnostic-id'));
   reportServerDiagnostic({
     traceId,
@@ -238,6 +242,7 @@ app.post('/api/auth/verify-otp', (req, res) => {
     event: 'server.otp.verify.succeeded',
     context: { route: '/api/auth/verify-otp' },
   });
+  issueOtpVerifiedSession(res, phone);
   res.json({ ok: true });
 });
 
@@ -249,8 +254,11 @@ app.post('/api/auth/bale-approval/status', (req, res) => {
     return;
   }
 
-  const status = consumeBaleLoginApproval(token);
-  res.json({ ok: true, status });
+  const approval = consumeBaleLoginApproval(token);
+  if (approval.status === 'approved' && approval.phone) {
+    issueOtpVerifiedSession(res, approval.phone);
+  }
+  res.json({ ok: true, status: approval.status });
 });
 
 const PORT = Number(process.env.PORT) || 6500;

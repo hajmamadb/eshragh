@@ -78,12 +78,32 @@ export const ActivityRegistrationPage: React.FC<ActivityRegistrationPageProps> =
     onPublishedProfileCard?.();
   };
 
-  const handleRemoveProfileCard = (cardId: string) => {
+  const handleArchiveProfileCard = (cardId: string) => {
+    const card = activity.profileCards.find((candidate) => candidate.id === cardId);
+    if (!card || card.archivedAt) return;
+    if (!window.confirm(`کارت «${card.title}» به بایگانی منتقل شود؟ سابقهٔ ارزیابی آن حفظ می‌شود.`)) {
+      return;
+    }
+    const now = new Date().toISOString();
     onChangeActivity({
       ...activity,
-      profileCards: activity.profileCards.filter((c) => c.id !== cardId),
+      profileCards: activity.profileCards.map((candidate) =>
+        candidate.id === cardId ? { ...candidate, archivedAt: now, updatedAt: now } : candidate
+      ),
     });
-    onNotify('info', 'کارت فعالیت از پروفایل حذف شد');
+    onNotify('info', 'کارت فعالیت بایگانی شد', 'کارت و سابقهٔ ارزیابی آن حذف نشده و قابل بازیابی است.');
+  };
+
+  const handleRestoreProfileCard = (cardId: string) => {
+    const now = new Date().toISOString();
+    onChangeActivity({
+      ...activity,
+      profileCards: activity.profileCards.map((candidate) => {
+        if (candidate.id !== cardId) return candidate;
+        return { ...candidate, archivedAt: undefined, updatedAt: now };
+      }),
+    });
+    onNotify('success', 'کارت فعالیت از بایگانی بازیابی شد');
   };
 
   const handleApplyEnvironmentMetrics = (
@@ -131,7 +151,8 @@ export const ActivityRegistrationPage: React.FC<ActivityRegistrationPageProps> =
           onOpenMetricsDetector={(cardId, environmentId) =>
             setMetricsTarget({ cardId, environmentId })
           }
-          onRemoveCard={handleRemoveProfileCard}
+          onArchiveCard={handleArchiveProfileCard}
+          onRestoreCard={handleRestoreProfileCard}
         />
       )}
 

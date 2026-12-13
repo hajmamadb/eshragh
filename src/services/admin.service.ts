@@ -393,6 +393,7 @@ function buildLiveUserDossier(
           aiReasoning: verdict?.reasoning || card.aiReasoning || card.summary,
           documentName:
             verdict?.submittedDocumentName || cardAttachments[0]?.name,
+          documentId: verdict?.submittedDocumentId,
           documentUrl:
             verdict?.submittedDocumentUrl || card.environments?.[0]?.url,
           url: card.environments?.[0]?.url,
@@ -455,6 +456,7 @@ function buildLiveUserDossier(
           aiReasoning: verdict?.reasoning || card.aiReasoning || card.summary,
           documentName:
             verdict?.submittedDocumentName || cardAttachments[0]?.name,
+          documentId: verdict?.submittedDocumentId,
           documentUrl:
             verdict?.submittedDocumentUrl || card.environments?.[0]?.url,
           url: card.environments?.[0]?.url,

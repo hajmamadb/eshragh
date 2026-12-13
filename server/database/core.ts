@@ -19,6 +19,8 @@ import { databaseName, openDatabase } from './unified';
 import { APP_PAGES_CATALOG, AppPageDefinition } from '../../src/lib/routes';
 import {
   calculateSkillValidityFormula,
+  computeTotalCriteriaScore,
+  CURRENT_SKILL_EVALUATION_RUBRIC_VERSION,
   normalizeSkillCriteria,
   setSkillValidityFormulaConfig,
 } from '../../src/lib/skill-evaluation';
@@ -121,6 +123,23 @@ export interface AccountStatePatch {
   followUpAnswers?: Record<string, unknown> | null;
   activityDraft?: Record<string, unknown> | null;
   clearDomains?: string[];
+}
+
+export interface RoleDocumentFileRecord {
+  id: string;
+  ownerPhone: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  cardId: string;
+  verdictId: string;
+  createdAt: string;
+}
+
+export class RoleDocumentQuotaExceeded extends Error {
+  constructor() {
+    super('سهمیهٔ ذخیره‌سازی مستندات این حساب تکمیل شده است.');
+  }
 }
 
 export class EshraghCoreDatabase {
@@ -340,6 +359,28 @@ export class EshraghCoreDatabase {
       CREATE INDEX IF NOT EXISTS idx_user_accounts_user_id
         ON user_accounts_state (user_id);
 
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token_hash TEXT PRIMARY KEY,
+        phone TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry
+        ON auth_sessions (expires_at);
+
+      CREATE TABLE IF NOT EXISTS role_document_files (
+        id TEXT PRIMARY KEY,
+        owner_phone TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        card_id TEXT NOT NULL,
+        verdict_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_role_document_owner
+        ON role_document_files (owner_phone, created_at);
+
       CREATE TABLE IF NOT EXISTS admin_reviews_store (
         item_id TEXT PRIMARY KEY,
         status TEXT NOT NULL DEFAULT 'pending',
@@ -358,6 +399,7 @@ export class EshraghCoreDatabase {
         activity_title TEXT NOT NULL DEFAULT '',
         grade TEXT NOT NULL DEFAULT 'pending',
         score_percent INTEGER,
+        rubric_version INTEGER NOT NULL DEFAULT 1,
         criteria_scores_json TEXT NOT NULL DEFAULT '{}',
         evaluator_note TEXT NOT NULL DEFAULT '',
         evaluated_by TEXT NOT NULL DEFAULT 'ارزیاب سامانه',
@@ -1174,6 +1216,105 @@ export class EshraghCoreDatabase {
     return this.rowToAccountBundle(row);
   }
 
+  public createAuthSession(
+    tokenHash: string,
+    phone: string,
+    createdAt: string,
+    expiresAt: string
+  ): void {
+    this.db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(createdAt);
+    this.db
+      .prepare(
+        `INSERT INTO auth_sessions (token_hash, phone, created_at, expires_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(tokenHash, phone, createdAt, expiresAt);
+  }
+
+  public getAuthSession(
+    tokenHash: string,
+    now = new Date().toISOString()
+  ): { phone: string } | null {
+    const row = this.db
+      .prepare('SELECT phone FROM auth_sessions WHERE token_hash = ? AND expires_at > ?')
+      .get(tokenHash, now) as { phone?: unknown } | undefined;
+    return row && typeof row.phone === 'string' ? { phone: row.phone } : null;
+  }
+
+  public deleteAuthSession(tokenHash: string): void {
+    this.db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  public saveRoleDocument(
+    record: RoleDocumentFileRecord,
+    limits: { excludingId?: string; maxCount: number; maxBytes: number }
+  ): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const usage = this.db
+        .prepare(
+          `SELECT COUNT(*) AS count, COALESCE(SUM(byte_size), 0) AS byte_size
+           FROM role_document_files
+           WHERE owner_phone = ? AND id != ?`
+        )
+        .get(record.ownerPhone, limits.excludingId || '') as {
+          count?: unknown;
+          byte_size?: unknown;
+        };
+      if (
+        Number(usage.count || 0) >= limits.maxCount ||
+        Number(usage.byte_size || 0) + record.byteSize > limits.maxBytes
+      ) {
+        throw new RoleDocumentQuotaExceeded();
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO role_document_files (
+            id, owner_phone, file_name, mime_type, byte_size, card_id, verdict_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          record.id,
+          record.ownerPhone,
+          record.fileName,
+          record.mimeType,
+          record.byteSize,
+          record.cardId,
+          record.verdictId,
+          record.createdAt
+        );
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  public getRoleDocument(id: string): RoleDocumentFileRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM role_document_files WHERE id = ?')
+      .get(id) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id || ''),
+      ownerPhone: String(row.owner_phone || ''),
+      fileName: String(row.file_name || ''),
+      mimeType: String(row.mime_type || ''),
+      byteSize: Number(row.byte_size || 0),
+      cardId: String(row.card_id || ''),
+      verdictId: String(row.verdict_id || ''),
+      createdAt: String(row.created_at || ''),
+    };
+  }
+
+  public deleteRoleDocument(id: string, ownerPhone: string): boolean {
+    const result = this.db
+      .prepare('DELETE FROM role_document_files WHERE id = ? AND owner_phone = ?')
+      .run(id, ownerPhone);
+    return Number(result.changes || 0) > 0;
+  }
+
   public upsertAccountState(scopeKey: string, patch: AccountStatePatch): AccountStateBundle {
     const cleanScope = canonicalScope(scopeKey);
     if (!cleanScope || cleanScope === 'guest') {
@@ -1534,6 +1675,7 @@ export class EshraghCoreDatabase {
 
     const migrations: Array<[string, string]> = [
       ['card_id', "TEXT NOT NULL DEFAULT ''"],
+      ['rubric_version', 'INTEGER NOT NULL DEFAULT 1'],
       ['validity_days', 'INTEGER NOT NULL DEFAULT 0'],
       ['reminder_days_before', 'INTEGER NOT NULL DEFAULT 7'],
       ['valid_until', "TEXT NOT NULL DEFAULT ''"],
@@ -1810,8 +1952,10 @@ export class EshraghCoreDatabase {
     const grade = String(r.grade || 'pending') as 'A' | 'B' | 'C' | 'D' | 'pending';
     const scorePercent =
       r.score_percent !== null && r.score_percent !== undefined ? Number(r.score_percent) : null;
+    const rubricVersion =
+      Number(r.rubric_version) === CURRENT_SKILL_EVALUATION_RUBRIC_VERSION ? 2 : 1;
     const rawCriteria = this.safeJsonParse<Record<string, unknown>>(r.criteria_scores_json);
-    const criteriaScores = normalizeSkillCriteria(rawCriteria);
+    const criteriaScores = normalizeSkillCriteria(rawCriteria, rubricVersion);
     const formula = calculateSkillValidityFormula(grade, scorePercent);
     const validityDays =
       Number(r.validity_days || 0) > 0 ? Number(r.validity_days) : formula.validityDays;
@@ -1850,6 +1994,7 @@ export class EshraghCoreDatabase {
       activityTitle: String(r.activity_title || ''),
       grade,
       scorePercent,
+      rubricVersion,
       criteriaScores,
       evaluatorNote: String(r.evaluator_note || ''),
       evaluatedBy: String(r.evaluated_by || 'ارزیاب سامانه'),
@@ -1894,6 +2039,7 @@ export class EshraghCoreDatabase {
       activityTitle?: string;
       grade: string;
       scorePercent?: number | null;
+      rubricVersion?: 1 | 2;
       criteriaScores?: Record<string, number>;
       evaluatorNote?: string;
       evaluatedBy?: string;
@@ -1910,9 +2056,10 @@ export class EshraghCoreDatabase {
       | 'C'
       | 'D'
       | 'pending';
-    const criteria = normalizeSkillCriteria(payload.criteriaScores);
-    const computedScore =
-      criteria.quantity + criteria.quality + criteria.content + criteria.environment;
+    const rubricVersion =
+      payload.rubricVersion === 1 ? 1 : CURRENT_SKILL_EVALUATION_RUBRIC_VERSION;
+    const criteria = normalizeSkillCriteria(payload.criteriaScores, rubricVersion);
+    const computedScore = computeTotalCriteriaScore(criteria, rubricVersion);
     const scorePercent =
       typeof payload.scorePercent === 'number' && Number.isFinite(payload.scorePercent)
         ? Math.max(0, Math.min(100, Math.round(payload.scorePercent)))
@@ -1934,6 +2081,8 @@ export class EshraghCoreDatabase {
     const prevHistory = existingRow
       ? this.safeJsonParse<Array<Record<string, unknown>>>(existingRow.history_json) || []
       : [];
+    const previousRubricVersion =
+      Number(existingRow?.rubric_version) === CURRENT_SKILL_EVALUATION_RUBRIC_VERSION ? 2 : 1;
 
     const gradeLabelFa =
       grade === 'A'
@@ -1963,6 +2112,27 @@ export class EshraghCoreDatabase {
       fromGrade: prevGrade,
       toGrade: grade,
       scorePercent,
+      rubricVersion,
+      criteriaScores: criteria,
+      ...(existingRow
+        ? {
+            previousEvaluation: {
+              rubricVersion: previousRubricVersion,
+              grade: prevGrade as 'A' | 'B' | 'C' | 'D' | 'pending',
+              scorePercent:
+                existingRow.score_percent !== null && existingRow.score_percent !== undefined
+                  ? Number(existingRow.score_percent)
+                  : null,
+              criteriaScores: normalizeSkillCriteria(
+                this.safeJsonParse<Record<string, unknown>>(existingRow.criteria_scores_json),
+                previousRubricVersion
+              ),
+              evaluatorNote: String(existingRow.evaluator_note || ''),
+              evaluatedBy: String(existingRow.evaluated_by || ''),
+              evaluatedAt: String(existingRow.evaluated_at || ''),
+            },
+          }
+        : {}),
       note:
         evaluatorNote ||
         (validityDays > 0
@@ -1987,12 +2157,12 @@ export class EshraghCoreDatabase {
         .prepare(
           `INSERT INTO skill_evaluations_store (
             item_id, card_id, user_id, user_phone, skill_name, activity_title,
-            grade, score_percent, criteria_scores_json, evaluator_note,
+            grade, score_percent, rubric_version, criteria_scores_json, evaluator_note,
             evaluated_by, validity_days, reminder_days_before, valid_until, reminder_at,
             lifecycle_status, reminder_sent_at, reminder_response,
             renewal_count, last_renewed_at, continuation_note, closed_at,
             history_json, evaluated_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, '', '', '', ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, '', '', '', ?, ?, ?)
           ON CONFLICT(item_id) DO UPDATE SET
             card_id = CASE WHEN excluded.card_id != '' THEN excluded.card_id ELSE skill_evaluations_store.card_id END,
             user_id = CASE WHEN excluded.user_id != '' THEN excluded.user_id ELSE skill_evaluations_store.user_id END,
@@ -2001,6 +2171,7 @@ export class EshraghCoreDatabase {
             activity_title = CASE WHEN excluded.activity_title != '' THEN excluded.activity_title ELSE skill_evaluations_store.activity_title END,
             grade = excluded.grade,
             score_percent = excluded.score_percent,
+            rubric_version = excluded.rubric_version,
             criteria_scores_json = excluded.criteria_scores_json,
             evaluator_note = excluded.evaluator_note,
             evaluated_by = excluded.evaluated_by,
@@ -2025,6 +2196,7 @@ export class EshraghCoreDatabase {
           activityTitle,
           grade,
           scorePercent,
+          rubricVersion,
           JSON.stringify(criteria),
           evaluatorNote,
           evaluatedBy,

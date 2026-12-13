@@ -99,7 +99,8 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
     () =>
       officialEvaluation
         ? normalizeSkillCriteria(
-            officialEvaluation.criteriaScores as unknown as Record<string, unknown>
+            officialEvaluation.criteriaScores as unknown as Record<string, unknown>,
+            officialEvaluation.rubricVersion ?? 1
           )
         : null,
     [officialEvaluation]
@@ -301,7 +302,12 @@ export const RoleSkillDetailModal: React.FC<RoleSkillDetailModalProps> = ({
                           >
                             <span className="font-bold">{c.shortLabel}</span>
                             <span className="font-extrabold text-brand-primary tabular-nums">
-                              {toPersianDigits(officialCriteria[c.key])} / ۲۵
+                              {toPersianDigits(officialCriteria[c.key])} /{' '}
+                              {toPersianDigits(
+                                (officialEvaluation?.rubricVersion ?? 1) === 2
+                                  ? c.maxPoints
+                                  : 25
+                              )}
                             </span>
                           </div>
                         ))}

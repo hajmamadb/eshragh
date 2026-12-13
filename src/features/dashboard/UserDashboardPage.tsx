@@ -45,6 +45,11 @@ import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
 import { normalizeSafeHttpUrl, sanitizeDigitsOnly } from '../../lib/validation';
 import { detectChannelMetricsWithAi } from '../../services/activity.service';
 import {
+  deleteRoleDocument,
+  MAX_ROLE_DOCUMENT_BYTES,
+  uploadRoleDocument,
+} from '../../services/role-documents.service';
+import {
   ActivityEnvironmentItem,
   ActivityRecord,
   ChannelMetrics,
@@ -71,7 +76,10 @@ import {
   DashboardKpiDetailTab,
   DashboardKpiDetailView,
 } from './DashboardKpiDetailView';
-import { UserGamificationDashboard } from '../gamification/UserGamificationDashboard';
+import {
+  UserGamificationDashboard,
+  UserGamificationSummaryCard,
+} from '../gamification/UserGamificationDashboard';
 import { RoleQaPage } from '../activity-registration/RoleQaPage';
 import { InteractiveQaFocusRequest } from '../activity-registration/InteractiveRoleQaSection';
 
@@ -208,9 +216,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     cardId: string;
     verdictId: string;
   } | null>(null);
-  const [docFileName, setDocFileName] = useState('');
+  const [docFile, setDocFile] = useState<File | null>(null);
   const [docUrl, setDocUrl] = useState('');
   const [docNote, setDocNote] = useState('');
+  const [isSubmittingDoc, setIsSubmittingDoc] = useState(false);
   const docFileInputRef = useRef<HTMLInputElement | null>(null);
   const [dashboardView, setDashboardView] = useState<
     'overview' | 'gamification' | 'role-qa'
@@ -225,9 +234,14 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const activeProfileCards = useMemo(
+    () => activity.profileCards.filter((card) => !card.archivedAt),
+    [activity.profileCards]
+  );
+
   const flattenedEnvironments = useMemo<FlattenedEnvironment[]>(() => {
     const list: FlattenedEnvironment[] = [];
-    for (const card of activity.profileCards) {
+    for (const card of activeProfileCards) {
       const firstSocialId = card.environments.find((e) =>
         isSocialOrMessengerPlatform(e.platform)
       )?.id;
@@ -260,7 +274,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       }
     }
     return list;
-  }, [activity.profileCards]);
+  }, [activeProfileCards]);
 
   // Official Stage-1 verification decisions (SQLite) synced with the admin verification desk
   const synced = useSyncedVerification(user, activity);
@@ -300,7 +314,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       verdict: RoleSkillVerdict;
     }> = [];
 
-    for (const card of activity.profileCards) {
+    for (const card of activeProfileCards) {
       const cardRoles =
         card.detectedRoles && card.detectedRoles.length > 0
           ? card.detectedRoles
@@ -370,7 +384,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       allRequirements,
       docRequests,
     };
-  }, [activity.profileCards]);
+  }, [activeProfileCards]);
 
   // KPI & Verification counts
   const stats = useMemo(() => {
@@ -399,17 +413,17 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
 
   const activeVerifyCard = useMemo(() => {
     if (!verifyTarget) return null;
-    return activity.profileCards.find((c) => c.id === verifyTarget.cardId) || null;
-  }, [activity.profileCards, verifyTarget]);
+    return activeProfileCards.find((c) => c.id === verifyTarget.cardId) || null;
+  }, [activeProfileCards, verifyTarget]);
 
   const activeMetricsTarget = useMemo(() => {
     if (!metricsTarget) return null;
-    const card = activity.profileCards.find((c) => c.id === metricsTarget.cardId);
+    const card = activeProfileCards.find((c) => c.id === metricsTarget.cardId);
     if (!card) return null;
     const env = card.environments.find((e) => e.id === metricsTarget.environmentId);
     if (!env) return null;
     return { card, env };
-  }, [activity.profileCards, metricsTarget]);
+  }, [activeProfileCards, metricsTarget]);
 
   const handleEnvironmentVerified = (
     cardId: string,
@@ -560,15 +574,16 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
 
   const openDocumentSubmitModal = (cardId: string, verdict: RoleSkillVerdict) => {
     setDocTarget({ cardId, verdictId: verdict.id });
-    setDocFileName(verdict.submittedDocumentName || '');
+    setDocFile(null);
+    if (docFileInputRef.current) docFileInputRef.current.value = '';
     setDocUrl(verdict.submittedDocumentUrl || '');
     setDocNote(verdict.submittedDocumentNote || '');
   };
 
-  const handleSubmitRoleDocument = (e: React.FormEvent) => {
+  const handleSubmitRoleDocument = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeDocTarget) return;
-    if (!docFileName.trim() && !docUrl.trim()) {
+    if (!activeDocTarget || isSubmittingDoc) return;
+    if (!docFile && !docUrl.trim() && !activeDocTarget.verdict.submittedDocumentId) {
       onNotify(
         'error',
         'مستنداتی انتخاب نشده است',
@@ -577,43 +592,84 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       return;
     }
 
-    const now = new Date().toISOString();
-    const nextCards = activity.profileCards.map((card) => {
-      if (card.id !== activeDocTarget.cardId) return card;
-      return {
-        ...card,
-        updatedAt: now,
-        roleSkillVerdicts: (card.roleSkillVerdicts || []).map((v) =>
-          v.id === activeDocTarget.verdict.id
-            ? {
-                ...v,
-                documentSubmitted: true,
-                submittedDocumentName: docFileName.trim() || undefined,
-                submittedDocumentUrl: docUrl.trim() || undefined,
-                submittedDocumentNote: docNote.trim() || undefined,
-                submittedAt: now,
-              }
-            : v
-        ),
-      };
-    });
+    setIsSubmittingDoc(true);
+    try {
+      const previousDocumentId = activeDocTarget.verdict.submittedDocumentId || '';
+      const uploadedDocument = docFile
+        ? await uploadRoleDocument(
+            docFile,
+            activeDocTarget.cardId,
+            activeDocTarget.verdict.id,
+            previousDocumentId
+          )
+        : null;
+      const now = new Date().toISOString();
+      const nextDocumentId = uploadedDocument?.documentId || previousDocumentId || undefined;
+      const nextDocumentName =
+        uploadedDocument?.fileName ||
+        (nextDocumentId ? activeDocTarget.verdict.submittedDocumentName : undefined);
+      const nextCards = activity.profileCards.map((card) => {
+        if (card.id !== activeDocTarget.cardId) return card;
+        return {
+          ...card,
+          updatedAt: now,
+          roleSkillVerdicts: (card.roleSkillVerdicts || []).map((verdict) =>
+            verdict.id === activeDocTarget.verdict.id
+              ? {
+                  ...verdict,
+                  documentSubmitted: Boolean(nextDocumentId || docUrl.trim()),
+                  submittedDocumentId: nextDocumentId,
+                  submittedDocumentName: nextDocumentName,
+                  submittedDocumentUrl: docUrl.trim() || undefined,
+                  submittedDocumentNote: docNote.trim() || undefined,
+                  submittedAt: now,
+                }
+              : verdict
+          ),
+        };
+      });
 
-    onChangeActivity({
-      ...activity,
-      profileCards: nextCards,
-    });
-    const itemLabel =
-      activeDocTarget.verdict.itemType === 'role' ? 'نقش' : 'مهارت';
-    const itemName = activeDocTarget.verdict.name;
-    setDocTarget(null);
-    setDocFileName('');
-    setDocUrl('');
-    setDocNote('');
-    onNotify(
-      'success',
-      `مستندات احراز ${itemLabel} «${itemName}» ثبت شد`,
-      'مستندات ارسالی شما برای بررسی و احراز نهایی در سامانه ثبت گردید.'
-    );
+      onChangeActivity({
+        ...activity,
+        profileCards: nextCards,
+      });
+      const itemLabel =
+        activeDocTarget.verdict.itemType === 'role' ? 'نقش' : 'مهارت';
+      const itemName = activeDocTarget.verdict.name;
+      let cleanupWarning = '';
+      if (
+        uploadedDocument &&
+        previousDocumentId &&
+        previousDocumentId !== uploadedDocument.documentId
+      ) {
+        try {
+          await deleteRoleDocument(previousDocumentId);
+        } catch (error) {
+          cleanupWarning =
+            error instanceof Error ? error.message : 'پاک‌سازی مستند قبلی ناموفق بود.';
+        }
+      }
+
+      setDocTarget(null);
+      setDocFile(null);
+      setDocUrl('');
+      setDocNote('');
+      if (docFileInputRef.current) docFileInputRef.current.value = '';
+      onNotify(
+        cleanupWarning ? 'info' : 'success',
+        `مستندات احراز ${itemLabel} «${itemName}» ثبت شد`,
+        cleanupWarning ||
+          'فایل در فضای خصوصی ذخیره شد و مستندات برای بررسی و احراز نهایی ثبت گردید.'
+      );
+    } catch (error) {
+      onNotify(
+        'error',
+        'ثبت مستندات انجام نشد',
+        error instanceof Error ? error.message : 'خطای نامشخص هنگام ارسال مستند رخ داد.'
+      );
+    } finally {
+      setIsSubmittingDoc(false);
+    }
   };
 
   const uncertainRolesCount = rolesAndSkills.roles.filter(
@@ -720,7 +776,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       ) : (
         <>
       {/* First-Step Onboarding Activity Card: Visible until the user registers their first activity */}
-      {activity.profileCards.length === 0 && (
+      {activeProfileCards.length === 0 && (
         <FirstStepActivityCard
           user={user}
           onStartActivity={onStartActivityFromDraft}
@@ -818,6 +874,14 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           </div>
         </button>
       </section>
+
+      <UserGamificationSummaryCard
+        user={user}
+        onOpen={() => {
+          setDashboardView('gamification');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
 
       {/* Quick Tool Access: Interactive Role & Specialty Q&A */}
       <button
@@ -1405,7 +1469,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                     <div className="font-bold text-brand-primary">مجموع مهارت‌های ثبت‌شده</div>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {rolesAndSkills.allSkills.map((sk) => {
-                        const ownerCard = activity.profileCards.find((c) =>
+                        const ownerCard = activeProfileCards.find((c) =>
                           (c.detectedSkills || []).includes(sk)
                         );
                         const skillStatus = synced.getStatus('skills', sk, ownerCard?.id);
@@ -1864,7 +1928,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           aria-labelledby="role-doc-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-brand-primary/50 p-4 backdrop-blur-[2px]"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setDocTarget(null);
+            if (e.target === e.currentTarget && !isSubmittingDoc) setDocTarget(null);
           }}
         >
           <div className="motion-modal max-h-[85dvh] w-full max-w-[418px] overflow-y-auto rounded-[20px] border border-ui-border bg-brand-surface shadow-2xl">
@@ -1883,6 +1947,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
               <button
                 type="button"
                 onClick={() => setDocTarget(null)}
+                disabled={isSubmittingDoc}
                 aria-label="بستن"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] text-status-gray hover:bg-ui-subtle"
               >
@@ -1907,28 +1972,62 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-brand-primary">
-                  پیوست فایل مستند (تصویر، PDF، ویدئو، صوت یا ارائه)
+                  پیوست فایل مستند (PDF یا تصویر)
                 </label>
                 <input
                   ref={docFileInputRef}
                   type="file"
-                  accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.ppt,.pptx"
+                  accept="application/pdf,image/png,image/jpeg,image/webp"
+                  disabled={isSubmittingDoc}
                   onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) setDocFileName(f.name);
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (
+                      !['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(
+                        file.type
+                      )
+                    ) {
+                      setDocFile(null);
+                      e.target.value = '';
+                      onNotify(
+                        'error',
+                        'نوع فایل پشتیبانی نمی‌شود',
+                        'فقط PDF و تصویر PNG، JPEG یا WebP پذیرفته می‌شود.'
+                      );
+                      return;
+                    }
+                    if (file.size === 0 || file.size > MAX_ROLE_DOCUMENT_BYTES) {
+                      setDocFile(null);
+                      e.target.value = '';
+                      onNotify(
+                        'error',
+                        'اندازهٔ فایل نامعتبر است',
+                        'اندازهٔ فایل باید بیشتر از صفر و حداکثر ۱۰ مگابایت باشد.'
+                      );
+                      return;
+                    }
+                    setDocFile(file);
                   }}
                   className="sr-only"
                 />
                 <button
                   type="button"
                   onClick={() => docFileInputRef.current?.click()}
+                  disabled={isSubmittingDoc}
                   className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] border border-dashed border-brand-primary/40 bg-ui-subtle px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors duration-200"
                 >
                   <FileUp className="h-4 w-4 text-brand-tertiary" />
                   <span className="truncate">
-                    {docFileName ? `فایل انتخاب‌شده: ${docFileName}` : 'انتخاب فایل مستند از دستگاه'}
+                    {docFile
+                      ? `فایل جدید: ${docFile.name}`
+                      : activeDocTarget.verdict.submittedDocumentId
+                        ? `مستند ثبت‌شده: ${activeDocTarget.verdict.submittedDocumentName || 'فایل خصوصی'}`
+                        : 'انتخاب فایل مستند از دستگاه'}
                   </span>
                 </button>
+                <p className="text-[10px] leading-5 text-status-gray">
+                  حداکثر ۱۰ مگابایت؛ فایل پس از ورود پیامکی در فضای خصوصی ذخیره می‌شود.
+                </p>
               </div>
 
               <div className="space-y-1.5">
@@ -1942,6 +2041,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   id="role-doc-url"
                   type="url"
                   dir="ltr"
+                  disabled={isSubmittingDoc}
                   value={docUrl}
                   onChange={(e) => setDocUrl(e.target.value)}
                   placeholder="https://..."
@@ -1959,6 +2059,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                 <textarea
                   id="role-doc-note"
                   rows={2}
+                  maxLength={500}
+                  disabled={isSubmittingDoc}
                   value={docNote}
                   onChange={(e) => setDocNote(e.target.value)}
                   placeholder="توضیح مختصر درباره نقش شما در این مستند..."
@@ -1968,10 +2070,11 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
 
               <button
                 type="submit"
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
+                disabled={isSubmittingDoc}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface disabled:cursor-wait disabled:opacity-60"
               >
-                <Send className="h-4 w-4" />
-                <span>ثبت و ارسال مستندات احراز</span>
+                {isSubmittingDoc ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                <span>{isSubmittingDoc ? 'در حال بارگذاری امن…' : 'ثبت و ارسال مستندات احراز'}</span>
               </button>
             </form>
           </div>

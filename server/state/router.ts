@@ -208,6 +208,7 @@ export function createStateRouter(): express.Router {
         activityTitle?: string;
         grade?: string;
         scorePercent?: number | null;
+        rubricVersion?: 1 | 2;
         criteriaScores?: Record<string, number>;
         evaluatorNote?: string;
         evaluatedBy?: string;

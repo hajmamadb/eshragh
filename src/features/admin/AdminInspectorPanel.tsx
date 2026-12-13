@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   FileAudio,
   FileText,
@@ -30,6 +31,7 @@ import {
   getAdminStageLabel,
   getQuickNoteTemplates,
 } from '../../services/admin.service';
+import { downloadRoleDocument } from '../../services/role-documents.service';
 import {
   AdminVerificationItem,
   AdminVerificationStatus,
@@ -92,6 +94,8 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
   const [draftStatus, setDraftStatus] = useState<AdminVerificationStatus>('pending');
   const [noteInput, setNoteInput] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [isDownloadingDocument, setIsDownloadingDocument] = useState(false);
+  const [documentDownloadError, setDocumentDownloadError] = useState('');
   const [lightboxImage, setLightboxImage] = useState<{
     src: string;
     title: string;
@@ -103,6 +107,7 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
     setDraftStatus(item.status);
     setNoteInput(item.latestNote || '');
     setCopiedCode(null);
+    setDocumentDownloadError('');
   }, [item?.id, item?.status, item?.latestNote]);
 
   if (!item) {
@@ -138,6 +143,7 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
     relatedAttachments.length > 0 ||
     relatedSamples.length > 0 ||
     Boolean(item.evidence.documentName) ||
+    Boolean(item.evidence.documentId) ||
     Boolean(item.evidence.url);
 
   const handleCopyCode = async (code: string) => {
@@ -153,6 +159,24 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveDecision(item.id, draftStatus, noteInput.trim());
+  };
+
+  const handleDownloadDocument = async () => {
+    if (!item.evidence.documentId || isDownloadingDocument) return;
+    setIsDownloadingDocument(true);
+    setDocumentDownloadError('');
+    try {
+      await downloadRoleDocument(
+        item.evidence.documentId,
+        item.evidence.documentName || 'role-document'
+      );
+    } catch (error) {
+      setDocumentDownloadError(
+        error instanceof Error ? error.message : 'دریافت مستند امن انجام نشد.'
+      );
+    } finally {
+      setIsDownloadingDocument(false);
+    }
   };
 
   const verdictBadge =
@@ -637,16 +661,28 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
                 );
               })}
 
-              {item.evidence.documentName &&
-                !relatedAttachments.some((a) => a.name === item.evidence.documentName) && (
+              {(item.evidence.documentId ||
+                (item.evidence.documentName &&
+                  !relatedAttachments.some((a) => a.name === item.evidence.documentName))) && (
                   <div className="flex items-center justify-between gap-2 rounded-[10px] border border-ui-border bg-brand-surface p-2.5">
                     <div className="flex min-w-0 items-center gap-2">
                       <FileText className="h-4 w-4 shrink-0 text-brand-tertiary" />
                       <span className="font-bold text-brand-primary truncate">
-                        {item.evidence.documentName}
+                        {item.evidence.documentName || 'مستند خصوصی'}
                       </span>
                     </div>
-                    {item.evidence.documentUrl && (
+                    {item.evidence.documentId && (
+                      <button
+                        type="button"
+                        disabled={isDownloadingDocument}
+                        onClick={() => void handleDownloadDocument()}
+                        className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-brand-primary hover:underline disabled:opacity-60"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>{isDownloadingDocument ? 'در حال دریافت…' : 'دریافت امن'}</span>
+                      </button>
+                    )}
+                    {!item.evidence.documentId && item.evidence.documentUrl && (
                       <a
                         href={item.evidence.documentUrl}
                         target="_blank"
@@ -659,6 +695,11 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
                     )}
                   </div>
                 )}
+              {documentDownloadError && (
+                <p role="alert" className="text-[11px] leading-5 text-status-red">
+                  {documentDownloadError}
+                </p>
+              )}
             </div>
           ) : (
             <div className="rounded-[9px] border border-dashed border-amber-300 bg-amber-50/70 p-2.5 text-[11px] leading-5 text-amber-900">

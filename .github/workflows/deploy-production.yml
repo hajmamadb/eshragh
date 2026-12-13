@@ -17,13 +17,16 @@ jobs:
   build:
     name: بررسی و ساخت
     runs-on: ubuntu-latest
+    outputs:
+      backend_changed: ${{ steps.change_scope.outputs.backend_changed }}
     steps:
       - name: دریافت کد
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: بررسی محدودهٔ استقرار فرانت‌اند
+      - name: بررسی محدودهٔ تغییرات
+        id: change_scope
         env:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_BEFORE: ${{ github.event.before }}
@@ -39,10 +42,17 @@ jobs:
             echo "::error::مبنای مقایسهٔ تغییرات معتبر نیست."
             exit 1
           }
-          if git diff --name-only "$base_sha" "$COMMIT_SHA" |
-            grep -Eq '^(server\.ts|server/.*|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$'; then
-            echo "::error::این workflow فقط فایل‌های frontend را منتشر می‌کند؛ تغییرات server یا وابستگی‌های آن نیازمند استقرار جداگانه است."
+          changed_files="$(git diff --name-only "$base_sha" "$COMMIT_SHA")"
+          if printf '%s\n' "$changed_files" |
+            grep -Eq '^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$'; then
+            echo "::error::تغییر manifest وابستگی‌ها نیازمند بازبینی و برنامهٔ استقرار جداگانه است."
             exit 1
+          fi
+          if printf '%s\n' "$changed_files" |
+            grep -Eq '^(server\.ts|server/|src/lib/|src/types/|src/data/|src/gamification/|gamification/)'; then
+            echo "backend_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend_changed=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: راه‌اندازی pnpm
@@ -62,6 +72,9 @@ jobs:
       - name: بررسی نوع‌ها
         run: pnpm lint
 
+      - name: آزمون‌های متمرکز
+        run: pnpm exec tsx --test src/lib/skill-evaluation.test.ts server/role-documents/router.test.ts
+
       - name: ساخت برنامه
         env:
           GITHUB_SHA: ${{ github.sha }}
@@ -72,6 +85,20 @@ jobs:
         with:
           name: frontend-dist
           path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: بسته‌بندی runtime سمت سرور
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/eshragh-backend-$GITHUB_SHA.tar.gz" \
+            server.ts server src/lib src/types src/data src/gamification gamification
+
+      - name: ذخیرهٔ فایل‌های backend
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-runtime
+          path: ${{ runner.temp }}/eshragh-backend-${{ github.sha }}.tar.gz
           if-no-files-found: error
           retention-days: 1
 
@@ -100,6 +127,217 @@ jobs:
         with:
           name: frontend-dist
           path: dist
+
+      - name: دریافت فایل‌های backend
+        uses: actions/download-artifact@v4
+        if: ${{ needs.build.outputs.backend_changed == 'true' }}
+        with:
+          name: backend-runtime
+          path: backend-runtime
+
+      - name: استقرار backend با پشتیبان و restart کنترل‌شده
+        id: deploy_backend
+        if: ${{ needs.build.outputs.backend_changed == 'true' }}
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_APP_DIR: ${{ vars.DEPLOY_APP_DIR }}
+          BACKEND_HEALTHCHECK_URL: ${{ vars.DEPLOY_BACKEND_HEALTHCHECK_URL || 'https://masalname.ir/api/role-documents/health' }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::DEPLOY_HOST نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$DEPLOY_PORT >= 1 && 10#$DEPLOY_PORT <= 65535 )) || { echo "::error::DEPLOY_PORT نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo "::error::DEPLOY_USER نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_APP_DIR" =~ ^/home/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || { echo "::error::DEPLOY_APP_DIR نامعتبر است."; exit 1; }
+          case "/$DEPLOY_APP_DIR/" in */../*|*/./*) echo "::error::DEPLOY_APP_DIR نامعتبر است."; exit 1 ;; esac
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::GITHUB_SHA نامعتبر است."; exit 1; }
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]] || { echo "::error::شناسهٔ اجرای workflow نامعتبر است."; exit 1; }
+          RUN_TAG="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+          archive="backend-runtime/eshragh-backend-$GITHUB_SHA.tar.gz"
+          test -s "$archive" || { echo "::error::artifact backend پیدا نشد."; exit 1; }
+          scp -i "$HOME/.ssh/deploy_key" \
+            -P "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$archive" "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_APP_DIR/.backend-upload-$RUN_TAG.tar.gz"
+
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -p "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_APP_DIR' '$GITHUB_SHA' '$DEPLOY_USER' '$RUN_TAG'" <<'REMOTE'
+          set -euo pipefail
+          app_dir="$1"
+          commit_sha="$2"
+          deploy_user="$3"
+          run_tag="$4"
+          service='eshragh-masalname.service'
+          archive="$app_dir/.backend-upload-$run_tag.tar.gz"
+          stage="$app_dir/.backend-stage-$run_tag"
+          backup="$app_dir/.backend-backup-$run_tag"
+
+          [[ "$app_dir" =~ ^/home/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]
+          case "/$app_dir/" in */../*|*/./*) exit 1 ;; esac
+          [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$deploy_user" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
+          [[ "$run_tag" =~ ^[0-9]+-[0-9]+$ ]]
+          [[ "$(systemctl is-active "$service")" == "active" ]] || {
+            echo "::error::سرویس systemd فعال نیست؛ deploy متوقف شد."
+            exit 1
+          }
+          [[ "$(systemctl show "$service" -p WorkingDirectory --value)" == "$app_dir" ]] || {
+            echo "::error::مسیر سرویس systemd با DEPLOY_APP_DIR منطبق نیست."
+            exit 1
+          }
+          [[ "$(systemctl show "$service" -p User --value)" == "$deploy_user" ]] || {
+            echo "::error::کاربر سرویس systemd با DEPLOY_USER منطبق نیست."
+            exit 1
+          }
+          [[ -w "$app_dir" && -w "$app_dir/server.ts" && -w "$app_dir/server" && -w "$app_dir/src" ]] || {
+            echo "::error::فایل‌های runtime سمت سرور قابل نوشتن نیستند."
+            exit 1
+          }
+          [[ -f "$archive" && ! -e "$stage" && ! -e "$backup" ]] || {
+            echo "::error::artifact یا مسیر stage/backup معتبر نیست."
+            exit 1
+          }
+          backup_ready=0
+          deployed=0
+          restore_backend() {
+            cp -a "$backup/server.ts" "$app_dir/server.ts"
+            cp -a "$backup/server" "$app_dir/"
+            cp -a "$backup/src/lib" "$app_dir/src/"
+            cp -a "$backup/src/types" "$app_dir/src/"
+            cp -a "$backup/src/data" "$app_dir/src/"
+            cp -a "$backup/src/gamification" "$app_dir/src/"
+            cp -a "$backup/gamification" "$app_dir/"
+            "${systemctl_cmd[@]}" restart "$service"
+          }
+          cleanup() {
+            status=$?
+            if [[ "$status" -ne 0 && "$backup_ready" -eq 1 && "$deployed" -eq 0 ]]; then
+              echo "استقرار backend ناموفق بود؛ نسخهٔ قبلی بازگردانده می‌شود."
+              restore_backend || echo "::error::بازگردانی خودکار backend ناموفق بود."
+            fi
+            rm -rf -- "$stage"
+            rm -f -- "$archive"
+            exit "$status"
+          }
+          trap cleanup EXIT
+          systemctl_bin="$(command -v systemctl)"
+          if [[ "$(id -u)" -eq 0 ]]; then
+            systemctl_cmd=("$systemctl_bin")
+          else
+            sudo -n -l "$systemctl_bin" restart "$service" >/dev/null 2>&1 || {
+              echo "::error::برای restart محدود سرویس systemd مجوز sudo لازم است."
+              exit 1
+            }
+            sudo -n -l "$systemctl_bin" is-active "$service" >/dev/null 2>&1 || {
+              echo "::error::برای بررسی وضعیت سرویس systemd مجوز محدود sudo لازم است."
+              exit 1
+            }
+            systemctl_cmd=(sudo -n "$systemctl_bin")
+          fi
+          "${systemctl_cmd[@]}" is-active "$service" >/dev/null
+
+          if tar -tzf "$archive" | grep -E '(^/|(^|/)\.\.(/|$))' >/dev/null; then
+            echo "::error::مسیر نامعتبر در artifact backend وجود دارد."
+            exit 1
+          fi
+          mkdir -m 700 "$stage" "$backup"
+          tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$stage"
+          unexpected_symlink="$(find "$stage" -type l -print -quit)"
+          if [[ -n "$unexpected_symlink" ]]; then
+            echo "::error::artifact backend شامل symlink غیرمنتظره است."
+            exit 1
+          fi
+          [[ -s "$stage/server.ts" && -d "$stage/server" && -d "$stage/src/lib" && \
+             -d "$stage/src/types" && -d "$stage/src/data" && \
+             -d "$stage/src/gamification" && -d "$stage/gamification" ]] || {
+            echo "::error::artifact backend ناقص است."
+            exit 1
+          }
+
+          mkdir -p "$backup/src"
+          cp -a "$app_dir/server.ts" "$backup/server.ts"
+          cp -a "$app_dir/server" "$backup/server"
+          cp -a "$app_dir/src/lib" "$backup/src/lib"
+          cp -a "$app_dir/src/types" "$backup/src/types"
+          cp -a "$app_dir/src/data" "$backup/src/data"
+          cp -a "$app_dir/src/gamification" "$backup/src/gamification"
+          cp -a "$app_dir/gamification" "$backup/gamification"
+          backup_ready=1
+
+          cp -a "$stage/server.ts" "$app_dir/server.ts"
+          cp -a "$stage/server" "$app_dir/"
+          cp -a "$stage/src/lib" "$app_dir/src/"
+          cp -a "$stage/src/types" "$app_dir/src/"
+          cp -a "$stage/src/data" "$app_dir/src/"
+          cp -a "$stage/src/gamification" "$app_dir/src/"
+          cp -a "$stage/gamification" "$app_dir/"
+          "${systemctl_cmd[@]}" restart "$service"
+          [[ "$("${systemctl_cmd[@]}" is-active "$service")" == "active" ]] || {
+            echo "::error::سرویس backend پس از restart فعال نشد."
+            exit 1
+          }
+          deployed=1
+          REMOTE
+
+          HEALTHCHECK_URL="${BACKEND_HEALTHCHECK_URL%/}"
+          for attempt in {1..12}; do
+            response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL" || true)"
+            if printf '%s' "$response" | jq -e '.ok == true' >/dev/null; then
+              echo "سلامت backend و endpoint ذخیره‌سازی خصوصی تأیید شد."
+              exit 0
+            fi
+            sleep 5
+          done
+
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -p "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_APP_DIR' '$GITHUB_SHA' '$RUN_TAG'" <<'REMOTE'
+          set -euo pipefail
+          app_dir="$1"
+          commit_sha="$2"
+          run_tag="$3"
+          service='eshragh-masalname.service'
+          backup="$app_dir/.backend-backup-$run_tag"
+          [[ "$app_dir" =~ ^/home/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]
+          [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$run_tag" =~ ^[0-9]+-[0-9]+$ ]]
+          [[ -d "$backup" && -f "$backup/server.ts" ]] || {
+            echo "::error::پشتیبان backend برای rollback موجود نیست."
+            exit 1
+          }
+          systemctl_bin="$(command -v systemctl)"
+          if [[ "$(id -u)" -eq 0 ]]; then
+            systemctl_cmd=("$systemctl_bin")
+          else
+            systemctl_cmd=(sudo -n "$systemctl_bin")
+          fi
+          cp -a "$backup/server.ts" "$app_dir/server.ts"
+          cp -a "$backup/server" "$app_dir/"
+          cp -a "$backup/src/lib" "$app_dir/src/"
+          cp -a "$backup/src/types" "$app_dir/src/"
+          cp -a "$backup/src/data" "$app_dir/src/"
+          cp -a "$backup/src/gamification" "$app_dir/src/"
+          cp -a "$backup/gamification" "$app_dir/"
+          "${systemctl_cmd[@]}" restart "$service"
+          [[ "$("${systemctl_cmd[@]}" is-active "$service")" == "active" ]] || {
+            echo "::error::سرویس backend پس از rollback فعال نشد."
+            exit 1
+          }
+          echo "نسخهٔ قبلی backend بازگردانده شد."
+          REMOTE
+          echo "::error::endpoint سلامت backend پاسخ مورد انتظار نداد؛ نسخهٔ قبلی بازگردانده شد."
+          exit 1
 
       - name: استقرار artifact روی سرویس systemd
         env:
@@ -217,6 +455,60 @@ jobs:
           printf 'فایل‌های frontend برای %s مستقر شدند؛ سرویس systemd بدون restart فعال ماند.\n' "$commit_sha"
           REMOTE
 
+      - name: بازگردانی backend در صورت شکست استقرار frontend
+        if: ${{ failure() && needs.build.outputs.backend_changed == 'true' && steps.deploy_backend.outcome == 'success' }}
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_APP_DIR: ${{ vars.DEPLOY_APP_DIR }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::DEPLOY_HOST نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::DEPLOY_PORT نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo "::error::DEPLOY_USER نامعتبر است."; exit 1; }
+          [[ "$DEPLOY_APP_DIR" =~ ^/home/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || { echo "::error::DEPLOY_APP_DIR نامعتبر است."; exit 1; }
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]] || { echo "::error::شناسهٔ اجرای workflow نامعتبر است."; exit 1; }
+          RUN_TAG="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -p "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_APP_DIR' '$RUN_TAG'" <<'REMOTE'
+          set -euo pipefail
+          app_dir="$1"
+          run_tag="$2"
+          service='eshragh-masalname.service'
+          backup="$app_dir/.backend-backup-$run_tag"
+          [[ "$app_dir" =~ ^/home/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]
+          [[ "$run_tag" =~ ^[0-9]+-[0-9]+$ ]]
+          [[ -d "$backup" && -f "$backup/server.ts" ]] || {
+            echo "::error::پشتیبان backend برای rollback موجود نیست."
+            exit 1
+          }
+          systemctl_bin="$(command -v systemctl)"
+          if [[ "$(id -u)" -eq 0 ]]; then
+            systemctl_cmd=("$systemctl_bin")
+          else
+            systemctl_cmd=(sudo -n "$systemctl_bin")
+          fi
+          cp -a "$backup/server.ts" "$app_dir/server.ts"
+          cp -a "$backup/server" "$app_dir/"
+          cp -a "$backup/src/lib" "$app_dir/src/"
+          cp -a "$backup/src/types" "$app_dir/src/"
+          cp -a "$backup/src/data" "$app_dir/src/"
+          cp -a "$backup/src/gamification" "$app_dir/src/"
+          cp -a "$backup/gamification" "$app_dir/"
+          "${systemctl_cmd[@]}" restart "$service"
+          [[ "$("${systemctl_cmd[@]}" is-active "$service")" == "active" ]] || {
+            echo "::error::سرویس backend پس از rollback فعال نشد."
+            exit 1
+          }
+          echo "نسخهٔ قبلی backend پس از شکست استقرار frontend بازگردانده شد."
+          REMOTE
+
       - name: بررسی سلامت سایت
         env:
           HEALTHCHECK_URL: ${{ vars.DEPLOY_HEALTHCHECK_URL || 'https://masalname.ir/' }}
@@ -225,15 +517,20 @@ jobs:
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           DEPLOY_APP_DIR: ${{ vars.DEPLOY_APP_DIR }}
           GITHUB_SHA: ${{ github.sha }}
+          BACKEND_CHANGED: ${{ needs.build.outputs.backend_changed }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
           APP_VERSION="$(node -p "require('./dist/build-info.json').version")"
           HEALTHCHECK_URL="${HEALTHCHECK_URL%/}"
           for attempt in {1..12}; do
             response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL/api/app-version" || true)"
+            backend_response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL/api/role-documents/health" || true)"
             if printf '%s' "$response" | jq -e --arg version "$APP_VERSION" --arg buildId "$GITHUB_SHA" \
-              '.version == $version and .buildId == $buildId' >/dev/null; then
-              echo "نسخهٔ frontend مستقرشده از endpoint تأیید شد."
+              '.version == $version and .buildId == $buildId' >/dev/null &&
+              printf '%s' "$backend_response" | jq -e '.ok == true' >/dev/null; then
+              echo "نسخهٔ frontend و سلامت endpoint خصوصی backend تأیید شدند."
               exit 0
             fi
             sleep 5
@@ -242,10 +539,12 @@ jobs:
             -p "$DEPLOY_PORT" \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_APP_DIR' '$GITHUB_SHA'" <<'REMOTE'
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_APP_DIR' '$GITHUB_SHA' '$BACKEND_CHANGED' '$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'" <<'REMOTE'
           set -euo pipefail
           app_dir="$1"
           commit_sha="$2"
+          backend_changed="$3"
+          run_tag="$4"
           backup="$app_dir/.dist-backup-$commit_sha"
           failed="$app_dir/.dist-failed-$commit_sha-$(date +%s)"
           if [[ -d "$backup" && -d "$app_dir/dist" ]]; then
@@ -256,6 +555,32 @@ jobs:
             echo "::error::بازگردانی خودکار ممکن نشد؛ مسیرهای نسخه‌ها نیازمند بررسی هستند."
             exit 1
           fi
+          if [[ "$backend_changed" == "true" ]]; then
+            backend_backup="$app_dir/.backend-backup-$run_tag"
+            [[ -d "$backend_backup" && -f "$backend_backup/server.ts" ]] || {
+              echo "::error::پشتیبان backend برای rollback موجود نیست."
+              exit 1
+            }
+            cp -a "$backend_backup/server.ts" "$app_dir/server.ts"
+            cp -a "$backend_backup/server" "$app_dir/"
+            cp -a "$backend_backup/src/lib" "$app_dir/src/"
+            cp -a "$backend_backup/src/types" "$app_dir/src/"
+            cp -a "$backend_backup/src/data" "$app_dir/src/"
+            cp -a "$backend_backup/src/gamification" "$app_dir/src/"
+            cp -a "$backend_backup/gamification" "$app_dir/"
+            systemctl_bin="$(command -v systemctl)"
+            if [[ "$(id -u)" -eq 0 ]]; then
+              systemctl_cmd=("$systemctl_bin")
+            else
+              systemctl_cmd=(sudo -n "$systemctl_bin")
+            fi
+            "${systemctl_cmd[@]}" restart 'eshragh-masalname.service'
+            [[ "$("${systemctl_cmd[@]}" is-active 'eshragh-masalname.service')" == "active" ]] || {
+              echo "::error::سرویس پس از بازگردانی backend فعال نشد."
+              exit 1
+            }
+            echo "نسخهٔ قبلی backend نیز بازگردانده شد."
+          fi
           REMOTE
-          echo "::error::نسخهٔ جدید پاسخ سلامت مورد انتظار نداد؛ frontend قبلی بازگردانده شد."
+          echo "::error::نسخهٔ جدید پاسخ سلامت مورد انتظار نداد؛ نسخهٔ قبلی بازگردانده شد."
           exit 1

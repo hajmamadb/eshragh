@@ -48,6 +48,7 @@ export interface AdminVerificationEvidence {
   membersCount?: string;
   avgViews?: string;
   weeklyPosts?: string;
+  documentId?: string;
   metricsHistory?: ChannelMetricsSnapshot[];
   roleHierarchy?: string;
   aiConfidencePercent?: number;
@@ -128,17 +129,30 @@ export type SkillEvaluationLifecycleStatus =
   | 'pending';
 
 export interface SkillEvaluationCriteriaScores {
-  quantity: number; // ۰ تا ۲۵ — ۱- کمیت: مولفه‌های کمی در اثر، فعالیت و تولیدات
-  quality: number; // ۰ تا ۲۵ — ۲- کیفیت: مهارت و تکنیک‌های مهارتی در اثر و تولیدات
-  content: number; // ۰ تا ۲۵ — ۳- محتوا: ارتباط با تبلیغ دینی و موضوعات دینی و فرهنگی
-  environment: number; // ۰ تا ۲۵ — ۴- محیط: رعایت اقتضائات محیطی، مخاطب و جامعه هدف
+  quantity: number;
+  quality: number;
+  content: number;
+  environment: number;
 }
+
+export type SkillEvaluationRubricVersion = 1 | 2;
 
 export interface SkillEvaluationHistoryEntry {
   id: string;
   fromGrade?: SkillEvaluationGrade;
   toGrade: SkillEvaluationGrade;
   scorePercent?: number | null;
+  rubricVersion?: SkillEvaluationRubricVersion;
+  criteriaScores?: SkillEvaluationCriteriaScores;
+  previousEvaluation?: {
+    rubricVersion: SkillEvaluationRubricVersion;
+    grade: SkillEvaluationGrade;
+    scorePercent: number | null;
+    criteriaScores: SkillEvaluationCriteriaScores;
+    evaluatorNote: string;
+    evaluatedBy: string;
+    evaluatedAt: string;
+  };
   note: string;
   evaluatedBy: string;
   createdAt: string;
@@ -153,6 +167,8 @@ export interface SkillEvaluationRecord {
   activityTitle: string;
   grade: SkillEvaluationGrade;
   scorePercent: number | null;
+  /** Missing version means the legacy four-by-25 rubric. */
+  rubricVersion?: SkillEvaluationRubricVersion;
   criteriaScores: SkillEvaluationCriteriaScores;
   evaluatorNote: string;
   evaluatedBy: string;

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
+  Archive,
   Award,
   BarChart3,
   Briefcase,
@@ -13,7 +14,7 @@ import {
   Percent,
   Sparkles,
   Tag,
-  Trash2,
+  RotateCcw,
   Users,
 } from 'lucide-react';
 import {
@@ -40,21 +41,27 @@ import {
 interface ProfileActivityCardsSectionProps {
   cards: ProfileActivityCard[];
   onOpenMetricsDetector?: (cardId: string, environmentId: string) => void;
-  onRemoveCard?: (cardId: string) => void;
+  onArchiveCard?: (cardId: string) => void;
+  onRestoreCard?: (cardId: string) => void;
 }
 
 export const ProfileActivityCardsSection: React.FC<ProfileActivityCardsSectionProps> = ({
   cards,
   onOpenMetricsDetector,
-  onRemoveCard,
+  onArchiveCard,
+  onRestoreCard,
 }) => {
+  const [showArchived, setShowArchived] = useState(false);
   if (cards.length === 0) return null;
 
+  const activeCards = cards.filter((card) => !card.archivedAt);
+  const archivedCount = cards.length - activeCards.length;
+  const visibleCards = showArchived ? cards : activeCards;
   const allEnvironments: Array<{
     cardId: string;
     cardTitle: string;
     env: ActivityEnvironmentItem;
-  }> = cards.flatMap((card) =>
+  }> = activeCards.flatMap((card) =>
     card.environments.map((env) => ({
       cardId: card.id,
       cardTitle: card.title,
@@ -71,9 +78,19 @@ export const ProfileActivityCardsSection: React.FC<ProfileActivityCardsSectionPr
             کارت‌های فعالیت ثبت‌شده
           </h2>
           <span className="text-xs font-medium text-status-gray tabular-nums">
-            {toPersianDigits(cards.length)} کارت · {toPersianDigits(allEnvironments.length)} محیط
+            {toPersianDigits(activeCards.length)} کارت فعال · {toPersianDigits(allEnvironments.length)} محیط
           </span>
         </div>
+        {archivedCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={showArchived}
+            onClick={() => setShowArchived((current) => !current)}
+            className="mt-2 rounded-[8px] border border-ui-border px-2.5 py-1.5 text-[11px] font-bold text-status-gray hover:bg-ui-subtle"
+          >
+            {showArchived ? 'پنهان‌کردن بایگانی' : `نمایش بایگانی (${toPersianDigits(archivedCount)})`}
+          </button>
+        )}
         <p className="mt-1 text-xs font-normal text-status-gray">
           اطلاعات استاندارد هر کارت فعالیت شامل عنوان، توضیحات، مهارت و قالب، مخاطب، لینک و بازه
           زمانی به‌صورت یکجا نگهداری می‌شود.
@@ -82,7 +99,7 @@ export const ProfileActivityCardsSection: React.FC<ProfileActivityCardsSectionPr
 
       {/* Activity Cards Stack */}
       <div className="divide-y divide-ui-border">
-        {cards.map((card) => {
+        {visibleCards.map((card) => {
           const detectedRole = card.detectedRole || card.roleHint || 'کنشگر رسانه‌ای';
           const detectedSkills = Array.isArray(card.detectedSkills)
             ? card.detectedSkills
@@ -108,11 +125,17 @@ export const ProfileActivityCardsSection: React.FC<ProfileActivityCardsSectionPr
           )?.id;
 
           return (
-            <article key={card.id} className="py-4 first:pt-0 last:pb-0 space-y-3">
+            <article
+              key={card.id}
+              className={`py-4 first:pt-0 last:pb-0 space-y-3 ${card.archivedAt ? 'opacity-75' : ''}`}
+            >
               {/* Top Row */}
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium text-status-gray">
+                    {card.archivedAt
+                      ? 'بایگانی‌شده · '
+                      : ''}
                     {card.source === 'ai_approved'
                       ? 'تأیید مستقیم پیش‌نمایش هوشمند'
                       : 'اصلاح و منتشرشده توسط شما'}
@@ -123,16 +146,25 @@ export const ProfileActivityCardsSection: React.FC<ProfileActivityCardsSectionPr
                   </h3>
                 </div>
 
-                {onRemoveCard && (
+                {card.archivedAt && onRestoreCard ? (
                   <button
                     type="button"
-                    onClick={() => onRemoveCard(card.id)}
-                    aria-label={`حذف کارت ${card.title}`}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] text-status-gray hover:bg-ui-red-soft hover:text-status-red transition-colors duration-200"
+                    onClick={() => onRestoreCard(card.id)}
+                    aria-label={`بازیابی کارت ${card.title} از بایگانی`}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] text-status-gray hover:bg-ui-primary-soft hover:text-brand-primary transition-colors duration-200"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <RotateCcw className="h-4 w-4" />
                   </button>
-                )}
+                ) : !card.archivedAt && onArchiveCard ? (
+                  <button
+                    type="button"
+                    onClick={() => onArchiveCard(card.id)}
+                    aria-label={`بایگانی کارت ${card.title}`}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] text-status-gray hover:bg-ui-subtle hover:text-brand-primary transition-colors duration-200"
+                  >
+                    <Archive className="h-4 w-4" />
+                  </button>
+                ) : null}
               </div>
 
               {card.coverImageDataUrl && (

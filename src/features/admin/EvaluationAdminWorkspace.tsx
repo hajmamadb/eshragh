@@ -36,6 +36,7 @@ import {
   calculateSkillValidityFormula,
   computeEvaluationLifecycle,
   computeTotalCriteriaScore,
+  CURRENT_SKILL_EVALUATION_RUBRIC_VERSION,
   DEFAULT_SKILL_CRITERIA,
   GRADE_DEFAULT_CRITERIA,
   normalizeSkillCriteria,
@@ -314,12 +315,17 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
     const saved = evaluations[activeItem.id];
     if (saved && saved.grade !== 'pending') {
       setDraftGrade(saved.grade);
-      const norm = normalizeSkillCriteria(
-        saved.criteriaScores as unknown as Record<string, unknown>
-      );
-      const hasNonZero =
-        norm.quantity + norm.quality + norm.content + norm.environment > 0;
-      setDraftCriteria(hasNonZero ? norm : GRADE_DEFAULT_CRITERIA[saved.grade]);
+      if ((saved.rubricVersion ?? 1) === CURRENT_SKILL_EVALUATION_RUBRIC_VERSION) {
+        const norm = normalizeSkillCriteria(
+          saved.criteriaScores as unknown as Record<string, unknown>,
+          CURRENT_SKILL_EVALUATION_RUBRIC_VERSION
+        );
+        const hasNonZero =
+          norm.quantity + norm.quality + norm.content + norm.environment > 0;
+        setDraftCriteria(hasNonZero ? norm : GRADE_DEFAULT_CRITERIA[saved.grade]);
+      } else {
+        setDraftCriteria(GRADE_DEFAULT_CRITERIA[saved.grade]);
+      }
       setDraftNote(saved.evaluatorNote || '');
     } else {
       setDraftGrade('B');
@@ -348,7 +354,9 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   const draftValidityFormula = calculateSkillValidityFormula(draftGrade, totalScore);
 
   const handleCriteriaChange = (key: keyof SkillEvaluationCriteriaScores, value: number) => {
-    const clamped = Math.max(0, Math.min(25, Math.round(value)));
+    const maxPoints =
+      SKILL_CRITERIA_DEFINITIONS.find((criterion) => criterion.key === key)?.maxPoints || 0;
+    const clamped = Math.max(0, Math.min(maxPoints, Math.round(value)));
     const nextCriteria: SkillEvaluationCriteriaScores = {
       ...draftCriteria,
       [key]: clamped,
@@ -379,6 +387,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
         activityTitle: activeItem.activityTitle,
         grade: draftGrade,
         scorePercent: totalScore,
+        rubricVersion: CURRENT_SKILL_EVALUATION_RUBRIC_VERSION,
         criteriaScores: draftCriteria,
         evaluatorNote: draftNote.trim(),
         evaluatedBy: reviewerName,
@@ -418,12 +427,16 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
     try {
       const existing = evaluations[item.id];
       const existingNorm = existing?.criteriaScores
-        ? normalizeSkillCriteria(existing.criteriaScores as unknown as Record<string, unknown>)
+        ? normalizeSkillCriteria(
+            existing.criteriaScores as unknown as Record<string, unknown>,
+            existing.rubricVersion ?? 1
+          )
         : null;
       const criteria =
         existing?.grade === grade &&
+        (existing.rubricVersion ?? 1) === CURRENT_SKILL_EVALUATION_RUBRIC_VERSION &&
         existingNorm &&
-        computeTotalCriteriaScore(existingNorm) > 0
+        computeTotalCriteriaScore(existingNorm, CURRENT_SKILL_EVALUATION_RUBRIC_VERSION) > 0
           ? existingNorm
           : GRADE_DEFAULT_CRITERIA[grade];
       const score = computeTotalCriteriaScore(criteria);
@@ -435,6 +448,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
         activityTitle: item.activityTitle,
         grade,
         scorePercent: score,
+        rubricVersion: CURRENT_SKILL_EVALUATION_RUBRIC_VERSION,
         criteriaScores: criteria,
         evaluatorNote: existing?.evaluatorNote || GRADE_NOTE_TEMPLATES[grade][0],
         evaluatedBy: reviewerName,
@@ -491,12 +505,13 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
       'تلفن همراه',
       'عنوان مهارت',
       'فعالیت مرتبط',
+      'نسخه معیار',
       'سطح ارزیابی',
       'امتیاز کل (از ۱۰۰)',
       '۱- کمیت (از ۲۵)',
-      '۲- کیفیت (از ۲۵)',
-      '۳- محتوا (از ۲۵)',
-      '۴- محیط (از ۲۵)',
+      '۲- کیفیت (از ۱۵)',
+      '۳- محتوا (از ۳۰)',
+      '۴- محیط (از ۳۰)',
       'مدت اعتبار (روز)',
       'روز باقی‌مانده',
       'وضعیت چرخه فعالیت',
@@ -508,7 +523,13 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
     const rows = filteredItems.map((item) => {
       const rec = evaluations[item.id];
       const grade = rec?.grade || 'pending';
-      const norm = rec ? normalizeSkillCriteria(rec.criteriaScores as unknown as Record<string, unknown>) : null;
+      const rubricVersion = rec?.rubricVersion ?? 1;
+      const norm = rec
+        ? normalizeSkillCriteria(
+            rec.criteriaScores as unknown as Record<string, unknown>,
+            rubricVersion
+          )
+        : null;
       const lifecycle = rec ? computeEvaluationLifecycle(rec) : null;
       const statusFa = !lifecycle
         ? 'ارزیابی نشده'
@@ -529,6 +550,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
         item.userPhone,
         item.title,
         item.activityTitle,
+        rubricVersion === CURRENT_SKILL_EVALUATION_RUBRIC_VERSION ? '۲ (جدید)' : '۱ (قدیمی)',
         SKILL_GRADE_META[grade].fullLabel,
         rec?.scorePercent ?? '',
         norm?.quantity ?? '',
@@ -1050,6 +1072,19 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
               </div>
             </div>
 
+            {activeEvaluation &&
+              (activeEvaluation.rubricVersion ?? 1) !==
+                CURRENT_SKILL_EVALUATION_RUBRIC_VERSION && (
+                <div
+                  role="status"
+                  className="rounded-[9px] border border-amber-300 bg-amber-50 p-2.5 text-[11px] leading-5 text-amber-900"
+                >
+                  ارزیابی ثبت‌شده با معیارهای نسخهٔ قدیمی نگه‌داری شده است. این فرم از معیارهای
+                  جدید استفاده می‌کند؛ با ثبت ارزیابی جدید، جزئیات ارزیابی قبلی نیز در تاریخچه
+                  حفظ می‌شود.
+                </div>
+              )}
+
             {/* Exact 4 Criteria Sliders: 1-کمیت, 2-کیفیت, 3-محتوا, 4-محیط */}
             <div className="space-y-3">
               {SKILL_CRITERIA_DEFINITIONS.map((criterion) => {
@@ -1067,14 +1102,14 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                         {criterion.label}
                       </label>
                       <span className="font-extrabold text-brand-primary tabular-nums text-[11px] rounded-[6px] bg-brand-surface border border-ui-border px-2 py-0.5">
-                        {toPersianDigits(value)} / ۲۵
+                        {toPersianDigits(value)} / {toPersianDigits(criterion.maxPoints)}
                       </span>
                     </div>
                     <input
                       id={`eval-${criterion.key}`}
                       type="range"
                       min={0}
-                      max={25}
+                      max={criterion.maxPoints}
                       step={1}
                       value={value}
                       onChange={(e) => handleCriteriaChange(criterion.key, Number(e.target.value))}

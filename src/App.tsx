@@ -60,6 +60,7 @@ import {
   openOrCreateDirectThread,
   PeerDescriptor,
 } from './services/direct.service';
+import { logoutRoleDocumentSession } from './services/role-documents.service';
 import {
   emitGamificationEvent,
   fetchGamificationState,
@@ -584,7 +585,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    let sessionLogoutError = '';
+    try {
+      await logoutRoleDocumentSession();
+    } catch (error) {
+      sessionLogoutError =
+        error instanceof Error ? error.message : 'ابطال نشست امن مستندات ناموفق بود.';
+    }
     clearAuthSession();
     setSession({
       isAuthenticated: false,
@@ -600,7 +608,12 @@ export default function App() {
     setExploreTargetUsername(null);
     setPendingActivityDraft(null);
     setCurrentPage('auth');
-    pushToast('info', 'از حساب کاربری خارج شدید', 'اطلاعات این شماره به‌صورت مجزا ذخیره شد.');
+    pushToast(
+      sessionLogoutError ? 'error' : 'info',
+      'از حساب کاربری خارج شدید',
+      sessionLogoutError ||
+        'اطلاعات این شماره به‌صورت مجزا ذخیره شد و نشست امن مستندات نیز بسته شد.'
+    );
   };
 
   const handleChangeActivity = (next: ActivityRecord) => {

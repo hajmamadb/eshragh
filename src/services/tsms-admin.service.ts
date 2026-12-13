@@ -25,6 +25,10 @@ function getToken(): string {
   return sessionStorage.getItem(TOKEN_KEY) || '';
 }
 
+export function getTsmsAdminToken(): string {
+  return getToken();
+}
+
 export function setTsmsAdminToken(token: string): void {
   sessionStorage.setItem(TOKEN_KEY, token.trim());
 }

@@ -216,6 +216,7 @@ export interface RoleSkillVerdict {
   reasoning: string;
   requiredDocumentHint?: string;
   documentSubmitted?: boolean;
+  submittedDocumentId?: string;
   submittedDocumentName?: string;
   submittedDocumentUrl?: string;
   submittedDocumentNote?: string;
@@ -361,6 +362,7 @@ export interface ProfileActivityCard {
   closedAt?: string;
   lastRenewedAt?: string;
   renewalCount?: number;
+  archivedAt?: string;
   continuationLogs?: Array<{
     id: string;
     note: string;

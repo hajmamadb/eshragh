@@ -906,7 +906,8 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                   const lc = matchedEval ? computeEvaluationLifecycle(matchedEval) : null;
                   const crit = matchedEval
                     ? normalizeSkillCriteria(
-                        matchedEval.criteriaScores as unknown as Record<string, unknown>
+                        matchedEval.criteriaScores as unknown as Record<string, unknown>,
+                        matchedEval.rubricVersion ?? 1
                       )
                     : null;
 

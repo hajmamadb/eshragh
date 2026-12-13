@@ -75,6 +75,103 @@ export type GamificationUserTab =
   | 'network'
   | 'impact';
 
+interface UserGamificationSummaryCardProps {
+  user: UserProfile | null;
+  onOpen: () => void;
+}
+
+export const UserGamificationSummaryCard: React.FC<UserGamificationSummaryCardProps> = ({
+  user,
+  onOpen,
+}) => {
+  const [snapshot, setSnapshot] = useState<GamificationDatabaseSnapshot>(() =>
+    getCachedGamificationSnapshot()
+  );
+
+  useEffect(() => {
+    void fetchGamificationState().then(setSnapshot);
+    return subscribeGamification(setSnapshot);
+  }, []);
+
+  const userId = user ? getGamificationUserId(user) : '';
+  const profile = snapshot.userProfiles.find((item) => item.userId === userId);
+  const points = profile
+    ? computeUserPointBalances(profile.userId, snapshot).byCode.progress || 0
+    : 0;
+  const level = snapshot.levels.find((item) => item.id === profile?.currentLevelId);
+  const path = snapshot.progressionPaths[0];
+  const pathProgress = path
+    ? snapshot.userPathProgress.find(
+        (item) => item.userId === userId && item.pathId === path.id
+      )?.progressPercent || 0
+    : 0;
+  const earnedBadgeIds = new Set(
+    snapshot.userBadges
+      .filter((item) => item.userId === userId && item.status === 'active')
+      .map((item) => item.badgeId)
+  );
+  const earnedBadges = snapshot.badges.filter(
+    (badge) => badge.status === 'active' && earnedBadgeIds.has(badge.id)
+  );
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group w-full rounded-[14px] border border-ui-border bg-brand-surface p-3.5 text-start shadow-xs transition-colors hover:border-brand-primary/40 hover:bg-ui-primary-soft/20"
+      aria-label="مشاهدهٔ جزئیات گیمیفیکیشن و نشان‌ها"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-brand-primary">
+            <Award className="h-4 w-4 text-brand-gold" />
+            <span>پیشرفت گیمیفیکیشن</span>
+          </div>
+          <div className="mt-1.5 text-[11px] text-status-gray">
+            {profile ? `سطح ${level?.title || 'در حال پیشرفت'}` : 'هنوز پیشرفتی ثبت نشده است'}
+          </div>
+        </div>
+        <div className="shrink-0 rounded-[9px] bg-ui-primary-soft px-2.5 py-1.5 text-end">
+          <div className="text-sm font-extrabold tabular-nums text-brand-primary">
+            {toPersianDigits(points)}
+          </div>
+          <div className="text-[9px] text-status-gray">امتیاز رشد</div>
+        </div>
+      </div>
+
+      <div className="mt-3 flex items-center justify-between gap-2 text-[10px] text-status-gray">
+        <span className="truncate">{path?.title || 'مسیر رشد'}</span>
+        <span className="shrink-0 font-bold tabular-nums">{toPersianDigits(pathProgress)}٪</span>
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-ui-subtle">
+        <div
+          className="h-full rounded-full bg-brand-primary transition-[width]"
+          style={{ width: `${Math.min(100, Math.max(0, pathProgress))}%` }}
+        />
+      </div>
+
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1">
+          {earnedBadges.slice(0, 2).map((badge) => (
+            <span
+              key={badge.id}
+              className="rounded-full border border-ui-border bg-ui-subtle px-2 py-1 text-[9px] font-bold text-brand-text"
+            >
+              {badge.title}
+            </span>
+          ))}
+          {earnedBadges.length === 0 && (
+            <span className="text-[10px] text-status-gray">هنوز نشانی دریافت نشده</span>
+          )}
+        </div>
+        <span className="shrink-0 text-[10px] font-bold text-brand-primary">
+          {toPersianDigits(earnedBadges.length)} نشان
+        </span>
+      </div>
+    </button>
+  );
+};
+
 interface UserGamificationDashboardProps {
   user: UserProfile | null;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;

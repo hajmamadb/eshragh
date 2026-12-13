@@ -415,15 +415,16 @@ export function approveBaleLogin(
   return { accepted: true, ...trace };
 }
 
-export function consumeBaleLoginApproval(
-  token: string
-): 'pending' | 'approved' | 'expired' {
+export function consumeBaleLoginApproval(token: string): {
+  status: 'pending' | 'approved' | 'expired';
+  phone?: string;
+} {
   const approval = baleLoginApprovals.get(token);
   if (!approval || approval.expiresAt <= Date.now()) {
     if (approval) baleLoginApprovals.delete(token);
-    return 'expired';
+    return { status: 'expired' };
   }
-  if (!approval.approved) return 'pending';
+  if (!approval.approved) return { status: 'pending' };
 
   const challenge = otpChallenges.get(approval.phone);
   baleLoginApprovals.delete(token);
@@ -432,10 +433,10 @@ export function consumeBaleLoginApproval(
     challenge.expiresAt <= Date.now() ||
     challenge.baleApprovalToken !== token
   ) {
-    return 'expired';
+    return { status: 'expired' };
   }
   delete challenge.baleApprovalToken;
-  return 'approved';
+  return { status: 'approved', phone: approval.phone };
 }
 
 export function verifyOtp(phone: string, code: string): boolean {
