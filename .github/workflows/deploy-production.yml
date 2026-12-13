@@ -49,7 +49,7 @@ jobs:
             exit 1
           fi
           if printf '%s\n' "$changed_files" |
-            grep -Eq '^(server\.ts|server/|src/lib/|src/types/|src/data/|src/gamification/|gamification/)'; then
+            grep -Eq '^(server\.ts|server/|src/lib/|src/types/|src/data/|src/gamification/)'; then
             echo "backend_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "backend_changed=false" >> "$GITHUB_OUTPUT"
@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           tar -czf "$RUNNER_TEMP/eshragh-backend-$GITHUB_SHA.tar.gz" \
-            server.ts server src/lib src/types src/data src/gamification gamification
+            server.ts server src/lib src/types src/data src/gamification
 
       - name: ذخیرهٔ فایل‌های backend
         uses: actions/upload-artifact@v4
@@ -215,7 +215,6 @@ jobs:
             cp -a "$backup/src/types" "$app_dir/src/"
             cp -a "$backup/src/data" "$app_dir/src/"
             cp -a "$backup/src/gamification" "$app_dir/src/"
-            cp -a "$backup/gamification" "$app_dir/"
             "${systemctl_cmd[@]}" restart "$service"
           }
           cleanup() {
@@ -258,7 +257,7 @@ jobs:
           fi
           [[ -s "$stage/server.ts" && -d "$stage/server" && -d "$stage/src/lib" && \
              -d "$stage/src/types" && -d "$stage/src/data" && \
-             -d "$stage/src/gamification" && -d "$stage/gamification" ]] || {
+             -d "$stage/src/gamification" ]] || {
             echo "::error::artifact backend ناقص است."
             exit 1
           }
@@ -270,7 +269,6 @@ jobs:
           cp -a "$app_dir/src/types" "$backup/src/types"
           cp -a "$app_dir/src/data" "$backup/src/data"
           cp -a "$app_dir/src/gamification" "$backup/src/gamification"
-          cp -a "$app_dir/gamification" "$backup/gamification"
           backup_ready=1
 
           cp -a "$stage/server.ts" "$app_dir/server.ts"
@@ -279,7 +277,6 @@ jobs:
           cp -a "$stage/src/types" "$app_dir/src/"
           cp -a "$stage/src/data" "$app_dir/src/"
           cp -a "$stage/src/gamification" "$app_dir/src/"
-          cp -a "$stage/gamification" "$app_dir/"
           "${systemctl_cmd[@]}" restart "$service"
           [[ "$("${systemctl_cmd[@]}" is-active "$service")" == "active" ]] || {
             echo "::error::سرویس backend پس از restart فعال نشد."
@@ -328,7 +325,6 @@ jobs:
           cp -a "$backup/src/types" "$app_dir/src/"
           cp -a "$backup/src/data" "$app_dir/src/"
           cp -a "$backup/src/gamification" "$app_dir/src/"
-          cp -a "$backup/gamification" "$app_dir/"
           "${systemctl_cmd[@]}" restart "$service"
           [[ "$("${systemctl_cmd[@]}" is-active "$service")" == "active" ]] || {
             echo "::error::سرویس backend پس از rollback فعال نشد."
@@ -500,7 +496,6 @@ jobs:
           cp -a "$backup/src/types" "$app_dir/src/"
           cp -a "$backup/src/data" "$app_dir/src/"
           cp -a "$backup/src/gamification" "$app_dir/src/"
-          cp -a "$backup/gamification" "$app_dir/"
           "${systemctl_cmd[@]}" restart "$service"
           [[ "$("${systemctl_cmd[@]}" is-active "$service")" == "active" ]] || {
             echo "::error::سرویس backend پس از rollback فعال نشد."
@@ -567,7 +562,6 @@ jobs:
             cp -a "$backend_backup/src/types" "$app_dir/src/"
             cp -a "$backend_backup/src/data" "$app_dir/src/"
             cp -a "$backend_backup/src/gamification" "$app_dir/src/"
-            cp -a "$backend_backup/gamification" "$app_dir/"
             systemctl_bin="$(command -v systemctl)"
             if [[ "$(id -u)" -eq 0 ]]; then
               systemctl_cmd=("$systemctl_bin")
