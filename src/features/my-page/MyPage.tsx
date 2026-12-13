@@ -62,7 +62,6 @@ import {
   STORAGE_KEYS,
   writeScopedStorage,
 } from '../../lib/storage';
-import { loadAdminReviewStore } from '../../services/admin.service';
 import {
   changeUserPassword,
   hasConfiguredPassword,
@@ -91,6 +90,7 @@ import { ResolvedUserRoleSkill } from '../../types/role';
 import { AuthSession, UserProfile } from '../../types/user';
 import { renderPlatformIcon } from '../activity-registration/LinkActivityIntroSection';
 import { ActivityDetailPage } from './ActivityDetailPage';
+import { useSyncedVerification } from '../dashboard/useSyncedVerification';
 
 interface MyPageProps {
   user: UserProfile | null;
@@ -241,6 +241,11 @@ export const MyPage: React.FC<MyPageProps> = ({
   onNotify,
 }) => {
   const accountScopeKey = useMemo(() => getAccountScopeKey(user), [user]);
+  const syncedVerification = useSyncedVerification(user, activity);
+  const identityReviewStatus = syncedVerification.getStatus('identity', '');
+  const identityVerified = identityReviewStatus
+    ? identityReviewStatus === 'verified'
+    : Boolean(user?.shahkarVerified);
 
   const loadSocialForAccount = (
     targetUser: UserProfile | null,
@@ -426,13 +431,13 @@ export const MyPage: React.FC<MyPageProps> = ({
   }, [user?.id, user?.phone]);
 
   const resolvedRoleSkills = useMemo(() => {
-    const reviewStore = loadAdminReviewStore();
+    const reviewStore = syncedVerification.reviewStore;
     return resolveUserRoleSkills(
       activity.profileCards.map((card) => ({ card })),
       catalogEntries,
       reviewStore
     );
-  }, [activity.profileCards, catalogEntries]);
+  }, [activity.profileCards, catalogEntries, syncedVerification.reviewStore]);
 
   const [activeSheet, setActiveSheet] = useState<null | 'dm' | 'synergy' | 'report'>(null);
 
@@ -1312,11 +1317,11 @@ export const MyPage: React.FC<MyPageProps> = ({
                 type="button"
                 disabled={isVerifyingIdentity}
                 onClick={() => {
-                  if (user?.shahkarVerified) {
+                  if (identityVerified) {
                     onNotify(
                       'success',
-                      'احراز هویت شاهکار شما تأیید شده است',
-                      user.phone ? `شماره ثبت‌شده: ${toPersianDigits(user.phone)}` : undefined
+                      'هویت شما تأیید شده است',
+                      user?.phone ? `شماره ثبت‌شده: ${toPersianDigits(user.phone)}` : undefined
                     );
                     return;
                   }
@@ -1328,7 +1333,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                 <span>
                   {isVerifyingIdentity
                     ? 'در حال تطبیق شاهکار...'
-                    : user?.shahkarVerified
+                    : identityVerified
                     ? 'امنیت و وضعیت احراز هویت'
                     : 'شروع احراز هویت شاهکار'}
                 </span>

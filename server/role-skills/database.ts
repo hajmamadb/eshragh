@@ -1,5 +1,4 @@
-import fs from 'fs';
-import path from 'path';
+import { openDatabase } from '../database/unified';
 import { DatabaseSync } from 'node:sqlite';
 import {
   buildInitialRoleSkillEntries,
@@ -37,13 +36,7 @@ export class RoleSkillsSqliteRepository {
   private db: DatabaseSync;
 
   constructor(dbFilePath?: string) {
-    const resolvedPath =
-      dbFilePath || path.resolve(process.cwd(), 'data', 'role-skills.sqlite');
-    if (resolvedPath !== ':memory:') {
-      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
-    }
-    this.db = new DatabaseSync(resolvedPath);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    this.db = openDatabase(dbFilePath);
     this.initSchema();
     this.ensureSeeded();
   }

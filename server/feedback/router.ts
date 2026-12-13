@@ -77,16 +77,9 @@ export function createFeedbackRouter(): express.Router {
         res.status(400).json({ error: 'userId الزامی است.' });
         return;
       }
-      db.syncUserAndActivity({
-        userId: body.userId,
-        phone: body.phone,
-        fullName: body.fullName,
-        role: body.role,
-        province: body.province,
-        shahkarVerified: body.shahkarVerified,
-        profile: body.profile,
-        activity: body.activity,
-      });
+      const profile = body.profile;
+      if (!profile || profile.id !== body.userId) return res.status(400).json({ error: 'پروفایل معتبر لازم است.' });
+      db.upsertRegisteredUsers([{ profile }]);
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({

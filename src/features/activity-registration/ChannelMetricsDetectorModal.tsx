@@ -275,7 +275,10 @@ export const ChannelMetricsDetectorModal: React.FC<ChannelMetricsDetectorModalPr
       detectedAt: new Date().toISOString(),
     };
 
-    onApplyMetrics(nextMetrics);
+    const result = buildNextVersionedMetrics({
+      previousMetrics: initialMetrics, detectedMetrics: nextMetrics, seedKey: platformLabel,
+    });
+    onApplyMetrics(result?.metrics || initialMetrics || nextMetrics);
     onClose();
   };
 
@@ -587,3 +590,4 @@ export const ChannelMetricsDetectorModal: React.FC<ChannelMetricsDetectorModalPr
     </div>
   );
 };
+import { buildNextVersionedMetrics } from '../../lib/metrics-history';

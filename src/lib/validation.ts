@@ -14,7 +14,8 @@ export function sanitizeDigitsOnly(raw: string, maxLength: number): string {
 }
 
 export function normalizePhone(raw: string): string {
-  return sanitizeDigitsOnly(raw, IRAN_MOBILE_LENGTH);
+  const digits = toEnglishDigits(raw).replace(/\D/g, '');
+  return digits.replace(/^(?:0098|98)?(9\d{9})$/, '0$1').slice(0, IRAN_MOBILE_LENGTH);
 }
 
 export function validateIranianMobile(phone: string): string | null {

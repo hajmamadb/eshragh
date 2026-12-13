@@ -52,7 +52,8 @@ function computeInitialState(): PwaInstallState {
     isInstalled: standalone,
     isIos: detectIos(),
     isSwReady: false,
-    currentVersion: __APP_VERSION__,
+    currentVersion:
+      typeof __APP_VERSION__ === 'undefined' ? 'development' : __APP_VERSION__,
     serverVersion: null,
     versionStatus: 'checking',
   };
@@ -116,7 +117,12 @@ export function checkForServerBuild(): Promise<void> {
       updateState({
         serverVersion: result.version,
         versionStatus:
-          result.version === __APP_VERSION__ ? 'current' : 'update-available',
+          result.version ===
+          (typeof __APP_VERSION__ === 'undefined'
+            ? 'development'
+            : __APP_VERSION__)
+            ? 'current'
+            : 'update-available',
       });
       reportDiagnosticEvent('pwa.version.check.succeeded', {
         route: '/api/app-version',
@@ -214,7 +220,13 @@ export function initPwaSupport(): void {
       void checkForServerBuild().then(() => {
         reportDiagnosticEvent('pwa.sw.register.started');
         void navigator.serviceWorker
-          .register(`/sw.js?build=${encodeURIComponent(__APP_BUILD_ID__)}`, {
+          .register(
+            `/sw.js?build=${encodeURIComponent(
+              typeof __APP_BUILD_ID__ === 'undefined'
+                ? 'development'
+                : __APP_BUILD_ID__
+            )}`,
+            {
             scope: '/',
           })
           .then((reg) => {

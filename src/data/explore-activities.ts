@@ -43,6 +43,7 @@ export interface ExploreComment {
 export interface ExploreActivityItem {
   id: string;
   ownerFullName: string;
+  ownerIdentityVerified?: boolean;
   ownerUsername: string;
   ownerInitials: string;
   ownerProvince: string;

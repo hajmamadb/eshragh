@@ -21,6 +21,7 @@ export const STORAGE_KEYS = {
 
 export interface StorageWriteOptions {
   skipRemoteSync?: boolean;
+  syncValue?: unknown;
 }
 
 export interface StorageMutationEvent {
@@ -73,7 +74,7 @@ export function writeStorage<T>(
       notifyStorageSyncHooks({
         scope: 'global',
         baseKey: key,
-        value,
+        value: options?.syncValue ?? value,
       });
     }
     return true;
@@ -162,7 +163,7 @@ export function writeScopedStorage<T>(
   const ok = writeStorage<T>(`${baseKey}__${resolvedScope}`, value, {
     skipRemoteSync: true,
   });
-  if (ok && !options?.skipRemoteSync) {
+  if (!options?.skipRemoteSync) {
     notifyStorageSyncHooks({
       scope: 'scoped',
       baseKey,

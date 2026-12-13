@@ -264,7 +264,7 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
       flattenedEnvironments.filter((e) =>
         isEnvOk(e.env.id, e.env.verificationStatus === 'verified')
       ).length,
-    [flattenedEnvironments]
+    [flattenedEnvironments, getStatus]
   );
   const avgEvaluationScore = useMemo(() => {
     const scored = userEvaluations.filter(
@@ -282,7 +282,10 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
 
   // Compute overall 4-stage verification completeness
   const verificationSteps = useMemo(() => {
-    const identityDone = Boolean(user?.shahkarVerified);
+    const identityReviewStatus = getStatus('identity', '');
+    const identityDone = identityReviewStatus
+      ? identityReviewStatus === 'verified'
+      : Boolean(user?.shahkarVerified);
     const ownershipDone =
       flattenedEnvironments.length > 0 && verifiedEnvsCount === flattenedEnvironments.length;
     const skillsVerifiedCount = activity.profileCards.reduce((acc, card) => {
@@ -1043,8 +1046,8 @@ export const DashboardKpiDetailView: React.FC<DashboardKpiDetailViewProps> = ({
                 ۱- احراز هویت فردی (تطبیق شاهکار)
               </div>
               <div className="text-[11px] text-status-gray">
-                {user?.shahkarVerified
-                  ? 'کد ملی و شماره همراه شما با موفقیت تطبیق داده شده است.'
+                {verificationSteps.identityDone
+                  ? 'هویت شما تأیید شده است.'
                   : 'احراز هویت فردی در انتظار تکمیل است.'}
               </div>
             </div>

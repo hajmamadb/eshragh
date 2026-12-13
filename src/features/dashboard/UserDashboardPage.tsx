@@ -523,7 +523,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       await new Promise((r) => setTimeout(r, 650 - elapsed));
     }
 
-    const { metrics: nextMetrics, latestSnapshot, usedPrototypeFallback } =
+    const result =
       buildNextVersionedMetrics({
         previousMetrics: item.metrics,
         detectedMetrics: res.ok ? res.metrics : null,
@@ -532,30 +532,17 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       });
 
     setUpdatingMetricsByEnv((prev) => ({ ...prev, [envId]: false }));
-    handleApplyEnvironmentMetrics(item.card.id, envId, nextMetrics);
-
-    if (usedPrototypeFallback && !screenshotFile) {
-      setScreenshotUploaderOpenByEnv((prev) => ({ ...prev, [envId]: true }));
+    if (!result) {
+      setScreenshotUploaderOpenByEnv(prev => ({ ...prev, [envId]: true }));
+      setMetricsFeedbackByEnv(prev => ({ ...prev, [envId]: {
+        type: 'error', text: 'آمار قابل ثبت دریافت نشد. تصویر آمار را بارگذاری کنید.', suggestScreenshot: true,
+      } }));
+      return;
     }
-
-    setMetricsFeedbackByEnv((prevMap) => ({
-      ...prevMap,
-      [envId]: screenshotFile
-        ? {
-            type: 'success',
-            text: `نسخه ${toPersianDigits(latestSnapshot.version)} از روی اسکرین‌شات «${screenshotFile.name}» استخراج و ثبت شد.`,
-          }
-        : usedPrototypeFallback
-        ? {
-            type: 'success',
-            text: `نسخه ${toPersianDigits(latestSnapshot.version)} آمار به‌روزرسانی و در تاریخچه ثبت شد. در صورت نیاز می‌توانید اسکرین‌شات صفحه کانال را نیز زیر همین بخش بارگذاری کنید.`,
-            suggestScreenshot: true,
-          }
-        : {
-            type: 'success',
-            text: `نسخه ${toPersianDigits(latestSnapshot.version)} آمار مستقیم از لینک استخراج و ثبت شد.`,
-          },
-    }));
+    handleApplyEnvironmentMetrics(item.card.id, envId, result.metrics);
+    setMetricsFeedbackByEnv(prev => ({ ...prev, [envId]: {
+      type: 'success', text: 'نسخه ' + toPersianDigits(result.latestSnapshot.version) + ' آمار ثبت شد.',
+    } }));
   };
 
   const activeDocTarget = useMemo(() => {
@@ -920,8 +907,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
               اطلاعات کاربر
             </h2>
           </div>
-          {user?.shahkarVerified ? (
-            <D4StatusChip status="green" label="تأیید شاهکار" compact />
+          {(synced.getStatus('identity', '') ?? (user?.shahkarVerified ? 'verified' : null)) === 'verified' ? (
+            <D4StatusChip status="green" label="هویت تأییدشده" compact />
           ) : (
             <D4StatusChip status="blue" label="حساب فعال" compact />
           )}
@@ -1513,7 +1500,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           </div>
           {(() => {
             const idStatus = synced.getStatus('identity', '');
-            const isVerified = idStatus === 'verified' || user?.shahkarVerified;
+            const isVerified = idStatus ? idStatus === 'verified' : Boolean(user?.shahkarVerified);
             return (
               <div className="flex shrink-0 items-center gap-1.5">
                 <D4StatusChip

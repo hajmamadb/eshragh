@@ -54,7 +54,7 @@
                                     │
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│         Persistence Layer: SQLite (data/gamification.sqlite)            │
+│         Persistence Layer: SQLite (data/eshragh-core.sqlite)            │
 │              + Express REST API (/api/gamification/*)                   │
 │              + Client Sync / Offline Cache Fallback                     │
 └─────────────────────────────────────────────────────────────────────────┘

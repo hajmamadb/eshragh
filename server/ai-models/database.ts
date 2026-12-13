@@ -1,6 +1,5 @@
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
+import { openDatabase } from '../database/unified';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AiApiMode,
@@ -132,11 +131,7 @@ export class AiModelsRepository {
   private readonly db: DatabaseSync;
 
   constructor(dbFilePath?: string) {
-    const targetPath =
-      dbFilePath || path.resolve(process.cwd(), 'data', 'ai-models.sqlite');
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    this.db = new DatabaseSync(targetPath);
-    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db = openDatabase(dbFilePath);
     this.initSchema();
     this.ensureSeeded();
   }

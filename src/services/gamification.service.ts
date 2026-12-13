@@ -901,14 +901,10 @@ export async function syncLiveUserToGamification(
 
   // Check admin override on identity if present
   const reviews = adminReviews || readStorage<AdminReviewStore>(STORAGE_KEYS.ADMIN_REVIEWS, {});
-  const identityOverride = Object.entries(reviews).find(
-    ([k]) => k.includes('live-current-user') && k.includes('identity')
-  )?.[1];
-
-  const personalVerified =
-    identityOverride?.status === 'verified' ||
-    Boolean(user.shahkarVerified) ||
-    user.status === 'approved';
+  const identityOverride = reviews['live-identity-' + user.id];
+  const personalVerified = identityOverride
+    ? identityOverride.status === 'verified'
+    : user.shahkarVerified === true;
 
   const educationLevel =
     user.seminaryStatus === 'seminary'

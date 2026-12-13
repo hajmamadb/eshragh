@@ -1,7 +1,6 @@
 import { randomUUID } from 'crypto';
 import { DatabaseSync } from 'node:sqlite';
-import fs from 'fs';
-import path from 'path';
+import { openDatabase } from '../database/unified';
 import { sendBaleMessage } from '../bale/client';
 import {
   DiagnosticEvent,
@@ -35,15 +34,8 @@ export interface DiagnosticRecord {
 export class DiagnosticsRepository {
   private readonly db: DatabaseSync;
 
-  constructor(
-    filePath =
-      process.env.DIAGNOSTICS_DB_PATH?.trim() ||
-      path.resolve(process.cwd(), 'data', 'diagnostics.sqlite')
-  ) {
-    if (filePath !== ':memory:') {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    }
-    this.db = new DatabaseSync(filePath);
+  constructor(filePath?: string) {
+    this.db = openDatabase(filePath ?? (process.env.DIAGNOSTICS_DB_PATH === ':memory:' ? ':memory:' : undefined));
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS diagnostic_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

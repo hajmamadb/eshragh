@@ -323,6 +323,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         dbOtherItems.push({
           id: `db-${entry.userId}-${card.id}`,
           ownerFullName: entry.fullName,
+          ownerIdentityVerified: entry.identityVerified,
           ownerUsername: entry.username,
           ownerInitials: entry.initials,
           ownerProvince: entry.province,

@@ -146,7 +146,7 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
       verified,
     }));
     const primaryEnv = envLinks.find((e) => e.verified) || envLinks[0] || null;
-    const isVerifiedAccount = envLinks.some((e) => e.verified);
+    const isVerifiedAccount = items[0]?.ownerIdentityVerified === true;
 
     return { skills, envLinks, primaryEnv, isVerifiedAccount };
   }, [items]);

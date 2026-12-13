@@ -1,5 +1,4 @@
-import fs from 'fs';
-import path from 'path';
+import { openDatabase } from '../database/unified';
 import { DatabaseSync } from 'node:sqlite';
 
 export interface TsmsSettings {
@@ -11,9 +10,8 @@ export interface TsmsSettings {
 export class TsmsSettingsRepository {
   private readonly db: DatabaseSync;
 
-  constructor(filePath = path.resolve(process.cwd(), 'data', 'tsms.sqlite')) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    this.db = new DatabaseSync(filePath);
+  constructor(filePath?: string) {
+    this.db = openDatabase(filePath);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS tsms_settings (
         setting_key TEXT PRIMARY KEY,

@@ -107,7 +107,10 @@ export function reportDiagnosticEvent(
       (navigator as Navigator & { standalone?: boolean }).standalone
     );
   const context = {
-    buildId: __APP_BUILD_ID__,
+    buildId:
+      typeof __APP_BUILD_ID__ === 'undefined'
+        ? 'development'
+        : __APP_BUILD_ID__,
     route: options.route || getRoute(),
     browser: getBrowser(),
     os: getOperatingSystem(),

@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import './lib/firebase';
 import { useCallback, useEffect, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
@@ -56,15 +55,10 @@ import {
   verifyShahkarBackend,
 } from './services/auth.service';
 import {
-  pullPhoneAccountFromCloud,
-  scheduleCloudSync,
-} from './services/cloud-sync.service';
-import {
   getUnreadDirectCount,
   openOrCreateDirectThread,
   PeerDescriptor,
 } from './services/direct.service';
-import { syncUserProfileToCoreDb } from './services/feedback.service';
 import {
   emitGamificationEvent,
   fetchGamificationState,
@@ -225,6 +219,12 @@ export default function App() {
   );
 
   useEffect(() => {
+    const onError = (event: Event) => pushToast('error', 'خطای ذخیره‌سازی', (event as CustomEvent<string>).detail);
+    window.addEventListener('db-error', onError);
+    return () => window.removeEventListener('db-error', onError);
+  }, [pushToast]);
+
+  useEffect(() => {
     const noticeStorageKey = 'eshragh_pwa_update_notice_target';
     let lastNotifiedTarget: string | null = null;
     const readPendingTarget = (): string | null => {
@@ -370,9 +370,10 @@ export default function App() {
   const hydrateAccountFromServerDb = useCallback(
     async (user: UserProfile, scopeKey: string) => {
       const result = await hydrateAccountStateFromDb(user, scopeKey);
+      if (getAccountScopeKey(getAuthSession().user) !== scopeKey) return;
       if (result.profile) {
         setSession((prev) => {
-          if (!prev.isAuthenticated) return prev;
+          if (!prev.isAuthenticated || getAccountScopeKey(prev.user) !== scopeKey) return prev;
           const nextSession: AuthSession = { ...prev, user: result.profile };
           saveAuthSession(nextSession);
           return nextSession;
@@ -415,55 +416,8 @@ export default function App() {
         void syncLiveUserToGamification(session.user, activity);
       }
     });
-    if (session.isAuthenticated && session.user) {
-      void syncUserProfileToCoreDb(session.user, activity);
-    }
   }, [session.isAuthenticated, session.user, activity]);
 
-  const hydrateFromCloudIfPresent = useCallback(async (user: UserProfile, scopeKey: string) => {
-    try {
-      const remote = await pullPhoneAccountFromCloud(user);
-      if (!remote) return;
-
-      const localActivity = loadActivityRecord(scopeKey);
-      const remoteActivity = remote.activity as Partial<ActivityRecord> | undefined;
-
-      if (
-        remoteActivity &&
-        Array.isArray(remoteActivity.profileCards) &&
-        localActivity.profileCards.length === 0 &&
-        remoteActivity.profileCards.length > 0
-      ) {
-        const mergedActivity: ActivityRecord = {
-          ...createEmptyActivityRecord(),
-          ...remoteActivity,
-        };
-        const saved = saveActivityRecord(mergedActivity, scopeKey);
-        setActivity(saved);
-        setLastSavedAt(saved.updatedAt);
-      }
-
-      if (remote.socialProfile && typeof remote.socialProfile === 'object') {
-        writeScopedStorage(STORAGE_KEYS.SOCIAL_PROFILE, remote.socialProfile, scopeKey);
-      }
-      if (remote.directState && typeof remote.directState === 'object') {
-        writeScopedStorage(STORAGE_KEYS.DIRECT_MESSAGES, remote.directState, scopeKey);
-        setUnreadDirectCount(getUnreadDirectCount(scopeKey));
-      }
-      if (remote.exploreInteractions && typeof remote.exploreInteractions === 'object') {
-        writeScopedStorage(
-          STORAGE_KEYS.EXPLORE_INTERACTIONS,
-          remote.exploreInteractions,
-          scopeKey
-        );
-      }
-      if (remote.profile && typeof remote.profile === 'object') {
-        setRegisteredUserProfile(user);
-      }
-    } catch {
-      // Cloud sync is additive and never blocks phone-scoped local persistence
-    }
-  }, []);
 
   const handleAuthSuccess = (nextSession: AuthSession, message: string) => {
     const nextScopeKey = getAccountScopeKey(nextSession.user);
@@ -509,7 +463,6 @@ export default function App() {
 
     if (nextSession.user) {
       void hydrateAccountFromServerDb(nextSession.user, nextScopeKey);
-      void hydrateFromCloudIfPresent(nextSession.user, nextScopeKey);
       void syncLiveUserToGamification(nextSession.user, nextActivity).then(() => {
         if (nextSession.user) {
           void emitGamificationEvent({
@@ -532,7 +485,6 @@ export default function App() {
       setSession(nextSession);
       saveAuthSession(nextSession);
       setRegisteredUserProfile(user);
-      scheduleCloudSync(user, activity);
       reportDiagnosticEvent('auth.password_setup.succeeded', {
         authMethod: diagnosticAuthMethod(session.authMethod),
         route: '/security-setup',
@@ -570,7 +522,6 @@ export default function App() {
     const saved = saveActivityRecord(next, accountScopeKey);
     setActivity(saved);
     setLastSavedAt(saved.updatedAt);
-    scheduleCloudSync(session.user, saved);
   };
 
   const handleUpdateUserProfile = (
@@ -599,7 +550,6 @@ export default function App() {
     setSession(nextSession);
     saveAuthSession(nextSession);
     setRegisteredUserProfile(updatedUser);
-    scheduleCloudSync(updatedUser, activity);
   };
 
   const handleVerifyIdentity = async () => {
@@ -889,7 +839,6 @@ export default function App() {
               onPublishedProfileCard={() => {
                 const updatedSession = updateUserLifecycleStatus('activity_registered');
                 setSession(updatedSession);
-                scheduleCloudSync(updatedSession.user, activity);
                 setCurrentPage('my-page');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}

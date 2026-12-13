@@ -1,5 +1,5 @@
 import express from 'express';
-import { AccountStatePatch, getCoreDatabase } from '../database/core';
+import { AccountConflict, AccountStatePatch, getCoreDatabase } from '../database/core';
 
 const ALLOWED_GLOBAL_KEYS = new Set<string>(['custom_role_bank']);
 
@@ -131,6 +131,9 @@ export function createStateRouter(): express.Router {
         updatedAt: updated.updatedAt,
       });
     } catch (error) {
+      if (error instanceof AccountConflict || (error instanceof Error && error.message.includes('UNIQUE constraint failed'))) {
+        return res.status(409).json({ error: 'اطلاعات هویتی با حساب دیگری تداخل دارد.' });
+      }
       return res.status(500).json({
         error:
           error instanceof Error

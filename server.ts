@@ -3097,18 +3097,6 @@ app.post('/api/activity/detect-metrics', async (req, res) => {
         firstCrawlerMetrics,
         cleanDescription,
       });
-    } else {
-      usedModel = 'public-crawler';
-      parsed = {
-        membersCount: '',
-        avgViewsLast30Posts: '',
-        avgPostsLastWeek: '',
-        activityPulse: 'unknown',
-        detectionSource: 'unavailable',
-        confidence: 'low',
-        metricsNote:
-          'دسترسی مستقیم عمومی به آمار این لینک محدود بود؛ در صورت عمومی بودن کانال دقایقی بعد دوباره تلاش کنید.',
-      };
     }
 
     if (!parsed) {
@@ -4315,8 +4303,19 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
+    const appVersion = fs
+      .readFileSync(path.resolve(__dirname, 'APP_VERSION'), 'utf8')
+      .trim();
+    const buildId =
+      process.env.GITHUB_SHA ||
+      process.env.BUILD_ID ||
+      'development';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
+      define: {
+        __APP_VERSION__: JSON.stringify(appVersion),
+        __APP_BUILD_ID__: JSON.stringify(buildId),
+      },
       server: {
         middlewareMode: true,
         hmr: false,

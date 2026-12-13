@@ -1,5 +1,4 @@
-import fs from 'fs';
-import path from 'path';
+import { openDatabase } from '../database/unified';
 import { DatabaseSync } from 'node:sqlite';
 
 export const DEFAULT_OTP_MESSAGE_TEMPLATE =
@@ -23,13 +22,8 @@ export interface BaleSettings {
 export class BaleSettingsRepository {
   private readonly db: DatabaseSync;
 
-  constructor(
-    filePath =
-      process.env.BALE_SETTINGS_DB_PATH?.trim() ||
-      path.resolve(process.cwd(), 'data', 'bale.sqlite')
-  ) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    this.db = new DatabaseSync(filePath);
+  constructor(filePath?: string) {
+    this.db = openDatabase(filePath ?? (process.env.BALE_SETTINGS_DB_PATH === ':memory:' ? ':memory:' : undefined));
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS bale_settings (
         setting_key TEXT PRIMARY KEY,

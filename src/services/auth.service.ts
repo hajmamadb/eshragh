@@ -291,9 +291,6 @@ function getRegisteredUsers(): StoredUserEntry[] {
   return readStorage<StoredUserEntry[]>(STORAGE_KEYS.REGISTERED_USERS, []);
 }
 
-function saveRegisteredUsers(users: StoredUserEntry[]): boolean {
-  return writeStorage(STORAGE_KEYS.REGISTERED_USERS, users);
-}
 
 function upsertRegisteredUser(profile: UserProfile, passwordMock?: string): boolean {
   const targetScope = getAccountScopeKey(profile);
@@ -310,7 +307,9 @@ function upsertRegisteredUser(profile: UserProfile, passwordMock?: string): bool
   } else {
     existingUsers.push({ profile, passwordMock });
   }
-  return saveRegisteredUsers(existingUsers);
+  return writeStorage(STORAGE_KEYS.REGISTERED_USERS, existingUsers, {
+    syncValue: [{ profile, passwordMock }],
+  });
 }
 
 export function hasConfiguredPassword(profile: UserProfile): boolean {
@@ -877,6 +876,7 @@ export function loginWithExternalGatewayMock(
   const profile: UserProfile = found
     ? {
         ...found.profile,
+        identifierValue: normalizedId,
         shahkarVerified: true,
         shahkarTrackingId: shahkarMeta?.trackingId,
         shahkarMode: shahkarMeta?.mode,

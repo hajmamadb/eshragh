@@ -2,7 +2,7 @@ import { RoleSkillEntry } from '../types/role';
 
 /**
  * Full authoritative Role-Skill Excel/CSV seed table (Columns A-D + Column E).
- * Loaded once into SQLite (`data/role-skills.sqlite`) on initial bootstrap.
+ * Loaded once into SQLite (`data/eshragh-core.sqlite`) on initial bootstrap.
  * All runtime reads & edits go through the database API (`/api/role-skills`).
  */
 export const INITIAL_ROLE_SKILL_CSV = `نقش,حوزه تخصصی,تخصص,گرایش / مهارت

@@ -1,12 +1,10 @@
-import fs from 'fs';
-import path from 'path';
+import { openDatabase } from '../database/unified';
 import { DatabaseSync } from 'node:sqlite';
 import { createInitialGamificationSeed } from '../../src/gamification/seed';
 import { GamificationDatabaseSnapshot } from '../../src/gamification/types';
 
 // ============================================================================
 // Persistent SQLite Database Layer for Gamification Subsystem
-// Stores every entity in normalized relational tables inside data/gamification.sqlite
 // ============================================================================
 
 const TABLE_SPECS: Array<{
@@ -46,13 +44,7 @@ export class GamificationSqliteRepository {
   private cache: GamificationDatabaseSnapshot;
 
   constructor(dbFilePath?: string) {
-    const resolvedPath =
-      dbFilePath || path.resolve(process.cwd(), 'data', 'gamification.sqlite');
-    if (resolvedPath !== ':memory:') {
-      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
-    }
-    this.db = new DatabaseSync(resolvedPath);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    this.db = openDatabase(dbFilePath);
     this.initSchema();
     this.cache = this.loadOrSeed();
   }

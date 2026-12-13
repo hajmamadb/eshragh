@@ -1,7 +1,21 @@
 import crypto from 'crypto';
+import { toEnglishDigits } from '../../src/lib/normalization';
+import { normalizePhone } from '../../src/lib/validation';
+
+export class AccountConflict extends Error {
+  constructor() { super('شناسه یا شماره با حساب ثبت‌شده سازگار نیست.'); }
+}
+
+function canonicalScope(scope: string) {
+  const match = /^(phone|foreign|id)_(.+)$/.exec(toEnglishDigits(scope.trim()));
+  if (!match || !/^[+\d ()-]+$/.test(match[2])) return scope.trim();
+  const digits = match[2].replace(/\D/g, '');
+  return match[1] + '_' + (match[1] === 'phone' ? normalizePhone(digits) : digits);
+}
 import fs from 'fs';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
+import { databaseName, openDatabase } from './unified';
 import { APP_PAGES_CATALOG, AppPageDefinition } from '../../src/lib/routes';
 import {
   calculateSkillValidityFormula,
@@ -117,18 +131,51 @@ export class EshraghCoreDatabase {
   constructor(dbFilePath?: string) {
     this.dataDir = path.resolve(process.cwd(), 'data');
     this.uploadsDir = path.join(this.dataDir, 'uploads', 'feedback');
-    const targetPath = dbFilePath || path.join(this.dataDir, 'eshragh-core.sqlite');
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.mkdirSync(this.uploadsDir, { recursive: true });
-
-    this.db = new DatabaseSync(targetPath);
-    this.db.exec('PRAGMA journal_mode = WAL;');
-    this.db.exec('PRAGMA foreign_keys = ON;');
+    this.db = openDatabase(dbFilePath);
     this.initSchema();
+    this.installAccountHistory();
     this.ensureSkillEvaluationColumns();
     this.syncPagesRegistry();
     this.seedReferenceCatalogsIfEmpty();
     this.seedGroupsRegistryIfEmpty();
+  }
+
+  private installAccountHistory(): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS account_history (
+          revision INTEGER PRIMARY KEY,
+          account_scope_key TEXT NOT NULL,
+          domain TEXT NOT NULL,
+          value_json TEXT,
+          recorded_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS account_versions ON account_history(account_scope_key, domain, revision);
+      `);
+      for (const column of ['user_id', 'phone', 'identifier_value']) {
+        this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS unique_account_${column}
+          ON user_accounts_state(${column}) WHERE ${column} <> ''`);
+      }
+      for (const domain of ['profile', 'activity', 'social_profile', 'direct_messages',
+        'explore_interactions', 'diagnosis_result', 'role_selection', 'follow_up_answers', 'activity_draft']) {
+        const column = domain + '_json';
+        this.db.exec(`
+          CREATE TRIGGER IF NOT EXISTS record_${domain}_change
+          BEFORE UPDATE OF ${column} ON user_accounts_state
+          WHEN OLD.${column} IS NOT NULL AND OLD.${column} IS NOT NEW.${column}
+          BEGIN
+            INSERT INTO account_history(account_scope_key,domain,value_json,recorded_at)
+            VALUES(OLD.account_scope_key,'${domain}',OLD.${column},OLD.updated_at);
+          END;
+        `);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   private initSchema(): void {
@@ -999,7 +1046,7 @@ export class EshraghCoreDatabase {
     return true;
   }
 
-  public syncUserAndActivity(payload: {
+  private syncUserAndActivity(payload: {
     userId: string;
     phone?: string;
     fullName?: string;
@@ -1017,17 +1064,6 @@ export class EshraghCoreDatabase {
     const role = String(payload.role || '').trim().slice(0, 80);
     const province = String(payload.province || '').trim().slice(0, 80);
 
-    // Avoid UNIQUE constraint conflict on phone when a user_id format changed
-    if (phone) {
-      const conflictRow = this.db
-        .prepare('SELECT user_id FROM users_registry WHERE phone = ? AND user_id != ?')
-        .get(phone, userId) as { user_id?: string } | undefined;
-      if (conflictRow?.user_id) {
-        this.db
-          .prepare('UPDATE users_registry SET phone = NULL WHERE user_id = ?')
-          .run(conflictRow.user_id);
-      }
-    }
 
     this.db
       .prepare(
@@ -1051,7 +1087,7 @@ export class EshraghCoreDatabase {
         role,
         province,
         payload.shahkarVerified ? 1 : 0,
-        JSON.stringify(payload.profile || {}).slice(0, 32000),
+        JSON.stringify(payload.profile || {}),
         now,
         now,
         now
@@ -1087,7 +1123,7 @@ export class EshraghCoreDatabase {
           primaryRole,
           specialty,
           cards.length,
-          JSON.stringify(act).slice(0, 512_000),
+          JSON.stringify(act),
           now
         );
     }
@@ -1125,7 +1161,7 @@ export class EshraghCoreDatabase {
     scopeKey: string,
     hints?: { phone?: string; identifierValue?: string }
   ): AccountStateBundle | null {
-    const cleanScope = String(scopeKey || '').trim().slice(0, 120);
+    const cleanScope = canonicalScope(scopeKey);
     let row: Record<string, unknown> | undefined;
 
     if (cleanScope) {
@@ -1134,32 +1170,12 @@ export class EshraghCoreDatabase {
         .get(cleanScope) as Record<string, unknown> | undefined;
     }
 
-    if (!row && hints?.phone) {
-      const cleanPhone = String(hints.phone).trim().slice(0, 40);
-      if (cleanPhone) {
-        row = this.db
-          .prepare('SELECT * FROM user_accounts_state WHERE phone = ? ORDER BY updated_at DESC LIMIT 1')
-          .get(cleanPhone) as Record<string, unknown> | undefined;
-      }
-    }
-
-    if (!row && hints?.identifierValue) {
-      const cleanId = String(hints.identifierValue).trim().slice(0, 40);
-      if (cleanId) {
-        row = this.db
-          .prepare(
-            'SELECT * FROM user_accounts_state WHERE identifier_value = ? ORDER BY updated_at DESC LIMIT 1'
-          )
-          .get(cleanId) as Record<string, unknown> | undefined;
-      }
-    }
-
     if (!row) return null;
     return this.rowToAccountBundle(row);
   }
 
   public upsertAccountState(scopeKey: string, patch: AccountStatePatch): AccountStateBundle {
-    const cleanScope = String(scopeKey || '').trim().slice(0, 120);
+    const cleanScope = canonicalScope(scopeKey);
     if (!cleanScope || cleanScope === 'guest') {
       throw new Error('شناسه حساب کاربری برای ذخیره‌سازی نامعتبر است.');
     }
@@ -1171,34 +1187,38 @@ export class EshraghCoreDatabase {
     const now = new Date().toISOString();
     const clearSet = new Set<string>(Array.isArray(patch.clearDomains) ? patch.clearDomains : []);
 
-    const profileObj =
-      patch.profile && typeof patch.profile === 'object'
-        ? patch.profile
-        : this.safeJsonParse<Record<string, unknown>>(existingRow?.profile_json);
-
-    const userId = String(
-      patch.userId ||
-        profileObj?.id ||
-        existingRow?.user_id ||
-        `usr_${cleanScope}`
-    )
-      .trim()
-      .slice(0, 100);
-
-    const phone = String(
-      patch.phone || profileObj?.phone || existingRow?.phone || ''
-    )
-      .trim()
-      .slice(0, 40);
-
-    const identifierValue = String(
-      patch.identifierValue ||
-        profileObj?.identifierValue ||
-        existingRow?.identifier_value ||
-        ''
-    )
-      .trim()
-      .slice(0, 40);
+    const previous = this.safeJsonParse<Record<string, unknown>>(existingRow?.profile_json);
+    const incoming = patch.profile;
+    const userId = String(existingRow?.user_id || patch.userId || incoming?.id || 'usr_' + cleanScope).trim();
+    const scopePhone = cleanScope.startsWith('phone_') ? cleanScope.slice(6) : '';
+    const scopeCode = /^(foreign|id)_/.test(cleanScope) ? cleanScope.split('_')[1] : '';
+    const digits = (value: unknown) => toEnglishDigits(String(value || '')).replace(/\D/g, '');
+    const phoneCandidates = [scopePhone, existingRow?.phone, previous?.phone, patch.phone, incoming?.phone]
+      .filter(Boolean).map(value => {
+        const raw = digits(value);
+        if (scopeCode && raw === scopeCode) return '';
+        if (raw.length > 11 && !/^(?:0098|98)9\d{9}$/.test(raw)) throw new AccountConflict();
+        return normalizePhone(raw);
+      }).filter(Boolean);
+    const codes = [scopeCode, existingRow?.identifier_value, previous?.identifierValue,
+      patch.identifierValue, incoming?.identifierValue].map(digits).filter(Boolean);
+    if (!userId || userId.length > 100 || cleanScope.length > 120 ||
+        [patch.userId, incoming?.id].some(id => id && id !== userId) ||
+        new Set(phoneCandidates).size > 1 || new Set(codes).size > 1) throw new AccountConflict();
+    const phone = phoneCandidates[0] || '';
+    const identifierValue = codes[0] || '';
+    const stale = Date.parse(String(previous?.updatedAt)) > Date.parse(String(incoming?.updatedAt));
+    if (incoming || previous) {
+      const profile = stale ? { ...incoming, ...previous } : { ...previous, ...incoming };
+      if (previous?.shahkarVerified === true) {
+        profile.shahkarVerified = true;
+        profile.shahkarTrackingId = previous.shahkarTrackingId || profile.shahkarTrackingId;
+        profile.shahkarMode = previous.shahkarMode || profile.shahkarMode;
+      }
+      if (previous?.createdAt) profile.createdAt = previous.createdAt;
+      patch = { ...patch, profile: { ...profile, id: userId, phone: phone || scopeCode, identifierValue } };
+    }
+    clearSet.delete('profile');
 
     const passwordMock =
       typeof patch.passwordMock === 'string' && patch.passwordMock.trim()
@@ -1214,7 +1234,7 @@ export class EshraghCoreDatabase {
       if (clearSet.has(domainKey)) return null;
       if (incoming !== undefined) {
         if (incoming === null) return null;
-        return JSON.stringify(incoming).slice(0, maxChars);
+        return JSON.stringify(incoming);
       }
       return typeof existingVal === 'string' ? existingVal : null;
     };
@@ -1351,10 +1371,10 @@ export class EshraghCoreDatabase {
     for (const entry of entries) {
       if (!entry?.profile || typeof entry.profile !== 'object') continue;
       const p = entry.profile;
-      const phone = String(p.phone || '').trim();
+      const phone = normalizePhone(String(p.phone || ''));
       const nationality = String(p.nationality || 'iranian');
       const identifierType = String(p.identifierType || 'national_code');
-      const identifierValue = String(p.identifierValue || '').replace(/\D+/g, '');
+      const identifierValue = toEnglishDigits(String(p.identifierValue || '')).replace(/\D+/g, '');
 
       let scopeKey = '';
       if ((nationality === 'foreign' || identifierType === 'unique_foreign_code') && identifierValue) {
@@ -1465,16 +1485,19 @@ export class EshraghCoreDatabase {
       for (const [itemId, rawVal] of entries) {
         if (!itemId || !rawVal || typeof rawVal !== 'object') continue;
         const val = rawVal as Record<string, unknown>;
+        const prior = this.db.prepare('SELECT updated_at, notes_history_json FROM admin_reviews_store WHERE item_id = ?')
+          .get(itemId) as { updated_at: string; notes_history_json: string } | undefined;
+        const updatedAt = Date.parse(String(val.updatedAt || now));
+        if (!Number.isFinite(updatedAt) || (prior && Date.parse(prior.updated_at) >= updatedAt)) continue;
+        const notes = [...(Array.isArray(val.notesHistory) ? val.notesHistory : []),
+          ...(this.safeJsonParse<unknown[]>(prior?.notes_history_json) || [])];
         stmt.run(
-          itemId.slice(0, 180),
+          itemId,
           String(val.status || 'pending').slice(0, 40),
           String(val.latestNote || '').slice(0, 2000),
-          JSON.stringify(Array.isArray(val.notesHistory) ? val.notesHistory.slice(0, 25) : []).slice(
-            0,
-            64_000
-          ),
+          JSON.stringify(Array.from(new Map(notes.map(note => [note?.id || JSON.stringify(note), note])).values())),
           actor.slice(0, 100),
-          String(val.updatedAt || now).slice(0, 40)
+          new Date(updatedAt).toISOString()
         );
         savedCount += 1;
       }
@@ -1948,7 +1971,7 @@ export class EshraghCoreDatabase {
       evaluatedBy,
       createdAt: now,
     };
-    const nextHistory = [newHistoryEntry, ...prevHistory].slice(0, 30);
+    const nextHistory = [newHistoryEntry, ...prevHistory];
 
     const cardId = String(payload.cardId || existingRow?.card_id || '').slice(0, 160);
     const userId = String(payload.userId || existingRow?.user_id || '').slice(0, 100);
@@ -2010,7 +2033,7 @@ export class EshraghCoreDatabase {
           validUntil,
           reminderAt,
           lifecycleStatus,
-          JSON.stringify(nextHistory).slice(0, 64_000),
+          JSON.stringify(nextHistory),
           now,
           now
         );
@@ -2197,7 +2220,7 @@ export class EshraghCoreDatabase {
             createdAt: nowIso,
           },
           ...prevHistory,
-        ].slice(0, 30);
+        ];
 
         this.db
           .prepare(
@@ -2209,7 +2232,7 @@ export class EshraghCoreDatabase {
                  updated_at = ?
              WHERE item_id = ?`
           )
-          .run(nowIso, JSON.stringify(nextHistory).slice(0, 64_000), nowIso, cleanId);
+          .run(nowIso, JSON.stringify(nextHistory), nowIso, cleanId);
 
         this.db
           .prepare(
@@ -2274,7 +2297,7 @@ export class EshraghCoreDatabase {
             createdAt: nowIso,
           },
           ...prevHistory,
-        ].slice(0, 30);
+        ];
 
         this.db
           .prepare(
@@ -2298,7 +2321,7 @@ export class EshraghCoreDatabase {
             nextRenewalCount,
             nowIso,
             finalNote,
-            JSON.stringify(nextHistory).slice(0, 64_000),
+            JSON.stringify(nextHistory),
             nowIso,
             cleanId
           );
@@ -2447,7 +2470,7 @@ export class EshraghCoreDatabase {
            value_json = excluded.value_json,
            updated_at = excluded.updated_at`
       )
-      .run(cleanKey, JSON.stringify(value ?? null).slice(0, 512_000), now);
+      .run(cleanKey, JSON.stringify(value ?? null), now);
   }
 
   public listAdminDossiersData(): {
@@ -2527,6 +2550,7 @@ export class EshraghCoreDatabase {
     stats: {
       totalUsers: number;
       shahkarVerifiedCount: number;
+      identityVerifiedCount: number;
       activeWithCardsCount: number;
       totalCardsCount: number;
       totalEnvironmentsCount: number;
@@ -2564,6 +2588,7 @@ export class EshraghCoreDatabase {
     }
 
     const seenUserIds = new Set<string>();
+    const reviews = this.getAdminReviews() as Record<string, { status: string }>;
     const users: Array<Record<string, unknown>> = [];
 
     const pushUser = (
@@ -2650,6 +2675,8 @@ export class EshraghCoreDatabase {
         seminaryStatus,
         educationSummary,
         shahkarVerified: Boolean(profile.shahkarVerified),
+        identityVerified: (reviews['live-identity-' + profile.id]?.status ??
+          (profile.shahkarVerified ? 'verified' : 'pending')) === 'verified',
         shahkarTrackingId: String(profile.shahkarTrackingId || ''),
         status: String(profile.status || 'initial_info'),
         username,
@@ -2715,6 +2742,7 @@ export class EshraghCoreDatabase {
       stats: {
         totalUsers: users.length,
         shahkarVerifiedCount: users.filter((u) => Boolean(u.shahkarVerified)).length,
+        identityVerifiedCount: users.filter((user) => user.identityVerified).length,
         activeWithCardsCount: users.filter((u) => Number(u.activitiesCount || 0) > 0).length,
         totalCardsCount: users.reduce((acc, u) => acc + Number(u.activitiesCount || 0), 0),
         totalEnvironmentsCount: users.reduce((acc, u) => acc + Number(u.environmentsCount || 0), 0),
@@ -2767,6 +2795,7 @@ export class EshraghCoreDatabase {
   public listPublicExploreFeed(): Array<{
     userId: string;
     fullName: string;
+    identityVerified: boolean;
     username: string;
     initials: string;
     province: string;
@@ -2784,9 +2813,11 @@ export class EshraghCoreDatabase {
       )
       .all() as Array<Record<string, unknown>>;
 
+    const reviews = this.getAdminReviews() as Record<string, { status: string }>;
     const seenUserIds = new Set<string>();
     const feed: Array<{
       userId: string;
+      identityVerified: boolean;
       fullName: string;
       username: string;
       initials: string;
@@ -2832,6 +2863,8 @@ export class EshraghCoreDatabase {
 
       feed.push({
         userId,
+        identityVerified: (reviews['live-identity-' + userId]?.status ??
+          (profile.shahkarVerified ? 'verified' : 'pending')) === 'verified',
         fullName,
         username,
         initials,
@@ -3205,59 +3238,24 @@ export class EshraghCoreDatabase {
   }
 
   public getUnifiedDatabaseOverview(): UnifiedDatabaseOverview {
-    const dbDefs: Array<{ file: string; label: string }> = [
-      { file: 'eshragh-core.sqlite', label: 'هسته مرکزی، گزارش‌ها، صفحات و کاربران' },
-      { file: 'ai-models.sqlite', label: 'تنظیمات مدل‌های هوش مصنوعی' },
-      { file: 'role-skills.sqlite', label: 'بانک مرجع نقش و مهارت' },
-      { file: 'gamification.sqlite', label: 'موتور گیمیفیکیشن و نقشه راه' },
-    ];
-
-    const tables: DatabaseTableOverview[] = [];
-    let existingDbCount = 0;
-
-    for (const def of dbDefs) {
-      const fullPath = path.join(this.dataDir, def.file);
-      if (!fs.existsSync(fullPath)) continue;
-      existingDbCount += 1;
-
-      const isSelf = def.file === 'eshragh-core.sqlite';
-      let conn: DatabaseSync | null = null;
-      try {
-        conn = isSelf ? this.db : new DatabaseSync(fullPath);
-        const tableRows = conn
-          .prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC"
-          )
-          .all() as Array<{ name: string }>;
-
-        for (const t of tableRows) {
-          const safeName = t.name.replace(/"/g, '""');
-          const countRes = conn
-            .prepare(`SELECT COUNT(*) as cnt FROM "${safeName}"`)
-            .get() as { cnt?: number } | undefined;
-          tables.push({
-            databaseFile: def.file,
-            databaseLabel: def.label,
-            tableName: t.name,
-            rowCount: Number(countRes?.cnt || 0),
-          });
-        }
-      } catch {
-        // ignore unreadable sqlite file
-      } finally {
-        if (conn && !isSelf) {
-          try {
-            conn.close();
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
+    const rows = this.db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).all();
+    const tables: DatabaseTableOverview[] = rows.map(row => {
+      const tableName = String(row.name);
+      const escaped = tableName.replace(/"/g, '""');
+      const count = this.db.prepare(`SELECT COUNT(*) AS total FROM "${escaped}"`).get();
+      return {
+        databaseFile: databaseName,
+        databaseLabel: 'پایگاه داده یکپارچه اشراق',
+        tableName,
+        rowCount: Number(count?.total || 0),
+      };
+    });
 
     return {
       generatedAt: new Date().toISOString(),
-      totalDatabases: existingDbCount,
+      totalDatabases: 1,
       totalTables: tables.length,
       totalRows: tables.reduce((acc, item) => acc + item.rowCount, 0),
       tables,

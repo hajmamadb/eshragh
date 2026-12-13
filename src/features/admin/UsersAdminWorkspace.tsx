@@ -101,7 +101,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
       if (provinceFilter !== 'all' && u.province !== provinceFilter) return false;
       if (quickFilter === 'with_activity' && u.activitiesCount === 0) return false;
       if (quickFilter === 'without_activity' && u.activitiesCount > 0) return false;
-      if (quickFilter === 'shahkar_verified' && !u.shahkarVerified) return false;
+      if (quickFilter === 'shahkar_verified' && !u.identityVerified) return false;
       if (q) {
         const hay = [
           u.fullName,
@@ -157,7 +157,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
       'کد ملی / شناسه',
       'استان',
       'تحصیلات',
-      'احراز شاهکار',
+      'احراز هویت',
       'تعداد فعالیت',
       'تعداد محیط',
       'نقش‌ها',
@@ -174,7 +174,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
         u.identifierValue || 'ثبت نشده',
         u.province,
         u.educationSummary,
-        u.shahkarVerified ? 'تأییدشده' : 'تأییدنشده',
+        u.identityVerified ? 'تأییدشده' : 'تأییدنشده',
         u.activitiesCount,
         u.environmentsCount,
         u.roles.join(' | '),
@@ -199,7 +199,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
 
   const stats = data?.stats || {
     totalUsers: users.length,
-    shahkarVerifiedCount: 0,
+    identityVerifiedCount: 0,
     activeWithCardsCount: 0,
     totalCardsCount: 0,
     totalEnvironmentsCount: 0,
@@ -225,11 +225,11 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
 
         <div className="rounded-[14px] border border-ui-border bg-brand-surface p-3.5">
           <div className="flex items-center justify-between text-xs text-status-gray">
-            <span>احراز شاهکار شده</span>
+            <span>هویت تأییدشده</span>
             <ShieldCheck className="h-4 w-4 text-status-green" />
           </div>
           <div className="mt-1.5 text-2xl font-extrabold text-status-green tabular-nums">
-            {toPersianDigits(stats.shahkarVerifiedCount)}
+            {toPersianDigits(stats.identityVerifiedCount)}
           </div>
         </div>
 
@@ -322,7 +322,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                 { id: 'all', label: 'همه کاربران' },
                 { id: 'with_activity', label: 'دارای کارت فعالیت' },
                 { id: 'without_activity', label: 'بدون فعالیت ثبت‌شده' },
-                { id: 'shahkar_verified', label: 'شاهکار تأییدشده' },
+                { id: 'shahkar_verified', label: 'هویت تأییدشده' },
               ] as Array<{ id: UserQuickFilter; label: string }>
             ).map((f) => (
               <button
@@ -375,7 +375,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                   <th className="px-4 py-3 text-start">تماس و کد ملی</th>
                   <th className="px-4 py-3 text-start">استان و تحصیلات</th>
                   <th className="px-4 py-3 text-start">فعالیت‌ها و نقش‌ها</th>
-                  <th className="px-4 py-3 text-start">احراز شاهکار</th>
+                  <th className="px-4 py-3 text-start">احراز هویت</th>
                   <th className="px-4 py-3 text-start">آخرین فعالیت</th>
                   <th className="px-4 py-3 text-end">عملیات</th>
                 </tr>
@@ -454,7 +454,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                     </td>
 
                     <td className="px-4 py-3">
-                      {u.shahkarVerified ? (
+                      {u.identityVerified ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-ui-green-soft px-2.5 py-1 text-[11px] font-bold text-status-green">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           <span>تأییدشده</span>
@@ -529,9 +529,9 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                       </div>
                     </div>
                   </div>
-                  {u.shahkarVerified && (
+                  {u.identityVerified && (
                     <span className="shrink-0 rounded-full bg-ui-green-soft px-2 py-0.5 text-[10px] font-bold text-status-green">
-                      شاهکار ✓
+                      هویت تأییدشده ✓
                     </span>
                   )}
                 </div>
@@ -650,9 +650,9 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-status-gray">وضعیت شاهکار</div>
+                  <div className="text-[11px] text-status-gray">وضعیت احراز هویت</div>
                   <div className="mt-0.5 font-bold text-brand-text">
-                    {selectedUser.shahkarVerified
+                    {selectedUser.identityVerified
                       ? `تأییدشده (${selectedUser.shahkarTrackingId || 'خودکار'})`
                       : 'در انتظار احراز'}
                   </div>

@@ -48,8 +48,14 @@ interface PendingAccountPatch {
 const pendingAccountPatches = new Map<string, PendingAccountPatch>();
 const accountTimers = new Map<string, number>();
 
-let pendingRegisteredUsers: Array<{ profile: UserProfile; passwordMock?: string }> | null = null;
-let registeredUsersTimer: number | null = null;
+const sending = new Set<string>();
+const queuePrefix = 'eshragh_pending_v2:';
+
+function persistPending(scope: string, entry: PendingAccountPatch) {
+  if (!writeStorage(queuePrefix + scope, { patch: entry.patch, clear: [...entry.clearDomains] }, { skipRemoteSync: true })) {
+    window.dispatchEvent(new CustomEvent('db-error', { detail: 'فضای ذخیره محلی کافی نیست.' }));
+  }
+}
 
 let pendingAdminReviews: AdminReviewStore | null = null;
 let adminReviewsTimer: number | null = null;
@@ -80,8 +86,8 @@ function flushAccountScope(scopeKey: string, keepalive = false): void {
     accountTimers.delete(scopeKey);
   }
   const entry = pendingAccountPatches.get(scopeKey);
-  if (!entry) return;
-  pendingAccountPatches.delete(scopeKey);
+  if (!entry || sending.has(scopeKey)) return;
+  sending.add(scopeKey);
 
   const payload: Record<string, unknown> = { ...entry.patch };
   if (entry.clearDomains.size > 0) {
@@ -94,8 +100,25 @@ function flushAccountScope(scopeKey: string, keepalive = false): void {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     keepalive,
-  }).catch(() => {
-    // Non-blocking background persistence
+  }).then(response => {
+    if (!response.ok) throw new Error(String(response.status));
+    sending.delete(scopeKey);
+    const current = pendingAccountPatches.get(scopeKey);
+    if (current !== entry) {
+      flushAccountScope(scopeKey);
+      return;
+    }
+    pendingAccountPatches.delete(scopeKey);
+    window.localStorage.removeItem(queuePrefix + scopeKey);
+  }).catch(error => {
+    sending.delete(scopeKey);
+    const conflict = error.message === '409';
+    window.dispatchEvent(new CustomEvent('db-error', { detail: conflict
+      ? 'شناسه یا شماره با حساب قبلی مغایرت دارد.'
+      : 'ارسال تغییرات به سرور انجام نشد. تغییرات در صف مانده‌اند.' }));
+    if (!conflict && !accountTimers.has(scopeKey)) {
+      accountTimers.set(scopeKey, window.setTimeout(() => flushAccountScope(scopeKey), 15000));
+    }
   });
 }
 
@@ -106,7 +129,9 @@ function scheduleAccountPatch(
   removed = false
 ): void {
   if (!scopeKey || scopeKey === 'guest') return;
-  const entry = getOrCreatePendingAccount(scopeKey);
+  const prior = getOrCreatePendingAccount(scopeKey);
+  const entry = { patch: { ...prior.patch }, clearDomains: new Set(prior.clearDomains) };
+  pendingAccountPatches.set(scopeKey, entry);
   if (removed) {
     delete entry.patch[domain];
     entry.clearDomains.add(domain);
@@ -115,6 +140,7 @@ function scheduleAccountPatch(
     entry.patch[domain] = value;
   }
 
+  persistPending(scopeKey, entry);
   const prev = accountTimers.get(scopeKey);
   if (prev !== undefined) window.clearTimeout(prev);
   const timer = window.setTimeout(() => {
@@ -123,21 +149,10 @@ function scheduleAccountPatch(
   accountTimers.set(scopeKey, timer);
 }
 
-function flushRegisteredUsers(keepalive = false): void {
-  if (registeredUsersTimer !== null) {
-    window.clearTimeout(registeredUsersTimer);
-    registeredUsersTimer = null;
-  }
-  if (!pendingRegisteredUsers) return;
-  const users = pendingRegisteredUsers;
-  pendingRegisteredUsers = null;
-
-  void fetch('/api/state/global/registered-users', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ users }),
-    keepalive,
-  }).catch(() => {});
+function queueUser(entry: { profile: UserProfile; passwordMock?: string }) {
+  const scope = getAccountScopeKey(entry.profile);
+  scheduleAccountPatch(scope, 'profile', entry.profile);
+  if (entry.passwordMock) scheduleAccountPatch(scope, 'passwordMock', entry.passwordMock);
 }
 
 function flushAdminReviews(keepalive = false): void {
@@ -154,7 +169,13 @@ function flushAdminReviews(keepalive = false): void {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ store }),
     keepalive,
-  }).catch(() => {});
+  }).then(response => {
+    if (!response.ok) throw new Error();
+  }).catch(() => {
+    pendingAdminReviews = { ...store, ...pendingAdminReviews };
+    window.dispatchEvent(new CustomEvent('db-error', { detail: 'ثبت تصمیم مدیر در صف ارسال مجدد است.' }));
+    if (adminReviewsTimer === null) adminReviewsTimer = window.setTimeout(() => flushAdminReviews(), 15000);
+  });
 }
 
 function flushCustomRoleBank(keepalive = false): void {
@@ -178,7 +199,6 @@ export function flushAllPendingDatabaseSyncs(keepalive = false): void {
   for (const scopeKey of Array.from(pendingAccountPatches.keys())) {
     flushAccountScope(scopeKey, keepalive);
   }
-  flushRegisteredUsers(keepalive);
   flushAdminReviews(keepalive);
   flushCustomRoleBank(keepalive);
 }
@@ -206,9 +226,7 @@ function handleStorageMutation(event: StorageMutationEvent): void {
   }
 
   if (event.baseKey === STORAGE_KEYS.REGISTERED_USERS && !event.removed && Array.isArray(event.value)) {
-    pendingRegisteredUsers = event.value as Array<{ profile: UserProfile; passwordMock?: string }>;
-    if (registeredUsersTimer !== null) window.clearTimeout(registeredUsersTimer);
-    registeredUsersTimer = window.setTimeout(() => flushRegisteredUsers(false), 300);
+    for (const user of event.value) queueUser(user);
     return;
   }
 
@@ -235,6 +253,19 @@ export function initDatabaseStateSync(): void {
   if (syncInitialized || typeof window === 'undefined') return;
   syncInitialized = true;
   registerStorageSyncHook(handleStorageMutation);
+  window.addEventListener('online', () => flushAllPendingDatabaseSyncs());
+  try {
+    for (const key of Object.keys(window.localStorage)) {
+      if (!key.startsWith(queuePrefix)) continue;
+      const saved = readStorage<{ patch: Record<string, unknown>; clear: string[] } | null>(key, null);
+      if (!saved?.patch) continue;
+      const scope = key.slice(queuePrefix.length);
+      pendingAccountPatches.set(scope, { patch: saved.patch, clearDomains: new Set(saved.clear) });
+      flushAccountScope(scope);
+    }
+  } catch {
+    window.dispatchEvent(new CustomEvent('db-error', { detail: 'صف ذخیره محلی در دسترس نیست.' }));
+  }
 
   window.addEventListener('pagehide', () => {
     flushAllPendingDatabaseSyncs(true);
@@ -301,22 +332,17 @@ export async function hydrateGlobalStateFromDb(): Promise<GlobalStateResponse | 
       if (!u?.profile) continue;
       mergedUsersMap.set(getAccountScopeKey(u.profile), u);
     }
-    let hasLocalOnlyUsers = false;
     for (const lu of localUsers) {
       if (!lu?.profile) continue;
       const key = getAccountScopeKey(lu.profile);
       if (!mergedUsersMap.has(key)) {
         mergedUsersMap.set(key, lu);
-        hasLocalOnlyUsers = true;
+        queueUser(lu);
       }
     }
     const mergedUsers = Array.from(mergedUsersMap.values());
     if (mergedUsers.length > 0) {
       writeStorage(STORAGE_KEYS.REGISTERED_USERS, mergedUsers, { skipRemoteSync: true });
-    }
-    if (hasLocalOnlyUsers) {
-      pendingRegisteredUsers = mergedUsers;
-      flushRegisteredUsers(false);
     }
 
     // 2. Merge admin reviews (prefer newer updatedAt)
@@ -437,20 +463,13 @@ export async function hydrateAccountStateFromDb(
     // Profile
     let resolvedProfile: UserProfile | null = null;
     if (remote?.profile) {
-      const remoteTs = Date.parse(remote.profile.updatedAt || remote.updatedAt || '');
-      const localTs = Date.parse(user.updatedAt || '');
-      // Prefer richer profile (non-default name/province) or newer timestamp
-      const localIsMinimal = user.firstName === 'کاربر' && !user.province;
-      const remoteIsRicher = remote.profile.firstName !== 'کاربر' || Boolean(remote.profile.province);
-      if (localIsMinimal && remoteIsRicher) {
-        resolvedProfile = { ...user, ...remote.profile };
-        hydratedFromDb = true;
-      } else if (remoteTs > localTs) {
-        resolvedProfile = { ...user, ...remote.profile };
-        hydratedFromDb = true;
-      } else {
-        backfillPatch.profile = user;
+      resolvedProfile = { ...user, ...remote.profile, rememberMe: user.rememberMe };
+      if (user.shahkarVerified && !remote.profile.shahkarVerified && user.identifierValue === remote.profile.identifierValue) {
+        resolvedProfile.shahkarVerified = true;
+        resolvedProfile.shahkarMode = user.shahkarMode;
+        resolvedProfile.shahkarTrackingId = user.shahkarTrackingId;
       }
+      hydratedFromDb = true;
     } else {
       backfillPatch.profile = user;
     }
@@ -458,23 +477,10 @@ export async function hydrateAccountStateFromDb(
     // Activity
     let resolvedActivity: ActivityRecord | null = null;
     if (remote?.activity) {
-      const remoteCards = Array.isArray(remote.activity.profileCards)
-        ? remote.activity.profileCards.length
-        : 0;
-      const localCards = Array.isArray(localActivity?.profileCards)
-        ? localActivity.profileCards.length
-        : 0;
-      const remoteTs = Date.parse(remote.activity.updatedAt || remote.updatedAt || '');
-      const localTs = Date.parse(localActivity?.updatedAt || '');
-
-      if (!localActivity || (localCards === 0 && remoteCards > 0) || remoteTs > localTs) {
-        writeScopedStorage(STORAGE_KEYS.ACTIVITY_RECORD, remote.activity, scopeKey, {
-          skipRemoteSync: true,
-        });
+      if (!pendingAccountPatches.get(scopeKey)?.patch.activity) {
+        writeScopedStorage(STORAGE_KEYS.ACTIVITY_RECORD, remote.activity, scopeKey, { skipRemoteSync: true });
         resolvedActivity = remote.activity;
         hydratedFromDb = true;
-      } else if (localActivity && (localCards > remoteCards || localTs > remoteTs)) {
-        backfillPatch.activity = localActivity;
       }
     } else if (localActivity) {
       backfillPatch.activity = localActivity;
@@ -532,6 +538,8 @@ export async function hydrateAccountStateFromDb(
     ];
 
     for (const item of domainMappings) {
+      const pending = pendingAccountPatches.get(scopeKey);
+      if (pending && (item.domainKey in pending.patch || pending.clearDomains.has(item.domainKey))) continue;
       if (item.remoteVal && !item.localVal) {
         writeScopedStorage(item.storageKey, item.remoteVal, scopeKey, {
           skipRemoteSync: true,
@@ -551,12 +559,8 @@ export async function hydrateAccountStateFromDb(
       }
     }
 
-    if (Object.keys(backfillPatch).length > 0) {
-      void fetch(`/api/state/account/${encodeURIComponent(scopeKey)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(backfillPatch),
-      }).catch(() => {});
+    for (const [domain, value] of Object.entries(backfillPatch)) {
+      if (!(domain in (pendingAccountPatches.get(scopeKey)?.patch || {}))) scheduleAccountPatch(scopeKey, domain, value);
     }
 
     return {
@@ -580,6 +584,7 @@ export async function fetchAdminDossiersFromDb(): Promise<AdminDossiersDbRespons
 }
 
 export interface PublicExploreFeedEntry {
+  identityVerified: boolean;
   userId: string;
   fullName: string;
   username: string;
@@ -629,6 +634,7 @@ export interface AdminUserDirectoryEntry {
   seminaryStatus: string;
   educationSummary: string;
   shahkarVerified: boolean;
+  identityVerified: boolean;
   shahkarTrackingId: string;
   status: string;
   username: string;
@@ -655,6 +661,7 @@ export interface AdminUsersDirectoryResponse {
   stats: {
     totalUsers: number;
     shahkarVerifiedCount: number;
+    identityVerifiedCount: number;
     activeWithCardsCount: number;
     totalCardsCount: number;
     totalEnvironmentsCount: number;
