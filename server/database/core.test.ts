@@ -19,3 +19,26 @@ test('system announcements keep read state separate per user', () => {
   assert.equal(db.listSystemAnnouncementsForAdmin()[0]?.readCount, 1);
   assert.equal(db.markSystemAnnouncementRead('missing-announcement', 'user-one'), false);
 });
+
+test('system announcements queue one generic Bale alert for every linked chat', () => {
+  const db = new EshraghCoreDatabase(':memory:');
+  for (const [phone, chatId] of [
+    ['09123456789', '20001'],
+    ['09123456780', '20002'],
+  ]) {
+    db.requestBalePhoneShare(chatId);
+    assert.equal(db.linkBaleChat(phone, chatId), true);
+  }
+
+  db.createSystemAnnouncement('عنوان اطلاعیه', 'متن کامل اطلاعیه');
+  const notifications = db.claimBaleNotificationBatch(10);
+
+  assert.deepEqual(
+    notifications.map((notification) => notification.chatId).sort(),
+    ['20001', '20002']
+  );
+  assert.ok(notifications.every((notification) => notification.message.includes('عنوان اطلاعیه')));
+  assert.ok(
+    notifications.every((notification) => !notification.message.includes('متن کامل اطلاعیه'))
+  );
+});

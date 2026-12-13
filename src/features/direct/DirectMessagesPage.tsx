@@ -34,12 +34,17 @@ import {
 } from '../../lib/storage';
 import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
-  appendDirectMessage,
   loadDirectState,
-  openOrCreateDirectThread,
   saveDirectState,
   toggleMessageReaction,
 } from '../../services/direct.service';
+import {
+  fetchDirectThreads,
+  hideDirectConversation,
+  markDirectConversationRead,
+  openDirectConversation,
+  sendDirectMessage,
+} from '../../services/direct-messages-api.service';
 import {
   fetchPublicExploreFeedFromDb,
   PublicExploreFeedEntry,
@@ -64,6 +69,27 @@ interface DirectMessagesPageProps {
   onUnreadCountChange?: (count: number) => void;
   onOpenExploreProfile?: (username: string) => void;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
+}
+
+function mergeServerThreads(
+  remoteThreads: DirectThread[],
+  localThreads: DirectThread[]
+): DirectThread[] {
+  return remoteThreads.map((thread) => {
+    const local = localThreads.find(
+      (item) => item.peerUsername.toLowerCase() === thread.peerUsername.toLowerCase()
+    );
+    return {
+      ...thread,
+      folder: local?.folder || 'primary',
+      isPinned: local?.isPinned || false,
+      isMuted: local?.isMuted || false,
+      messages: thread.messages.map((message) => ({
+        ...message,
+        reaction: local?.messages.find((item) => item.id === message.id)?.reaction,
+      })),
+    };
+  });
 }
 
 // Direct quick replies, reactions, and synergy cards are hydrated from SQLite (reference_catalogs)
@@ -101,6 +127,8 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
   const [activeThreadId, setActiveThreadId] = useState<string | null>(initialThreadId || null);
   const [activeFolder, setActiveFolder] = useState<DirectFolder>('primary');
   const [searchQuery, setSearchQuery] = useState('');
+  const [messagingError, setMessagingError] = useState('');
+  const [isSending, setIsSending] = useState(false);
 
   // Inbox interactive sheets/menus
   const [menuThreadId, setMenuThreadId] = useState<string | null>(null);
@@ -139,17 +167,50 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
     : 'ا';
 
   useEffect(() => {
-    setDirectState(loadDirectState(accountScopeKey));
+    const storedState = loadDirectState(accountScopeKey);
+    setDirectState(storedState);
     setActiveThreadId(initialThreadId || null);
+    const requestedThread = storedState.threads.find((thread) => thread.id === initialThreadId);
+    let active = true;
+    const refresh = async () => {
+      try {
+        const remoteThreads = await fetchDirectThreads();
+        if (!active) return;
+        setMessagingError('');
+        setDirectState((previous) =>
+          saveDirectState(
+            {
+              ...previous,
+              threads: mergeServerThreads(remoteThreads, previous.threads),
+            },
+            accountScopeKey
+          )
+        );
+        if (requestedThread) {
+          const remoteThread = remoteThreads.find(
+            (thread) =>
+              thread.peerUsername.toLowerCase() ===
+              requestedThread.peerUsername.toLowerCase()
+          );
+          setActiveThreadId(remoteThread?.id || null);
+        } else if (initialThreadId) {
+          setActiveThreadId(null);
+        }
+      } catch (error) {
+        if (!active) return;
+        if (requestedThread && initialThreadId) setActiveThreadId(null);
+        setMessagingError(
+          error instanceof Error ? error.message : 'دریافت گفتگوها انجام نشد.'
+        );
+      }
+    };
+    void refresh();
+    const refreshTimer = window.setInterval(() => void refresh(), 8_000);
+    return () => {
+      active = false;
+      window.clearInterval(refreshTimer);
+    };
   }, [accountScopeKey, initialThreadId]);
-
-  // Sync external initialThreadId
-  useEffect(() => {
-    if (initialThreadId) {
-      setDirectState(loadDirectState(accountScopeKey));
-      setActiveThreadId(initialThreadId);
-    }
-  }, [initialThreadId, accountScopeKey]);
 
   // Notify parent when entering/leaving chat thread (to hide bottom tab bar)
   useEffect(() => {
@@ -166,6 +227,37 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
     () => directState.threads.find((t) => t.id === activeThreadId) || null,
     [directState.threads, activeThreadId]
   );
+
+  useEffect(() => {
+    if (!activeThread || activeThread.unreadCount === 0) return;
+    void markDirectConversationRead(activeThread.id)
+      .then(() => {
+        setDirectState((previous) =>
+          saveDirectState(
+            {
+              ...previous,
+              threads: previous.threads.map((thread) =>
+                thread.id === activeThread.id
+                  ? {
+                      ...thread,
+                      unreadCount: 0,
+                      messages: thread.messages.map((message) =>
+                        message.sender === 'peer' ? { ...message, seen: true } : message
+                      ),
+                    }
+                  : thread
+              ),
+            },
+            accountScopeKey
+          )
+        );
+      })
+      .catch((error) => {
+        setMessagingError(
+          error instanceof Error ? error.message : 'وضعیت خواندن پیام ثبت نشد.'
+        );
+      });
+  }, [activeThread?.id, activeThread?.unreadCount, accountScopeKey]);
 
   // Scroll to bottom when opening thread or sending new message
   useEffect(() => {
@@ -274,11 +366,16 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
         accountScopeKey
       );
       setDirectState(next);
+      void markDirectConversationRead(thread.id).catch((error) => {
+        setMessagingError(
+          error instanceof Error ? error.message : 'وضعیت خواندن پیام ثبت نشد.'
+        );
+      });
     }
     setActiveThreadId(thread.id);
   };
 
-  const handleStartChatWithPeer = (peer: {
+  const handleStartChatWithPeer = async (peer: {
     username: string;
     fullName: string;
     initials: string;
@@ -286,31 +383,66 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
     groupName?: string;
     isVerified?: boolean;
   }) => {
-    const res = openOrCreateDirectThread(peer, accountScopeKey);
-    setDirectState(res.state);
-    setShowNewChatModal(false);
-    setNewChatSearch('');
-    setActiveThreadId(res.threadId);
+    try {
+      const thread = await openDirectConversation(peer.username);
+      setDirectState((previous) =>
+        saveDirectState(
+          {
+            ...previous,
+            threads: mergeServerThreads(
+              [thread, ...previous.threads.filter((item) => item.id !== thread.id)],
+              previous.threads
+            ),
+          },
+          accountScopeKey
+        )
+      );
+      setShowNewChatModal(false);
+      setNewChatSearch('');
+      setActiveThreadId(thread.id);
+      setMessagingError('');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'شروع گفت‌وگو انجام نشد.';
+      setMessagingError(message);
+      onNotify('error', 'شروع گفت‌وگو انجام نشد', message);
+    }
   };
 
-  const handleSendMessage = (
+  const handleSendMessage = async (
     textToSend: string,
     attachment?: DirectMessageAttachment
   ) => {
-    if (!activeThread) return;
+    if (!activeThread || isSending) return;
     const clean = textToSend.trim();
     if (!clean && !attachment) return;
-    const next = appendDirectMessage(
-      directState,
-      activeThread.id,
-      clean,
-      attachment,
-      accountScopeKey
-    );
-    setDirectState(next);
-    setMessageInput('');
-    setShowAttachSheet(false);
-    setReactionPickerMsgId(null);
+    setIsSending(true);
+    try {
+      const thread = await sendDirectMessage(activeThread.id, clean, attachment);
+      setDirectState((previous) =>
+        saveDirectState(
+          {
+            ...previous,
+            threads: mergeServerThreads(
+              previous.threads.map((item) => (item.id === thread.id ? thread : item)),
+              previous.threads
+            ),
+          },
+          accountScopeKey
+        )
+      );
+      setMessageInput('');
+      setShowAttachSheet(false);
+      setReactionPickerMsgId(null);
+      setMessagingError('');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'ارسال پیام انجام نشد.';
+      setMessagingError(message);
+      onNotify('error', 'پیام ارسال نشد', message);
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const handleTogglePin = (threadId: string) => {
@@ -371,7 +503,16 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
     setMenuThreadId(null);
   };
 
-  const handleDeleteThread = (threadId: string) => {
+  const handleDeleteThread = async (threadId: string) => {
+    try {
+      await hideDirectConversation(threadId);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'حذف گفتگو انجام نشد.';
+      setMessagingError(message);
+      onNotify('error', 'حذف گفتگو انجام نشد', message);
+      return;
+    }
     const next = saveDirectState(
       {
         ...directState,
@@ -418,33 +559,38 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
     onNotify('success', clean ? 'یادداشت کوتاه شما منتشر شد' : 'یادداشت شما حذف شد');
   };
 
-  const handleSendNoteReply = (e: React.FormEvent) => {
+  const handleSendNoteReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPeerNote || !noteReplyText.trim()) return;
-    const res = openOrCreateDirectThread(
-      {
-        username: selectedPeerNote.username,
-        fullName: selectedPeerNote.fullName,
-        initials: selectedPeerNote.initials,
-      },
-      accountScopeKey
-    );
-    const updated = appendDirectMessage(
-      res.state,
-      res.threadId,
-      noteReplyText.trim(),
-      {
+    try {
+      const thread = await openDirectConversation(selectedPeerNote.username);
+      const updatedThread = await sendDirectMessage(thread.id, noteReplyText.trim(), {
         type: 'note_reply',
         title: `پاسخ به یادداشت ${selectedPeerNote.fullName}`,
         subtitle: selectedPeerNote.text,
-      },
-      accountScopeKey
-    );
-    setDirectState(updated);
-    setSelectedPeerNote(null);
-    setNoteReplyText('');
-    setActiveThreadId(res.threadId);
-    onNotify('success', 'پاسخ شما به یادداشت در دایرکت ارسال شد');
+      });
+      setDirectState((previous) =>
+        saveDirectState(
+          {
+            ...previous,
+            threads: mergeServerThreads(
+              [updatedThread, ...previous.threads.filter((item) => item.id !== thread.id)],
+              previous.threads
+            ),
+          },
+          accountScopeKey
+        )
+      );
+      setSelectedPeerNote(null);
+      setNoteReplyText('');
+      setActiveThreadId(updatedThread.id);
+      onNotify('success', 'پاسخ شما به یادداشت در دایرکت ارسال شد');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'ارسال پاسخ به یادداشت انجام نشد.';
+      setMessagingError(message);
+      onNotify('error', 'پاسخ ارسال نشد', message);
+    }
   };
 
   const handleMessagesScroll = () => {
@@ -462,6 +608,14 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
 
     return (
       <div className="flex h-[calc(100dvh-64px)] flex-col bg-brand-bg">
+        {messagingError && (
+          <div
+            role="alert"
+            className="shrink-0 border-b border-status-amber/30 bg-status-amber/10 px-4 py-2 text-xs font-medium text-status-amber"
+          >
+            {messagingError}
+          </div>
+        )}
         {/* Sticky Chat Top Bar */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ui-border bg-brand-surface px-3 py-2.5 shadow-[0_1px_3px_rgba(8,10,79,0.04)]">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -1087,6 +1241,14 @@ export const DirectMessagesPage: React.FC<DirectMessagesPageProps> = ({
   // ===========================================================================
   return (
     <div className="space-y-4">
+      {messagingError && (
+        <div
+          role="alert"
+          className="rounded-[14px] border border-status-amber/30 bg-status-amber/10 px-3 py-2.5 text-xs font-medium text-status-amber"
+        >
+          {messagingError}
+        </div>
+      )}
       {/* Top Inbox Header Bar (Username + Compose New Chat) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">

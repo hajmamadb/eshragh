@@ -24,7 +24,9 @@ import {
 } from './server/announcements/router';
 import { createBaleAdminRouter } from './server/bale/admin-router';
 import { createBaleRouter } from './server/bale/router';
+import { dispatchBaleNotificationOutbox } from './server/bale/notification-outbox';
 import { createCatalogRouter } from './server/catalog/router';
+import { createDirectMessagesRouter } from './server/direct-messages/router';
 import { createFeedbackRouter } from './server/feedback/router';
 import { createDiagnosticsRouter } from './server/diagnostics/router';
 import {
@@ -107,6 +109,7 @@ app.use(express.json({ limit: '16mb' }));
 app.use('/api/ai-models', createAiModelsRouter());
 app.use('/api/bale', createBaleRouter());
 app.use('/api/catalog', createCatalogRouter());
+app.use('/api/direct-messages', createDirectMessagesRouter());
 app.use('/api/feedback', createFeedbackRouter());
 app.use('/api/gamification', createGamificationRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());
@@ -4411,6 +4414,17 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Eshragh server listening on http://0.0.0.0:${PORT}`);
+    const dispatchNotifications = () => {
+      void dispatchBaleNotificationOutbox().catch((error) => {
+        console.error(
+          'Bale notification outbox could not be processed.',
+          error instanceof Error ? error.message : 'Unknown error'
+        );
+      });
+    };
+    dispatchNotifications();
+    const notificationTimer = setInterval(dispatchNotifications, 5_000);
+    notificationTimer.unref();
   });
 }
 

@@ -28,6 +28,11 @@ import {
   INITIAL_GROUPS_REGISTRY,
   INITIAL_REFERENCE_CATALOGS,
 } from './catalog-seed';
+import type {
+  DirectMessageAttachment,
+  DirectMessageItem,
+  DirectThread,
+} from '../../src/types/direct';
 import {
   DatabaseTableOverview,
   FeedbackAttachmentRecord,
@@ -368,6 +373,56 @@ export class EshraghCoreDatabase {
       CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry
         ON auth_sessions (expires_at);
 
+      CREATE TABLE IF NOT EXISTS direct_conversations (
+        id TEXT PRIMARY KEY,
+        participant_one_phone TEXT NOT NULL,
+        participant_two_phone TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        UNIQUE (participant_one_phone, participant_two_phone)
+      );
+      CREATE INDEX IF NOT EXISTS idx_direct_conversations_participants
+        ON direct_conversations (participant_one_phone, participant_two_phone, updated_at_ms DESC);
+
+      CREATE TABLE IF NOT EXISTS direct_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES direct_conversations(id) ON DELETE CASCADE,
+        sender_phone TEXT NOT NULL,
+        recipient_phone TEXT NOT NULL,
+        text TEXT NOT NULL DEFAULT '',
+        attachment_json TEXT,
+        created_at_ms INTEGER NOT NULL,
+        read_at_ms INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_direct_messages_conversation
+        ON direct_messages (conversation_id, created_at_ms);
+      CREATE INDEX IF NOT EXISTS idx_direct_messages_unread
+        ON direct_messages (recipient_phone, read_at_ms);
+      CREATE INDEX IF NOT EXISTS idx_direct_messages_sender_created
+        ON direct_messages (sender_phone, created_at_ms);
+
+      CREATE TABLE IF NOT EXISTS direct_conversation_hides (
+        phone TEXT NOT NULL,
+        conversation_id TEXT NOT NULL REFERENCES direct_conversations(id) ON DELETE CASCADE,
+        created_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (phone, conversation_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS bale_notification_outbox (
+        id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        message_text TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK (status IN ('pending', 'processing', 'sent', 'failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT NOT NULL DEFAULT '',
+        next_attempt_at_ms INTEGER NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_bale_notification_outbox_pending
+        ON bale_notification_outbox (status, next_attempt_at_ms, created_at_ms);
+
       CREATE TABLE IF NOT EXISTS role_document_files (
         id TEXT PRIMARY KEY,
         owner_phone TEXT NOT NULL,
@@ -567,6 +622,14 @@ export class EshraghCoreDatabase {
       return this.getBaleChatId(phone) === chatId;
     }
 
+    const previousChatId = this.getBaleChatId(normalizePhone(phone));
+    if (previousChatId && previousChatId !== chatId) {
+      this.db
+        .prepare(
+          "DELETE FROM bale_notification_outbox WHERE chat_id = ? AND status IN ('pending', 'processing')"
+        )
+        .run(previousChatId);
+    }
     this.db
       .prepare(
         `INSERT INTO bale_chat_links (phone, chat_id, linked_at)
@@ -587,9 +650,153 @@ export class EshraghCoreDatabase {
     return row?.chat_id ?? null;
   }
 
+  public listBaleChatIds(): string[] {
+    const rows = this.db
+      .prepare('SELECT chat_id FROM bale_chat_links ORDER BY linked_at')
+      .all() as Array<{ chat_id: string }>;
+    return rows.map((row) => row.chat_id);
+  }
+
+  public queueBaleNotification(id: string, chatId: string, message: string): boolean {
+    const cleanId = String(id || '').trim();
+    const cleanChatId = String(chatId || '').trim();
+    const rawMessage = String(message || '').trim();
+    if (!cleanId || !/^\d+$/.test(cleanChatId) || !rawMessage) return false;
+    const characters = Array.from(rawMessage);
+    const cleanMessage =
+      characters.length > 4096
+        ? `${characters.slice(0, 4095).join('')}…`
+        : rawMessage;
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO bale_notification_outbox
+          (id, chat_id, message_text, status, next_attempt_at_ms, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, 'pending', ?, ?, ?)`
+      )
+      .run(cleanId, cleanChatId, cleanMessage, now, now, now);
+    return true;
+  }
+
+  public queueBaleNotificationForPhone(id: string, phone: string, message: string): boolean {
+    const chatId = this.getBaleChatId(normalizePhone(phone));
+    return chatId ? this.queueBaleNotification(id, chatId, message) : false;
+  }
+
+  public queueBaleBroadcast(id: string, message: string): number {
+    const cleanId = String(id || '').trim();
+    const cleanMessage = String(message || '').trim();
+    if (!cleanId || !cleanMessage) return 0;
+    let queued = 0;
+    for (const chatId of this.listBaleChatIds()) {
+      if (this.queueBaleNotification(`${cleanId}:${chatId}`, chatId, cleanMessage)) queued += 1;
+    }
+    return queued;
+  }
+
+  public claimBaleNotificationBatch(limit = 20): Array<{ id: string; chatId: string; message: string }> {
+    const now = Date.now();
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT id, chat_id AS chatId, message_text AS message
+           FROM bale_notification_outbox
+           WHERE (status = 'pending' AND next_attempt_at_ms <= ?)
+              OR (status = 'processing' AND updated_at_ms <= ?)
+           ORDER BY created_at_ms
+           LIMIT ?`
+        )
+        .all(now, now - 120_000, safeLimit) as Array<{
+          id: string;
+          chatId: string;
+          message: string;
+        }>;
+      const update = this.db.prepare(
+        `UPDATE bale_notification_outbox
+         SET status = 'processing', updated_at_ms = ?
+         WHERE id = ?`
+      );
+      for (const row of rows) update.run(now, row.id);
+      this.db.exec('COMMIT');
+      return rows;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  public markBaleNotificationSent(id: string): void {
+    this.db
+      .prepare(
+        `UPDATE bale_notification_outbox
+         SET status = 'sent', last_error = '', updated_at_ms = ?
+         WHERE id = ? AND status = 'processing'`
+      )
+      .run(Date.now(), id);
+    const renewalId = /^renewal:(.+)$/.exec(id)?.[1];
+    if (!renewalId) return;
+    const row = this.db
+      .prepare('SELECT channels_json FROM activity_renewal_notifications WHERE id = ?')
+      .get(renewalId) as { channels_json?: unknown } | undefined;
+    const channels = this.safeJsonParse<Array<Record<string, unknown>>>(row?.channels_json);
+    if (!channels) return;
+    this.db
+      .prepare('UPDATE activity_renewal_notifications SET channels_json = ? WHERE id = ?')
+      .run(
+        JSON.stringify(
+          channels.map((channel) =>
+            channel.channel === 'social_bot'
+              ? { ...channel, status: 'delivered', sentAt: new Date().toISOString() }
+              : channel
+          )
+        ),
+        renewalId
+      );
+  }
+
+  public markBaleNotificationFailed(id: string, errorMessage: string): void {
+    const current = this.db
+      .prepare('SELECT attempts FROM bale_notification_outbox WHERE id = ?')
+      .get(id) as { attempts?: number } | undefined;
+    if (!current) return;
+    const attempts = Number(current.attempts || 0) + 1;
+    const now = Date.now();
+    const retryDelay = Math.min(30_000 * 2 ** (attempts - 1), 30 * 60_000);
+    this.db
+      .prepare(
+        `UPDATE bale_notification_outbox
+         SET status = ?, attempts = ?, last_error = ?, next_attempt_at_ms = ?, updated_at_ms = ?
+         WHERE id = ?`
+      )
+      .run(
+        attempts >= 5 ? 'failed' : 'pending',
+        attempts,
+        String(errorMessage || 'Bale notification failed').slice(0, 300),
+        now + retryDelay,
+        now,
+        id
+      );
+  }
+
   public unlinkBaleChat(chatId: string): void {
     this.db.prepare('DELETE FROM bale_chat_links WHERE chat_id = ?').run(chatId);
     this.db.prepare('DELETE FROM bale_pending_phone_shares WHERE chat_id = ?').run(chatId);
+    this.db
+      .prepare(
+        "DELETE FROM bale_notification_outbox WHERE chat_id = ? AND status IN ('pending', 'processing')"
+      )
+      .run(chatId);
+  }
+
+  public countDirectMessagesSince(phone: string, sinceMs: number): number {
+    const row = this.db
+      .prepare(
+        'SELECT COUNT(*) AS count FROM direct_messages WHERE sender_phone = ? AND created_at_ms >= ?'
+      )
+      .get(normalizePhone(phone), Math.max(0, Math.floor(sinceMs))) as { count: number };
+    return Number(row.count || 0);
   }
 
   private logAudit(
@@ -1790,6 +1997,18 @@ export class EshraghCoreDatabase {
         ''
       );
 
+    const notificationPrefix: Record<typeof input.notificationType, string> = {
+      initial_grant: 'اطلاع‌رسانی اعتبار مهارت',
+      pre_expiry_reminder: 'یادآوری وضعیت مهارت',
+      renewal_confirmed: 'ثبت تمدید مهارت',
+      activity_closed: 'ثبت پایان فعالیت',
+    };
+    this.queueBaleNotificationForPhone(
+      `renewal:${id}`,
+      input.userPhone,
+      `${notificationPrefix[input.notificationType]}\n${input.messageFa}`
+    );
+
     return {
       id,
       itemId: input.itemId,
@@ -2638,6 +2857,302 @@ export class EshraghCoreDatabase {
     return Number(res.changes || 0) > 0;
   }
 
+  private getPublicMessagingRecipient(username: string): {
+    phone: string;
+    userId: string;
+    fullName: string;
+    initials: string;
+    identityVerified: boolean;
+  } {
+    const cleanUsername = String(username || '').trim().replace(/^@/, '').toLowerCase();
+    const matches = this.listPublicExploreFeed().filter(
+      (entry) => entry.username.toLowerCase() === cleanUsername
+    );
+    if (matches.length !== 1) {
+      throw new Error(matches.length ? 'شناسهٔ کاربری گیرنده یکتا نیست.' : 'کاربر عمومی پیدا نشد.');
+    }
+
+    const match = matches[0];
+    const rows = this.db
+      .prepare(
+        `SELECT phone, profile_json, social_profile_json
+         FROM user_accounts_state
+         WHERE user_id = ?
+         ORDER BY updated_at DESC`
+      )
+      .all(match.userId) as Array<Record<string, unknown>>;
+    const row = rows.find((candidate) => {
+      const social = this.safeJsonParse<Record<string, unknown>>(candidate.social_profile_json);
+      return String(social?.username || '').trim().replace(/^@/, '').toLowerCase() === cleanUsername;
+    });
+    const profile = this.safeJsonParse<Record<string, unknown>>(row?.profile_json);
+    const phone = normalizePhone(String(profile?.phone || row?.phone || ''));
+    if (!phone) throw new Error('شمارهٔ تماس این کاربر در دسترس نیست.');
+    return {
+      phone,
+      userId: match.userId,
+      fullName: match.fullName,
+      initials: match.initials,
+      identityVerified: match.identityVerified,
+    };
+  }
+
+  private getMessagingProfile(phone: string): {
+    username: string;
+    fullName: string;
+    initials: string;
+    identityVerified: boolean;
+  } {
+    const normalizedPhone = normalizePhone(phone);
+    const row = this.db
+      .prepare(
+        `SELECT user_id, phone, profile_json, social_profile_json
+         FROM user_accounts_state
+         WHERE phone = ?
+         ORDER BY updated_at DESC
+         LIMIT 1`
+      )
+      .get(normalizedPhone) as Record<string, unknown> | undefined;
+    const profile = this.safeJsonParse<Record<string, unknown>>(row?.profile_json) || {};
+    const social = this.safeJsonParse<Record<string, unknown>>(row?.social_profile_json) || {};
+    const firstName = String(profile.firstName || '').trim();
+    const lastName = String(profile.lastName || '').trim();
+    return {
+      username:
+        String(social.username || '').trim() ||
+        `eshragh_${normalizedPhone.slice(-4) || String(row?.user_id || '').slice(-4) || '1404'}`,
+      fullName: `${firstName} ${lastName}`.trim() || 'کنشگر اشراق',
+      initials: `${firstName[0] || ''}${lastName[0] || ''}`.trim() || 'ا',
+      identityVerified: Boolean(profile.shahkarVerified),
+    };
+  }
+
+  public openDirectConversation(phone: string, peerUsername: string): DirectThread {
+    const senderPhone = normalizePhone(phone);
+    const peer = this.getPublicMessagingRecipient(peerUsername);
+    if (!senderPhone || senderPhone === peer.phone) {
+      throw new Error('شروع گفت‌وگو با این کاربر امکان‌پذیر نیست.');
+    }
+    const [participantOne, participantTwo] = [senderPhone, peer.phone].sort();
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO direct_conversations
+          (id, participant_one_phone, participant_two_phone, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(participant_one_phone, participant_two_phone)
+         DO UPDATE SET updated_at_ms = MAX(direct_conversations.updated_at_ms, excluded.updated_at_ms)`
+      )
+      .run(crypto.randomUUID(), participantOne, participantTwo, now, now);
+    const conversation = this.db
+      .prepare(
+        `SELECT id FROM direct_conversations
+         WHERE participant_one_phone = ? AND participant_two_phone = ?`
+      )
+      .get(participantOne, participantTwo) as { id: string };
+    this.db
+      .prepare('DELETE FROM direct_conversation_hides WHERE phone = ? AND conversation_id = ?')
+      .run(senderPhone, conversation.id);
+    return (
+      this.listDirectThreads(senderPhone).find(
+        (thread) => thread.id === `dm-${conversation.id}`
+      ) || {
+        id: `dm-${conversation.id}`,
+        peerUsername: peerUsername.trim().replace(/^@/, ''),
+        peerFullName: peer.fullName,
+        peerInitials: peer.initials,
+        peerSubtitle: 'کاربر شبکهٔ اشراق',
+        isVerified: peer.identityVerified,
+        folder: 'primary',
+        unreadCount: 0,
+        updatedAtLabel: '',
+        updatedAtMs: now,
+        messages: [],
+      }
+    );
+  }
+
+  public listDirectThreads(phone: string): DirectThread[] {
+    const cleanPhone = normalizePhone(phone);
+    const conversations = this.db
+      .prepare(
+        `SELECT id, participant_one_phone, participant_two_phone, updated_at_ms
+         FROM direct_conversations
+         WHERE (participant_one_phone = ? OR participant_two_phone = ?)
+           AND NOT EXISTS (
+             SELECT 1 FROM direct_conversation_hides hidden
+             WHERE hidden.conversation_id = direct_conversations.id AND hidden.phone = ?
+           )
+         ORDER BY updated_at_ms DESC`
+      )
+      .all(cleanPhone, cleanPhone, cleanPhone) as Array<Record<string, unknown>>;
+
+    return conversations.map((conversation) => {
+      const conversationId = String(conversation.id);
+      const peerPhone =
+        String(conversation.participant_one_phone) === cleanPhone
+          ? String(conversation.participant_two_phone)
+          : String(conversation.participant_one_phone);
+      const peer = this.getMessagingProfile(peerPhone);
+      const messageRows = this.db
+        .prepare(
+          `SELECT id, sender_phone, text, attachment_json, created_at_ms, read_at_ms
+           FROM direct_messages WHERE conversation_id = ?
+           ORDER BY created_at_ms DESC LIMIT 200`
+        )
+        .all(conversationId) as Array<Record<string, unknown>>;
+      const messages: DirectMessageItem[] = messageRows.reverse().map((row) => {
+        const timestampMs = Number(row.created_at_ms || 0);
+        const attachment = this.safeJsonParse<DirectMessageAttachment>(row.attachment_json);
+        return {
+          id: String(row.id),
+          sender: String(row.sender_phone) === cleanPhone ? 'me' : 'peer',
+          senderName: String(row.sender_phone) === cleanPhone ? undefined : peer.fullName,
+          text: String(row.text || ''),
+          createdAt: new Date(timestampMs).toLocaleTimeString('fa-IR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          timestampMs,
+          ...(attachment ? { attachment } : {}),
+          seen: row.read_at_ms !== null,
+        };
+      });
+      const unreadRow = this.db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM direct_messages
+           WHERE conversation_id = ? AND recipient_phone = ? AND read_at_ms IS NULL`
+        )
+        .get(conversationId, cleanPhone) as { count: number };
+      const updatedAtMs = Number(conversation.updated_at_ms || 0);
+      return {
+        id: `dm-${conversationId}`,
+        peerUsername: peer.username,
+        peerFullName: peer.fullName,
+        peerInitials: peer.initials,
+        peerSubtitle: 'کاربر شبکهٔ اشراق',
+        isVerified: peer.identityVerified,
+        folder: 'primary',
+        unreadCount: Number(unreadRow.count || 0),
+        updatedAtLabel: updatedAtMs
+          ? new Date(updatedAtMs).toLocaleTimeString('fa-IR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '',
+        updatedAtMs,
+        messages,
+      };
+    });
+  }
+
+  public createDirectMessage(
+    phone: string,
+    threadId: string,
+    text: string,
+    attachment?: DirectMessageAttachment
+  ): DirectThread {
+    const senderPhone = normalizePhone(phone);
+    const conversationId = String(threadId || '').replace(/^dm-/, '');
+    const conversation = this.db
+      .prepare(
+        `SELECT participant_one_phone, participant_two_phone
+         FROM direct_conversations WHERE id = ?`
+      )
+      .get(conversationId) as
+      | { participant_one_phone: string; participant_two_phone: string }
+      | undefined;
+    if (
+      !conversation ||
+      (conversation.participant_one_phone !== senderPhone &&
+        conversation.participant_two_phone !== senderPhone)
+    ) {
+      throw new Error('گفت‌وگو پیدا نشد.');
+    }
+    const recipientPhone =
+      conversation.participant_one_phone === senderPhone
+        ? conversation.participant_two_phone
+        : conversation.participant_one_phone;
+    const cleanText = String(text || '').trim();
+    if (!cleanText && !attachment) throw new Error('متن پیام خالی است.');
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO direct_messages
+            (id, conversation_id, sender_phone, recipient_phone, text, attachment_json, created_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          conversationId,
+          senderPhone,
+          recipientPhone,
+          cleanText,
+          attachment ? JSON.stringify(attachment) : null,
+          now
+        );
+      this.db
+        .prepare('UPDATE direct_conversations SET updated_at_ms = ? WHERE id = ?')
+        .run(now, conversationId);
+      this.db
+        .prepare('DELETE FROM direct_conversation_hides WHERE phone = ? AND conversation_id = ?')
+        .run(recipientPhone, conversationId);
+      this.queueBaleNotificationForPhone(
+        `direct-message:${id}`,
+        recipientPhone,
+        'پیام تازه‌ای در گفت‌وگوی خصوصی سامانهٔ اشراق دارید. برای مشاهده وارد سامانه شوید.'
+      );
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    const thread = this.listDirectThreads(senderPhone).find(
+      (item) => item.id === `dm-${conversationId}`
+    );
+    if (!thread) throw new Error('گفت‌وگو پس از ارسال پیام پیدا نشد.');
+    return thread;
+  }
+
+  public markDirectConversationRead(phone: string, threadId: string): boolean {
+    const cleanPhone = normalizePhone(phone);
+    const conversationId = String(threadId || '').replace(/^dm-/, '');
+    const result = this.db
+      .prepare(
+        `UPDATE direct_messages
+         SET read_at_ms = ?
+         WHERE conversation_id = ? AND recipient_phone = ? AND read_at_ms IS NULL
+           AND EXISTS (
+             SELECT 1 FROM direct_conversations
+             WHERE id = ? AND (participant_one_phone = ? OR participant_two_phone = ?)
+           )`
+      )
+      .run(Date.now(), conversationId, cleanPhone, conversationId, cleanPhone, cleanPhone);
+    return Number(result.changes || 0) > 0;
+  }
+
+  public hideDirectConversation(phone: string, threadId: string): boolean {
+    const cleanPhone = normalizePhone(phone);
+    const conversationId = String(threadId || '').replace(/^dm-/, '');
+    const conversation = this.db
+      .prepare(
+        `SELECT id FROM direct_conversations
+         WHERE id = ? AND (participant_one_phone = ? OR participant_two_phone = ?)`
+      )
+      .get(conversationId, cleanPhone, cleanPhone);
+    if (!conversation) return false;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO direct_conversation_hides (phone, conversation_id, created_at_ms)
+         VALUES (?, ?, ?)`
+      )
+      .run(cleanPhone, conversationId, Date.now());
+    return true;
+  }
+
   public createSystemAnnouncement(title: string, body: string): Record<string, string> {
     const id = `announcement-${crypto.randomUUID()}`;
     const createdAt = new Date().toISOString();
@@ -2660,6 +3175,10 @@ export class EshraghCoreDatabase {
         JSON.stringify({ bodyLength: body.length, audience: 'all' }),
         createdAt
       );
+    this.queueBaleBroadcast(
+      `announcement:${id}`,
+      `اطلاعیهٔ تازه در سامانهٔ اشراق\n${title}\nبرای مشاهدهٔ متن کامل، وارد سامانه شوید.`
+    );
     return { id, title, body, createdBy: 'مدیر سامانه', createdAt };
   }
 
