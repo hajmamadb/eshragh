@@ -196,12 +196,6 @@ export default function App() {
     }
     return loadActivityRecord(getAccountScopeKey(initialAuth.user));
   });
-  const [lastSavedAt, setLastSavedAt] = useState<string | null>(() => {
-    const initialAuth = getAuthSession();
-    if (!initialAuth.isAuthenticated || !initialAuth.user) return null;
-    const rec = loadActivityRecord(getAccountScopeKey(initialAuth.user));
-    return rec.profileCards.length > 0 || rec.description ? rec.updatedAt || null : null;
-  });
   const [unreadDirectCount, setUnreadDirectCount] = useState<number>(() => {
     const initialAuth = getAuthSession();
     if (!initialAuth.isAuthenticated || !initialAuth.user) return 0;
@@ -435,11 +429,6 @@ export default function App() {
           ...result.activity,
         };
         setActivity(mergedActivity);
-        setLastSavedAt(
-          mergedActivity.profileCards.length > 0 || mergedActivity.description
-            ? mergedActivity.updatedAt || null
-            : null
-        );
       }
       setUnreadDirectCount(getUnreadDirectCount(scopeKey));
     },
@@ -475,11 +464,6 @@ export default function App() {
 
     setSession(nextSession);
     setActivity(nextActivity);
-    setLastSavedAt(
-      nextActivity.profileCards.length > 0 || nextActivity.description
-        ? nextActivity.updatedAt || null
-        : null
-    );
     setUnreadDirectCount(nextUnread);
     setDirectTargetThreadId(
       postSetupPage === 'direct' ? postSetupRoute.directThreadId || null : null
@@ -601,7 +585,6 @@ export default function App() {
       lastLoginAt: null,
     });
     setActivity(createEmptyActivityRecord());
-    setLastSavedAt(null);
     setUnreadDirectCount(0);
     setDirectTargetThreadId(null);
     setIsInsideDirectChat(false);
@@ -619,7 +602,6 @@ export default function App() {
   const handleChangeActivity = (next: ActivityRecord) => {
     const saved = saveActivityRecord(next, accountScopeKey);
     setActivity(saved);
-    setLastSavedAt(saved.updatedAt);
   };
 
   const handleUpdateUserProfile = (
@@ -850,7 +832,6 @@ export default function App() {
               : currentPage
           }
           pageTitle={pageTitle}
-          lastSavedAt={lastSavedAt}
           user={session.user}
           unreadDirectCount={unreadDirectCount}
           hideBottomNav={currentPage === 'direct' && isInsideDirectChat}

@@ -20,7 +20,8 @@ export type AdminSectionKey =
   | 'ai-models'
   | 'tsms'
   | 'bale'
-  | 'feedback';
+  | 'feedback'
+  | 'announcements';
 
 export interface AppPageDefinition {
   pageKey: string;
@@ -184,6 +185,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     moduleGroup: 'admin',
     requiresAuth: false,
   },
+  {
+    pageKey: 'admin-announcements',
+    code: 'ADM_ANN',
+    routePath: '/admin/announcements',
+    titleFa: 'داشبورد مدیریت — پیام‌های عمومی',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
 ];
 
 export interface ParsedAppRoute {
@@ -204,6 +213,7 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSectionKey>([
   'tsms',
   'bale',
   'feedback',
+  'announcements',
 ]);
 
 export function parseAppLocation(loc: {

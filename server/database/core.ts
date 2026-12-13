@@ -453,6 +453,23 @@ export class EshraghCoreDatabase {
       CREATE INDEX IF NOT EXISTS idx_renewal_notif_created
         ON activity_renewal_notifications (created_at DESC);
 
+      CREATE TABLE IF NOT EXISTS system_announcements (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT 'مدیر سامانه',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_system_announcements_created
+        ON system_announcements (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS system_announcement_reads (
+        announcement_id TEXT NOT NULL REFERENCES system_announcements(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
+        read_at TEXT NOT NULL,
+        PRIMARY KEY (announcement_id, user_id)
+      );
+
       CREATE TABLE IF NOT EXISTS global_app_state (
         state_key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL DEFAULT '{}',
@@ -2619,6 +2636,83 @@ export class EshraghCoreDatabase {
       )
       .run(now, cleanId);
     return Number(res.changes || 0) > 0;
+  }
+
+  public createSystemAnnouncement(title: string, body: string): Record<string, string> {
+    const id = `announcement-${crypto.randomUUID()}`;
+    const createdAt = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO system_announcements (id, title, body, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(id, title, body, 'مدیر سامانه', createdAt);
+    this.db
+      .prepare(
+        `INSERT INTO system_audit_log
+          (id, entity_type, entity_id, action, actor, summary, metadata_json, created_at)
+         VALUES (?, 'system_announcement', ?, 'published', 'مدیر سامانه', ?, ?, ?)`
+      )
+      .run(
+        crypto.randomUUID(),
+        id,
+        title,
+        JSON.stringify({ bodyLength: body.length, audience: 'all' }),
+        createdAt
+      );
+    return { id, title, body, createdBy: 'مدیر سامانه', createdAt };
+  }
+
+  public listSystemAnnouncementsForUser(
+    userId: string,
+    limit = 50
+  ): Array<Record<string, unknown>> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    return this.db
+      .prepare(
+        `SELECT a.id, a.title, a.body,
+                a.created_by AS "createdBy", a.created_at AS "createdAt",
+                CASE WHEN r.read_at IS NULL THEN 0 ELSE 1 END AS "isRead"
+         FROM system_announcements a
+         LEFT JOIN system_announcement_reads r
+           ON r.announcement_id = a.id AND r.user_id = ?
+         ORDER BY a.created_at DESC
+         LIMIT ?`
+      )
+      .all(userId, safeLimit) as Array<Record<string, unknown>>;
+  }
+
+  public listSystemAnnouncementsForAdmin(limit = 100): Array<Record<string, unknown>> {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    return this.db
+      .prepare(
+        `SELECT a.id, a.title, a.body,
+                a.created_by AS "createdBy", a.created_at AS "createdAt",
+                COUNT(r.user_id) AS "readCount"
+         FROM system_announcements a
+         LEFT JOIN system_announcement_reads r ON r.announcement_id = a.id
+         GROUP BY a.id
+         ORDER BY a.created_at DESC
+         LIMIT ?`
+      )
+      .all(safeLimit) as Array<Record<string, unknown>>;
+  }
+
+  public markSystemAnnouncementRead(announcementId: string, userId: string): boolean {
+    const announcement = this.db
+      .prepare(
+        'SELECT id FROM system_announcements WHERE id = ?'
+      )
+      .get(announcementId);
+    if (!announcement) return false;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO system_announcement_reads
+          (announcement_id, user_id, read_at)
+         VALUES (?, ?, ?)`
+      )
+      .run(announcementId, userId, new Date().toISOString());
+    return true;
   }
 
   public getGlobalStateKey<T = unknown>(stateKey: string): T | null {

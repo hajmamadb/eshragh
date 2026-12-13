@@ -13,6 +13,7 @@ import {
   Layers,
   LayoutList,
   Menu,
+  Megaphone,
   MessageSquareText,
   RotateCcw,
   Search,
@@ -62,6 +63,7 @@ import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
 import { TsmsAdminWorkspace } from './TsmsAdminWorkspace';
 import { EvaluationAdminWorkspace } from './EvaluationAdminWorkspace';
 import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
+import { SystemAnnouncementsAdminWorkspace } from './SystemAnnouncementsAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
 import { UsersAdminWorkspace } from './UsersAdminWorkspace';
@@ -706,6 +708,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAdminSection('announcements');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'announcements'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <Megaphone className="h-4 w-4 shrink-0 text-brand-tertiary" />
+            <span>پیام‌های عمومی</span>
+          </button>
         </div>
 
         {adminSection === 'verification' && (
@@ -916,6 +933,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                     ? 'تنظیمات ربات بله برای کد ورود'
                     : adminSection === 'feedback'
                     ? 'گزارش اشکال، پیشنهادها و دیتابیس یکپارچه'
+                    : adminSection === 'announcements'
+                    ? 'پیام‌های عمومی سامانه برای کاربران'
                     : stageFilter === 'all'
                     ? 'احراز هویت، مالکیت، نقش‌ها و مهارت‌ها'
                     : getAdminStageLabel(stageFilter)}
@@ -1113,6 +1132,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               onNotify={onNotify}
               onUnreadCountChange={setNewFeedbackCount}
             />
+          ) : adminSection === 'announcements' ? (
+            <SystemAnnouncementsAdminWorkspace onNotify={onNotify} />
           ) : (
             <>
           {/* 4-Status Summary Strip (Interactive Filters with 4 Distinct Colored Icons) */}

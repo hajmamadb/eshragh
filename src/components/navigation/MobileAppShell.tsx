@@ -1,20 +1,18 @@
 import React from 'react';
 import {
-  CloudCheck,
   LogOut,
   ShieldCheck,
 } from 'lucide-react';
-import { formatPersianTime } from '../../lib/normalization';
 import { UserProfile } from '../../types/user';
 import { EshraghLogo } from '../brand/EshraghLogo';
 import { SmartFooterMenu } from './SmartFooterMenu';
+import { NotificationCenter } from './NotificationCenter';
 
 export type MobileNavTab = 'my-page' | 'explore' | 'direct' | 'dashboard' | 'activity';
 
 interface MobileAppShellProps {
   activeTab: MobileNavTab;
   pageTitle: string;
-  lastSavedAt: string | null;
   user: UserProfile | null;
   unreadDirectCount?: number;
   hideBottomNav?: boolean;
@@ -28,7 +26,6 @@ interface MobileAppShellProps {
 export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   activeTab,
   pageTitle,
-  lastSavedAt,
   user,
   unreadDirectCount = 0,
   hideBottomNav = false,
@@ -55,18 +52,6 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {lastSavedAt && (
-                <span
-                  title="زمان آخرین ذخیره خودکار"
-                  className="inline-flex items-center gap-1 rounded-[8px] bg-brand-surface/15 px-2 py-1 text-[11px] font-medium text-brand-surface whitespace-nowrap"
-                >
-                  <CloudCheck className="h-3.5 w-3.5 shrink-0" />
-                  <bdi dir="ltr" className="tabular-nums">
-                    {formatPersianTime(lastSavedAt)}
-                  </bdi>
-                </span>
-              )}
-
               {onOpenAdmin && (
                 <button
                   type="button"
@@ -79,6 +64,12 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                   <span>مدیریت</span>
                 </button>
               )}
+
+              <NotificationCenter
+                user={user}
+                unreadDirectCount={unreadDirectCount}
+                onSelectTab={onSelectTab}
+              />
 
               <button
                 type="button"

@@ -18,6 +18,10 @@ import {
   buildDeterministicRoleDiagnosis,
 } from './server/ai-models/fallback-engine';
 import { createAiModelsRouter } from './server/ai-models/router';
+import {
+  createAdminAnnouncementsRouter,
+  createAnnouncementsRouter,
+} from './server/announcements/router';
 import { createBaleAdminRouter } from './server/bale/admin-router';
 import { createBaleRouter } from './server/bale/router';
 import { createCatalogRouter } from './server/catalog/router';
@@ -110,6 +114,8 @@ app.use('/api/role-documents', createRoleDocumentsRouter());
 app.use('/api/state', createStateRouter());
 app.use('/api/admin/bale', createBaleAdminRouter());
 app.use('/api/admin/tsms', createTsmsAdminRouter());
+app.use('/api/admin/announcements', createAdminAnnouncementsRouter());
+app.use('/api/announcements', createAnnouncementsRouter());
 
 app.post('/api/auth/send-otp', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
