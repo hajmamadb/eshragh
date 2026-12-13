@@ -196,8 +196,6 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     return () => clearInterval(interval);
   }, [open, secondsLeft]);
 
-  if (!open) return null;
-
   const handleDigitChange = (index: number, raw: string) => {
     const cleaned = toEnglishDigits(raw).replace(/\D/g, '');
     setError(null);
@@ -273,6 +271,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
       void verifyCompleteCode();
     }
   }, [open, digits, verifyCompleteCode]);
+
+  if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
