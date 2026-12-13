@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { formatPhoneDisplay, toEnglishDigits, toPersianDigits } from '../../lib/normalization';
 import {
   requestBaleApprovalStatus,
@@ -46,7 +46,6 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [error, setError] = useState<string | null>(null);
-  const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [isSimulated, setIsSimulated] = useState(simulated);
   const [deliveryChannels, setDeliveryChannels] = useState(channels);
@@ -59,6 +58,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   const [smsAutofillAttempt, setSmsAutofillAttempt] = useState(0);
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const finishedRef = useRef(false);
+  const verificationInFlightRef = useRef(false);
+  const lastAttemptedCodeRef = useRef('');
   const onVerifiedRef = useRef(onVerified);
 
   useEffect(() => {
@@ -77,6 +78,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     setBaleApprovalExpired(false);
     setBaleApprovalConnectionIssue(false);
     finishedRef.current = false;
+    verificationInFlightRef.current = false;
+    lastAttemptedCodeRef.current = '';
     setSmsAutofillAttempt(0);
     const timer = setTimeout(() => {
       inputRefs.current[0]?.focus();
@@ -154,6 +157,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
         }
         const code = toEnglishDigits(credential.code).replace(/\D/g, '').slice(0, 6);
         if (code.length !== 6) return;
+        lastAttemptedCodeRef.current = '';
         setDigits(Array.from({ length: 6 }, (_digit, index) => code[index]));
         setError(null);
         reportDiagnosticEvent('auth.otp.autofill.succeeded');
@@ -182,6 +186,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   const handleDigitChange = (index: number, raw: string) => {
     const cleaned = toEnglishDigits(raw).replace(/\D/g, '');
     setError(null);
+    lastAttemptedCodeRef.current = '';
 
     if (cleaned.length > 1) {
       const next = [...digits];
@@ -206,25 +211,58 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     if (e.key === 'Backspace' && !digits[index] && index > 0) {
       inputRefs.current[index - 1]?.focus();
     }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      lastAttemptedCodeRef.current = '';
+    }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const verifyCompleteCode = useCallback(async () => {
+    const code = digits.join('');
+    if (
+      code.length !== 6 ||
+      finishedRef.current ||
+      verificationInFlightRef.current ||
+      lastAttemptedCodeRef.current === code
+    ) {
+      return;
+    }
+
+    lastAttemptedCodeRef.current = code;
+    verificationInFlightRef.current = true;
+    setError(null);
+    try {
+      const result = await verifyOtpCode(phone, code);
+      if (!result.ok) {
+        setError(result.message || 'کد تأیید معتبر نیست.');
+        return;
+      }
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      onVerifiedRef.current();
+    } catch (verificationError) {
+      setError(
+        verificationError instanceof Error
+          ? verificationError.message
+          : 'بررسی کد تأیید انجام نشد.'
+      );
+    } finally {
+      verificationInFlightRef.current = false;
+    }
+  }, [digits, phone]);
+
+  useEffect(() => {
+    if (!open) return;
+    void verifyCompleteCode();
+  }, [open, verifyCompleteCode]);
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const code = digits.join('');
     if (code.length < 6) {
       setError('لطفاً هر ۶ رقم کد تأیید را وارد کنید.');
       return;
     }
-    setIsVerifying(true);
-    const result = await verifyOtpCode(phone, code);
-    setIsVerifying(false);
-    if (!result.ok) {
-      setError(result.message || 'کد تأیید معتبر نیست.');
-      return;
-    }
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onVerified();
+    void verifyCompleteCode();
   };
 
   const formatCountdown = (sec: number) => {
@@ -281,6 +319,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     setIsSimulated(result.delivery === 'simulated');
     setSecondsLeft(60);
     setDigits(['', '', '', '', '', '']);
+    verificationInFlightRef.current = false;
+    lastAttemptedCodeRef.current = '';
     setSmsAutofillAttempt((attempt) => attempt + 1);
   };
 
@@ -404,6 +444,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
                   const pasted = toEnglishDigits(e.clipboardData.getData('text')).replace(/\D/g, '');
                   if (!pasted) return;
                   e.preventDefault();
+                  lastAttemptedCodeRef.current = '';
+                  setError(null);
                   setDigits(Array.from({ length: 6 }, (_, i) => pasted[i] || ''));
                   inputRefs.current[Math.min(pasted.length, 5)]?.focus();
                 }}
@@ -455,14 +497,6 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
             </button>
           </div>
 
-          <button
-            type="submit"
-            disabled={isVerifying}
-            className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            <span>تأیید و ورود به داشبورد</span>
-          </button>
         </form>
       </div>
     </div>
