@@ -435,9 +435,9 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
       </div>
 
       {/* Filters Toolbar */}
-      <div className="rounded-[14px] border border-ui-border bg-brand-surface p-3 flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-1 flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[220px]">
+      <div className="flex flex-col gap-2.5 rounded-[14px] border border-ui-border bg-brand-surface p-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5">
+          <div className="relative min-w-0">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
             <input
               type="text"
@@ -452,6 +452,22 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
           </div>
 
           <select
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setCurrentPage(1);
+            }}
+            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            aria-label="تعداد موارد در هر صفحه"
+          >
+            <option value={50}>۵۰ ردیف در صفحه</option>
+            <option value={100}>۱۰۰ ردیف در صفحه</option>
+            <option value={1000}>نمایش همه ردیف‌ها</option>
+          </select>
+        </div>
+
+        <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-3 lg:grid-cols-7">
+          <select
             value={roleFilter}
             onChange={(e) => {
               setRoleFilter(e.target.value);
@@ -460,7 +476,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setTendencyFilter('all');
               setCurrentPage(1);
             }}
-            className="h-10 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
           >
             <option value="all">همه نقش‌ها ({toPersianDigits(distinctRoles.length)})</option>
             {distinctRoles.map((r) => (
@@ -478,7 +494,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setTendencyFilter('all');
               setCurrentPage(1);
             }}
-            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
             aria-label="فیلتر بر اساس حوزه تخصصی"
           >
             <option value="all">همه حوزه‌ها</option>
@@ -496,7 +512,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setTendencyFilter('all');
               setCurrentPage(1);
             }}
-            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
             aria-label="فیلتر بر اساس تخصص"
           >
             <option value="all">همه تخصص‌ها</option>
@@ -513,7 +529,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setTendencyFilter(e.target.value);
               setCurrentPage(1);
             }}
-            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none lg:col-span-2"
             aria-label="فیلتر بر اساس گرایش یا مهارت"
           >
             <option value="all">همه گرایش‌ها و مهارت‌ها</option>
@@ -524,22 +540,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
             ))}
           </select>
 
-          <select
-            value={pageSize}
-            onChange={(e) => {
-              setPageSize(Number(e.target.value));
-              setCurrentPage(1);
-            }}
-            className="h-10 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
-          >
-            <option value={50}>۵۰ ردیف در صفحه</option>
-            <option value={100}>۱۰۰ ردیف در صفحه</option>
-            <option value={1000}>نمایش همه ردیف‌ها</option>
-          </select>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 text-xs text-status-gray">
-          <span className="tabular-nums">
+          <span className="text-xs text-status-gray tabular-nums">
             نمایش {toPersianDigits(paginatedEntries.length)} از {toPersianDigits(filteredEntries.length)} ردیف
           </span>
           <button
