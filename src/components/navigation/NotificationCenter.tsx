@@ -31,6 +31,7 @@ import {
 import {
   dismissRenewalNotificationInDb,
   fetchRenewalNotificationsFromDb,
+  markRenewalNotificationReadInDb,
 } from '../../services/state-sync.service';
 import type { ActivityRenewalNotification } from '../../types/admin';
 import type { SystemAnnouncement } from '../../types/notifications';
@@ -100,6 +101,7 @@ const renewalTitles: Record<ActivityRenewalNotification['notificationType'], str
   pre_expiry_reminder: 'یادآوری پایان اعتبار مهارت',
   renewal_confirmed: 'تمدید مهارت ثبت شد',
   activity_closed: 'به‌روزرسانی وضعیت فعالیت',
+  role_confirmed: 'نقش با موفقیت ثبت شد',
 };
 
 function formatRelativeTime(value: string): string {
@@ -181,14 +183,25 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     setError('');
     try {
       const [systemMessages, activityMessages] = await Promise.all([
-        fetchSystemAnnouncements(user.id),
+        fetchSystemAnnouncements(user.id).then(
+          (announcements) => ({ announcements }),
+          (cause: unknown) => ({ cause })
+        ),
         fetchRenewalNotificationsFromDb({
           userId: user.id,
           phone: user.phone,
           limit: 30,
         }),
       ]);
-      setAnnouncements(systemMessages);
+      if ('announcements' in systemMessages) {
+        setAnnouncements(systemMessages.announcements);
+      } else {
+        setError(
+          systemMessages.cause instanceof Error
+            ? systemMessages.cause.message
+            : 'دریافت پیام‌های سامانه انجام نشد.'
+        );
+      }
       setRenewalNotifications(
         activityMessages.filter((notification) => notification.actionStatus !== 'dismissed')
       );
@@ -289,7 +302,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
         title: renewalTitles[notification.notificationType] || 'رویداد سامانه',
         description: notification.messageFa,
         createdAt: notification.createdAt,
-        read: !needsAction,
+        read: notification.actionStatus !== 'pending',
         tone,
         renewal: notification,
       };
@@ -317,8 +330,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   const unreadCount =
     announcements.filter((announcement) => !announcement.isRead).length +
     renewalNotifications.filter(
-      (notification) =>
-        notification.requiresAction && notification.actionStatus === 'pending'
+      (notification) => notification.actionStatus === 'pending'
     ).length +
     unreadDirectCount;
   const visibleItems =
@@ -329,6 +341,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     older: visibleItems.filter((item) => getDateGroup(item.createdAt) === 'older'),
   };
   const unreadAnnouncements = announcements.filter((announcement) => !announcement.isRead);
+  const unreadRenewalNotifications = renewalNotifications.filter(
+    (notification) =>
+      !notification.requiresAction && notification.actionStatus === 'pending'
+  );
   const readItems = items.filter((item) => item.read && item.source !== 'direct');
 
   const closePanel = () => {
@@ -341,15 +357,30 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     onSelectTab(tab);
   };
 
-  const handleMarkRead = async (announcement: SystemAnnouncement) => {
-    if (!user || announcement.isRead) return;
+  const handleMarkRead = async (item: CenterNotification) => {
+    if (!user || item.read) return;
     try {
-      await markSystemAnnouncementRead(announcement.id, user.id);
-      setAnnouncements((previous) =>
-        previous.map((item) =>
-          item.id === announcement.id ? { ...item, isRead: true } : item
-        )
-      );
+      if (item.source === 'announcement' && item.announcement) {
+        await markSystemAnnouncementRead(item.announcement.id, user.id);
+        setAnnouncements((previous) =>
+          previous.map((announcement) =>
+            announcement.id === item.announcement?.id
+              ? { ...announcement, isRead: true }
+              : announcement
+          )
+        );
+      } else if (item.source === 'renewal' && item.renewal) {
+        if (item.renewal.requiresAction) return;
+        const marked = await markRenewalNotificationReadInDb(item.renewal.id);
+        if (!marked) throw new Error('ثبت خواندن اعلان انجام نشد؛ دوباره تلاش کنید.');
+        setRenewalNotifications((previous) =>
+          previous.map((notification) =>
+            notification.id === item.renewal?.id
+              ? { ...notification, actionStatus: 'confirmed_yes' }
+              : notification
+          )
+        );
+      }
       setError('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'ثبت وضعیت خواندن پیام انجام نشد.');
@@ -357,17 +388,36 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   };
 
   const handleMarkAllRead = async () => {
-    if (!user || unreadAnnouncements.length === 0) return;
+    if (
+      !user ||
+      (unreadAnnouncements.length === 0 && unreadRenewalNotifications.length === 0)
+    ) return;
     try {
       await Promise.all(
-        unreadAnnouncements.map((announcement) =>
-          markSystemAnnouncementRead(announcement.id, user.id)
-        )
+        [
+          ...unreadAnnouncements.map((announcement) =>
+            markSystemAnnouncementRead(announcement.id, user.id)
+          ),
+          ...unreadRenewalNotifications.map(async (notification) => {
+            const marked = await markRenewalNotificationReadInDb(notification.id);
+            if (!marked) throw new Error('خواندن همهٔ اعلان‌ها انجام نشد.');
+          }),
+        ]
       );
       const readIds = new Set(unreadAnnouncements.map((announcement) => announcement.id));
+      const readRenewalIds = new Set(
+        unreadRenewalNotifications.map((notification) => notification.id)
+      );
       setAnnouncements((previous) =>
         previous.map((announcement) =>
           readIds.has(announcement.id) ? { ...announcement, isRead: true } : announcement
+        )
+      );
+      setRenewalNotifications((previous) =>
+        previous.map((notification) =>
+          readRenewalIds.has(notification.id)
+            ? { ...notification, actionStatus: 'confirmed_yes' }
+            : notification
         )
       );
       setError('');
@@ -532,7 +582,20 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                     !item.read && (
                       <button
                         type="button"
-                        onClick={() => void handleMarkRead(item.announcement!)}
+                        onClick={() => void handleMarkRead(item)}
+                        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-brand-primary px-2.5 text-[10px] font-bold text-white transition-colors hover:bg-brand-primary/90"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        خواندم
+                      </button>
+                    )}
+                  {item.source === 'renewal' &&
+                    item.renewal &&
+                    !item.renewal.requiresAction &&
+                    !item.read && (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkRead(item)}
                         className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-brand-primary px-2.5 text-[10px] font-bold text-white transition-colors hover:bg-brand-primary/90"
                       >
                         <Check className="h-3.5 w-3.5" />
@@ -702,7 +765,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                     ? `${toPersianDigits(unreadCount)} اعلان خوانده‌نشده`
                     : 'همهٔ اعلان‌ها بررسی شده‌اند'}
                 </p>
-                {unreadAnnouncements.length > 0 && (
+                {unreadAnnouncements.length + unreadRenewalNotifications.length > 0 && (
                   <button
                     type="button"
                     onClick={() => void handleMarkAllRead()}

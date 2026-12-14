@@ -675,6 +675,13 @@ export class EshraghCoreDatabase {
         updated_at TEXT NOT NULL
       );
     `);
+    this.db
+      .prepare(
+        `UPDATE activity_renewal_notifications
+         SET action_status = 'pending'
+         WHERE requires_action = 0 AND action_status = 'dismissed' AND responded_at = ''`
+      )
+      .run();
   }
 
   private syncPagesRegistry(): void {
@@ -1706,7 +1713,11 @@ export class EshraghCoreDatabase {
     return Number(result.changes || 0) > 0;
   }
 
-  public upsertAccountState(scopeKey: string, patch: AccountStatePatch): AccountStateBundle {
+  public upsertAccountState(
+    scopeKey: string,
+    patch: AccountStatePatch,
+    verifiedPhone?: string
+  ): AccountStateBundle {
     const cleanScope = canonicalScope(scopeKey);
     if (!cleanScope || cleanScope === 'guest') {
       throw new Error('شناسه حساب کاربری برای ذخیره‌سازی نامعتبر است.');
@@ -1815,6 +1826,61 @@ export class EshraghCoreDatabase {
       existingRow?.activity_draft_json,
       512_000
     );
+    const confirmedPhone = normalizePhone(verifiedPhone || '');
+    const previousActivity = this.safeJsonParse<Record<string, unknown>>(
+      existingRow?.activity_json
+    );
+    const nextActivity =
+      patch.activity !== undefined && !clearSet.has('activity')
+        ? this.safeJsonParse<Record<string, unknown>>(activityJson)
+        : null;
+    const previousConfirmedRoles = new Set<string>();
+    for (const card of Array.isArray(previousActivity?.profileCards)
+      ? (previousActivity.profileCards as Array<Record<string, unknown>>)
+      : []) {
+      const cardId = String(card.id || '');
+      const verdicts = Array.isArray(card.roleSkillVerdicts)
+        ? (card.roleSkillVerdicts as Array<Record<string, unknown>>)
+        : [];
+      for (const verdict of verdicts) {
+        if (verdict.itemType === 'role' && verdict.status === 'confirmed_ai') {
+          previousConfirmedRoles.add(`${cardId}\u0000${String(verdict.name || '')}`);
+        }
+      }
+    }
+    const newlyConfirmedRoles: Array<{
+      cardId: string;
+      activityTitle: string;
+      name: string;
+      confidencePercent: number;
+    }> = [];
+    for (const card of Array.isArray(nextActivity?.profileCards)
+      ? (nextActivity.profileCards as Array<Record<string, unknown>>)
+      : []) {
+      const cardId = String(card.id || '');
+      const verdicts = Array.isArray(card.roleSkillVerdicts)
+        ? (card.roleSkillVerdicts as Array<Record<string, unknown>>)
+        : [];
+      for (const verdict of verdicts) {
+        const name = String(verdict.name || '').trim();
+        const key = `${cardId}\u0000${name}`;
+        if (
+          verdict.itemType !== 'role' ||
+          verdict.status !== 'confirmed_ai' ||
+          !name ||
+          previousConfirmedRoles.has(key)
+        ) {
+          continue;
+        }
+        newlyConfirmedRoles.push({
+          cardId,
+          activityTitle: String(card.title || ''),
+          name,
+          confidencePercent: Number(verdict.confidencePercent) || 0,
+        });
+        previousConfirmedRoles.add(key);
+      }
+    }
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1863,6 +1929,15 @@ export class EshraghCoreDatabase {
       // Keep normalized users_registry & activities_registry continuously in sync
       const resolvedProfile = this.safeJsonParse<Record<string, unknown>>(profileJson);
       const resolvedActivity = this.safeJsonParse<Record<string, unknown>>(activityJson);
+      if (confirmedPhone && confirmedPhone === phone) {
+        for (const role of newlyConfirmedRoles) {
+          this.createRoleConfirmedNotification({
+            ...role,
+            userId,
+            userPhone: confirmedPhone,
+          });
+        }
+      }
       if (resolvedProfile || resolvedActivity) {
         const fullName = resolvedProfile
           ? `${String(resolvedProfile.firstName || '')} ${String(resolvedProfile.lastName || '')}`.trim()
@@ -2126,7 +2201,8 @@ export class EshraghCoreDatabase {
       | 'initial_grant'
       | 'pre_expiry_reminder'
       | 'renewal_confirmed'
-      | 'activity_closed';
+      | 'activity_closed'
+      | 'role_confirmed';
     messageFa: string;
     validityDays: number;
     remainingDays: number;
@@ -2159,7 +2235,7 @@ export class EshraghCoreDatabase {
         Math.max(0, Math.round(input.validityDays)),
         Math.max(0, Math.round(input.remainingDays)),
         input.requiresAction ? 1 : 0,
-        input.requiresAction ? 'pending' : 'dismissed',
+        'pending',
         now,
         ''
       );
@@ -2169,6 +2245,7 @@ export class EshraghCoreDatabase {
       pre_expiry_reminder: 'یادآوری وضعیت مهارت',
       renewal_confirmed: 'ثبت تمدید مهارت',
       activity_closed: 'ثبت پایان فعالیت',
+      role_confirmed: 'ثبت نهایی نقش',
     };
     this.queueBaleNotificationForPhone(
       `renewal:${id}`,
@@ -2191,10 +2268,107 @@ export class EshraghCoreDatabase {
       validityDays: Math.max(0, Math.round(input.validityDays)),
       remainingDays: Math.max(0, Math.round(input.remainingDays)),
       requiresAction: input.requiresAction,
-      actionStatus: input.requiresAction ? 'pending' : 'dismissed',
+      actionStatus: 'pending',
       createdAt: now,
       respondedAt: '',
     };
+  }
+
+  private createRoleConfirmedNotification(input: {
+    cardId: string;
+    activityTitle: string;
+    name: string;
+    confidencePercent: number;
+    userId: string;
+    userPhone: string;
+  }): boolean {
+    const itemId = `role:${input.userId}:${input.cardId}:${input.name}`;
+    const exists = this.db
+      .prepare(
+        `SELECT 1 FROM activity_renewal_notifications
+         WHERE item_id = ? AND notification_type = 'role_confirmed' LIMIT 1`
+      )
+      .get(itemId);
+    if (exists) return false;
+
+    this.createRenewalNotificationRow({
+      itemId,
+      cardId: input.cardId,
+      userId: input.userId,
+      userPhone: input.userPhone,
+      skillName: input.name,
+      activityTitle: input.activityTitle,
+      grade: 'pending',
+      notificationType: 'role_confirmed',
+      messageFa: `نقش «${input.name}» با اطمینان ${input.confidencePercent}٪ در پرونده فعالیت شما ثبت شد.`,
+      validityDays: 0,
+      remainingDays: 0,
+      requiresAction: false,
+    });
+    return true;
+  }
+
+  public ensureRecentConfirmedRoleNotifications(
+    scopeKey: string,
+    verifiedPhone: string,
+    maxAgeMs = 48 * 60 * 60 * 1000
+  ): number {
+    const account = this.getAccountState(scopeKey);
+    const phone = normalizePhone(verifiedPhone);
+    if (!account || !phone || normalizePhone(account.phone) !== phone) return 0;
+
+    const now = Date.now();
+    const oldestAllowed = now - maxAgeMs;
+    const candidates: Array<{
+      cardId: string;
+      activityTitle: string;
+      name: string;
+      confidencePercent: number;
+    }> = [];
+    for (const card of Array.isArray(account.activity?.profileCards)
+      ? (account.activity.profileCards as Array<Record<string, unknown>>)
+      : []) {
+      const updatedAt = Date.parse(String(card.updatedAt || card.createdAt || ''));
+      if (!Number.isFinite(updatedAt) || updatedAt < oldestAllowed || updatedAt > now + 5 * 60_000) {
+        continue;
+      }
+      const cardId = String(card.id || '');
+      const verdicts = Array.isArray(card.roleSkillVerdicts)
+        ? (card.roleSkillVerdicts as Array<Record<string, unknown>>)
+        : [];
+      for (const verdict of verdicts) {
+        const name = String(verdict.name || '').trim();
+        if (verdict.itemType !== 'role' || verdict.status !== 'confirmed_ai' || !name) continue;
+        candidates.push({
+          cardId,
+          activityTitle: String(card.title || ''),
+          name,
+          confidencePercent: Number(verdict.confidencePercent) || 0,
+        });
+      }
+    }
+    if (candidates.length === 0) return 0;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    let created = 0;
+    try {
+      for (const candidate of candidates) {
+        if (
+          this.createRoleConfirmedNotification({
+            ...candidate,
+            userId: account.userId,
+            userPhone: phone,
+          })
+        ) {
+          created += 1;
+        }
+      }
+      this.db.exec('COMMIT');
+      return created;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   private syncCardLifecycleInUserAccounts(params: {
@@ -2969,29 +3143,37 @@ export class EshraghCoreDatabase {
   }): Array<Record<string, unknown>> {
     this.checkAndDispatchDueReminders();
     const limit = Math.max(1, Math.min(200, Number(filter?.limit || 80)));
-    const rows = this.db
-      .prepare('SELECT * FROM activity_renewal_notifications ORDER BY created_at DESC LIMIT ?')
-      .all(limit) as Array<Record<string, unknown>>;
-
-    const cleanPhone = String(filter?.phone || '').replace(/\D/g, '');
+    const cleanPhone = normalizePhone(String(filter?.phone || ''));
     const userId = String(filter?.userId || '').trim();
     const itemId = String(filter?.itemId || '').trim();
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+    if (itemId) {
+      conditions.push('item_id = ?');
+      params.push(itemId);
+    }
+    if (userId || cleanPhone) {
+      const ownerConditions: string[] = [];
+      if (userId) {
+        ownerConditions.push('user_id = ?');
+        params.push(userId);
+      }
+      if (cleanPhone) {
+        ownerConditions.push("substr(replace(user_phone, ' ', ''), -10) = ?");
+        params.push(cleanPhone.slice(-10));
+      }
+      conditions.push(`(${ownerConditions.join(' OR ')})`);
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM activity_renewal_notifications
+         ${where}
+         ORDER BY created_at DESC LIMIT ?`
+      )
+      .all(...params, limit) as Array<Record<string, unknown>>;
 
-    return rows
-      .filter((r) => {
-        if (itemId && String(r.item_id || '') !== itemId) return false;
-        if (userId || cleanPhone) {
-          const rUid = String(r.user_id || '');
-          const rPhone = String(r.user_phone || '').replace(/\D/g, '');
-          const uidMatch = Boolean(userId && rUid && rUid === userId);
-          const phoneMatch = Boolean(
-            cleanPhone && rPhone && rPhone.endsWith(cleanPhone.slice(-10))
-          );
-          if (!uidMatch && !phoneMatch) return false;
-        }
-        return true;
-      })
-      .map((r) => ({
+    return rows.map((r) => ({
         id: String(r.id || ''),
         itemId: String(r.item_id || ''),
         cardId: String(r.card_id || ''),
@@ -3010,6 +3192,20 @@ export class EshraghCoreDatabase {
         createdAt: String(r.created_at || ''),
         respondedAt: String(r.responded_at || ''),
       }));
+  }
+
+  public markRenewalNotificationRead(notificationId: string, userPhone: string): boolean {
+    const cleanId = String(notificationId || '').trim();
+    const cleanPhone = normalizePhone(userPhone);
+    if (!cleanId || !cleanPhone) return false;
+    const result = this.db
+      .prepare(
+        `UPDATE activity_renewal_notifications
+         SET action_status = 'confirmed_yes', responded_at = ?
+         WHERE id = ? AND user_phone = ? AND requires_action = 0 AND action_status = 'pending'`
+      )
+      .run(new Date().toISOString(), cleanId, cleanPhone);
+    return Number(result.changes || 0) > 0;
   }
 
   public dismissRenewalNotification(notificationId: string): boolean {

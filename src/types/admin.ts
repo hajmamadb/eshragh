@@ -211,7 +211,8 @@ export interface ActivityRenewalNotification {
     | 'initial_grant'
     | 'pre_expiry_reminder'
     | 'renewal_confirmed'
-    | 'activity_closed';
+    | 'activity_closed'
+    | 'role_confirmed';
   channels: RenewalNotificationChannelLog[];
   messageFa: string;
   validityDays: number;

@@ -866,3 +866,19 @@ export async function dismissRenewalNotificationInDb(notificationId: string): Pr
     return false;
   }
 }
+
+export async function markRenewalNotificationReadInDb(
+  notificationId: string
+): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `/api/state/notifications/${encodeURIComponent(notificationId)}/read`,
+      { method: 'POST' }
+    );
+    if (!response.ok) return false;
+    const data = (await response.json()) as { ok?: boolean };
+    return data.ok === true;
+  } catch {
+    return false;
+  }
+}

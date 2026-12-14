@@ -70,3 +70,95 @@ test('system admin seed creates root records from server configuration without s
     else process.env.SYSTEM_ADMIN_PHONES = previous;
   }
 });
+
+test('confirmed role updates create unread in-app and linked Bale notifications once', () => {
+  const db = new EshraghCoreDatabase(':memory:');
+  const phone = '09123456789';
+  const secondPhone = '09123456780';
+  const chatId = '20001';
+  db.requestBalePhoneShare(chatId);
+  assert.equal(db.linkBaleChat(phone, chatId), true);
+
+  const activity = (status: string) => ({
+    profileCards: [
+      {
+        id: 'card-role-1',
+        title: 'فعالیت رسانه‌ای',
+        updatedAt: new Date().toISOString(),
+        roleSkillVerdicts: [
+          {
+            itemType: 'role',
+            name: 'توزیعگر',
+            status,
+            confidencePercent: 92,
+          },
+        ],
+      },
+    ],
+  });
+  db.upsertAccountState(
+    `phone_${phone}`,
+    {
+      userId: 'user-role-1',
+      phone,
+      profile: { id: 'user-role-1', phone },
+      activity: activity('uncertain'),
+    },
+    phone
+  );
+  db.upsertAccountState(
+    `phone_${phone}`,
+    {
+      userId: 'user-role-1',
+      phone,
+      profile: { id: 'user-role-1', phone },
+      activity: activity('confirmed_ai'),
+    },
+    phone
+  );
+
+  const notifications = db.listRenewalNotifications({
+    userId: 'user-role-1',
+    phone,
+  });
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].notificationType, 'role_confirmed');
+  assert.equal(notifications[0].actionStatus, 'pending');
+  assert.match(String(notifications[0].messageFa), /توزیعگر/);
+
+  db.upsertAccountState(
+    `phone_${phone}`,
+    {
+      userId: 'user-role-1',
+      phone,
+      profile: { id: 'user-role-1', phone },
+      activity: activity('confirmed_ai'),
+    },
+    phone
+  );
+  assert.equal(db.listRenewalNotifications({ userId: 'user-role-1', phone }).length, 1);
+  assert.match(String(db.claimBaleNotificationBatch(10)[0]?.message), /توزیعگر/);
+  assert.equal(db.markRenewalNotificationRead(String(notifications[0].id), phone), true);
+  assert.equal(db.markRenewalNotificationRead(String(notifications[0].id), secondPhone), false);
+  assert.equal(
+    db.listRenewalNotifications({ userId: 'user-role-1', phone })[0].actionStatus,
+    'confirmed_yes'
+  );
+
+  db.upsertAccountState(`phone_${secondPhone}`, {
+    userId: 'user-role-2',
+    phone: secondPhone,
+    profile: { id: 'user-role-2', phone: secondPhone },
+    activity: activity('confirmed_ai'),
+  });
+  assert.equal(db.listRenewalNotifications({ userId: 'user-role-2' }).length, 0);
+  assert.equal(
+    db.ensureRecentConfirmedRoleNotifications(`phone_${secondPhone}`, secondPhone),
+    1
+  );
+  assert.equal(
+    db.ensureRecentConfirmedRoleNotifications(`phone_${secondPhone}`, secondPhone),
+    0
+  );
+  assert.equal(db.listRenewalNotifications({ userId: 'user-role-2' }).length, 1);
+});
