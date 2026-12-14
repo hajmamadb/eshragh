@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, BookOpenText, Loader2, Save, Search, Table2 } from 'lucide-react';
 import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
 import { getRoleDescription } from '../../data/role-descriptions';
+import { getRoleSkillLevelData } from '../../data/role-skill-levels';
 import {
   updateRoleSkillEntry,
   useRoleSkillsCatalog,
@@ -103,6 +104,7 @@ export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
   const { entries, loading, error } = useRoleSkillsCatalog();
   const entry = entries.find((item) => item.id === entryId);
   const roleDescription = entry ? getRoleDescription(entry.role) : undefined;
+  const levelData = entry ? getRoleSkillLevelData(entry) : null;
   const [form, setForm] = useState({
     rowIndex: '',
     role: '',
@@ -260,6 +262,93 @@ export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
                 </button>
               </div>
             </form>
+            <section className="mt-6 rounded-[12px] border border-ui-border bg-ui-subtle/50 p-4 sm:p-5">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-brand-primary">
+                <BookOpenText className="h-4 w-4 text-brand-tertiary" />
+                رده‌بندی و ساعات برآوردی هر سطح
+              </h3>
+              {levelData ? (
+                <>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <div className="rounded-[9px] border border-ui-border bg-brand-surface p-3 text-xs">
+                      <span className="text-status-gray">ردهٔ زمانی مبنای ساعت‌ها</span>
+                      <strong className="mt-1 block text-base text-brand-primary">
+                        {levelData.timeRank === null
+                          ? 'ثبت نشده'
+                          : `${toPersianDigits(levelData.timeRank)} از ۱۰`}
+                      </strong>
+                    </div>
+                    <div className="rounded-[9px] border border-ui-border bg-brand-surface p-3 text-xs">
+                      <span className="text-status-gray">رده در بازبینی جدید</span>
+                      <strong className="mt-1 block text-base text-brand-primary">
+                        {levelData.reviewRank === null
+                          ? 'ثبت نشده'
+                          : toPersianDigits(levelData.reviewRank)}
+                      </strong>
+                    </div>
+                    <div className="rounded-[9px] border border-ui-border bg-brand-surface p-3 text-xs">
+                      <span className="text-status-gray">ردهٔ پیشین</span>
+                      <strong className="mt-1 block text-base text-brand-primary">
+                        {levelData.previousRank === null
+                          ? 'ثبت نشده'
+                          : toPersianDigits(levelData.previousRank)}
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    {[
+                      { title: 'الف', hours: levelData.hoursAlpha },
+                      { title: 'ب', hours: levelData.hoursBeta },
+                      { title: 'ج', hours: levelData.hoursGamma },
+                    ].map((level) => (
+                      <div
+                        key={level.title}
+                        className="rounded-[9px] border border-ui-border bg-brand-surface p-3 text-center"
+                      >
+                        <span className="text-xs font-bold text-status-gray">
+                          سطح {level.title}
+                        </span>
+                        <strong className="mt-1 block text-lg text-brand-primary">
+                          {level.hours === null
+                            ? 'ثبت نشده'
+                            : toPersianDigits(level.hours)}
+                        </strong>
+                        <span className="text-[11px] text-status-gray">ساعت</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-xs leading-6 text-status-gray">
+                    طبق ماتریس شیت «تعریف رده‌های زمانی»، رده‌های زمانی از ۱ تا ۱۰ هستند و زمان هر رده
+                    تقریباً ۱٫۹۹ برابر ردهٔ پیش از آن برآورد می‌شود. در هر رده، سطح ب دو برابر ج و
+                    سطح الف سه برابر ج زمان دارد.
+                  </p>
+                  <p className="mt-1 text-[11px] text-status-gray">
+                    منبع:{' '}
+                    <a
+                      href="https://docs.google.com/spreadsheets/d/14n5lmCtOGlQigeDfwwlwbMY5_nesM0LrYXT-jdgyb0M/edit?gid=1118606609#gid=1118606609"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-brand-tertiary hover:underline"
+                    >
+                      بازبینی جدید مرداد ۱۴۰۵
+                    </a>
+                    {' · '}
+                    <a
+                      href="https://docs.google.com/spreadsheets/d/14n5lmCtOGlQigeDfwwlwbMY5_nesM0LrYXT-jdgyb0M/edit?gid=863083739#gid=863083739"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-brand-tertiary hover:underline"
+                    >
+                      تعریف رده‌های زمانی
+                    </a>
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm leading-7 text-status-gray">
+                  برای این نقش‌ـ‌مهارت، رده‌بندی یا ساعت متناظر در شیت بازبینی مرداد ۱۴۰۵ پیدا نشد.
+                </p>
+              )}
+            </section>
             <section className="mt-6 rounded-[12px] border border-ui-border bg-ui-subtle/50 p-4 sm:p-5">
               <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-brand-primary">
                 <BookOpenText className="h-4 w-4 text-brand-tertiary" />
