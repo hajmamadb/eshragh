@@ -8,3 +8,4 @@ coverage/
 !.env.example
 data/*.sqlite*
 data/uploads/
+.deploy.last_commit
