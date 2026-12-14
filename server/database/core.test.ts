@@ -17,10 +17,13 @@ test('system announcements keep read state separate per user', () => {
   assert.equal(db.listSystemAnnouncementsForUser('user-one')[0]?.isRead, 1);
   assert.equal(db.listSystemAnnouncementsForUser('user-two')[0]?.isRead, 0);
   assert.equal(db.listSystemAnnouncementsForAdmin()[0]?.readCount, 1);
+  assert.equal(db.dismissSystemAnnouncement(created.id, 'user-one'), true);
+  assert.equal(db.listSystemAnnouncementsForUser('user-one').length, 0);
+  assert.equal(db.listSystemAnnouncementsForUser('user-two').length, 1);
   assert.equal(db.markSystemAnnouncementRead('missing-announcement', 'user-one'), false);
 });
 
-test('system announcements queue one generic Bale alert for every linked chat', () => {
+test('system announcements send full text to linked chats only when Bale delivery is enabled', () => {
   const db = new EshraghCoreDatabase(':memory:');
   for (const [phone, chatId] of [
     ['09123456789', '20001'],
@@ -31,14 +34,25 @@ test('system announcements queue one generic Bale alert for every linked chat', 
   }
 
   db.createSystemAnnouncement('عنوان اطلاعیه', 'متن کامل اطلاعیه');
-  const notifications = db.claimBaleNotificationBatch(10);
+  assert.equal(db.claimBaleNotificationBatch(10).length, 0);
 
+  db.createSystemAnnouncement(
+    'عنوان اطلاعیه',
+    'متن کامل اطلاعیه',
+    {
+      mode: 'all',
+      roles: [],
+      specialties: [],
+      skills: [],
+      tendencies: [],
+      provinces: [],
+    },
+    true
+  );
+  const notifications = db.claimBaleNotificationBatch(10);
   assert.deepEqual(
     notifications.map((notification) => notification.chatId).sort(),
     ['20001', '20002']
   );
-  assert.ok(notifications.every((notification) => notification.message.includes('عنوان اطلاعیه')));
-  assert.ok(
-    notifications.every((notification) => !notification.message.includes('متن کامل اطلاعیه'))
-  );
+  assert.ok(notifications.every((notification) => notification.message === 'عنوان اطلاعیه\n\nمتن کامل اطلاعیه'));
 });

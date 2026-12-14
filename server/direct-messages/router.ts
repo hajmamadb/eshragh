@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import type { DirectMessageAttachment } from '../../src/types/direct';
-import { getMessagingVerifiedPhone } from '../auth-sessions';
+import {
+  getMessagingVerifiedPhone,
+  revokeAuthenticatedSession,
+} from '../auth-sessions';
 import { getCoreDatabase } from '../database/core';
 import type { EshraghCoreDatabase } from '../database/core';
 
@@ -56,13 +59,21 @@ export function createDirectMessagesRouter(
 ): Router {
   const router = Router();
 
+  router.post('/session/logout', (req, res) => {
+    if (!isSameOriginRequest(req)) {
+      return res.status(403).json({ ok: false, message: 'درخواست خروج معتبر نیست.' });
+    }
+    revokeAuthenticatedSession(req, res, db);
+    return res.json({ ok: true });
+  });
+
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!getMessagingVerifiedPhone(req, db)) {
       res.status(401).json({
         ok: false,
-        code: 'OTP_VERIFICATION_REQUIRED',
-        message: 'برای استفاده از پیام‌رسان، ابتدا شمارهٔ همراه خود را با کد یک‌بارمصرف تأیید کنید.',
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'نشست ورود معتبر برای پیام‌رسان پیدا نشد؛ یک‌بار از حساب خارج شوید و دوباره وارد شوید.',
       });
       return;
     }
@@ -76,7 +87,7 @@ export function createDirectMessagesRouter(
   router.get('/', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'OTP_VERIFICATION_REQUIRED' });
+      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
       return;
     }
     const threads = db.listDirectThreads(phone);
@@ -90,7 +101,7 @@ export function createDirectMessagesRouter(
   router.post('/conversations', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'OTP_VERIFICATION_REQUIRED' });
+      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
       return;
     }
     const username = String(req.body?.peerUsername || '').trim();
@@ -108,7 +119,7 @@ export function createDirectMessagesRouter(
   router.post('/:threadId/messages', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'OTP_VERIFICATION_REQUIRED' });
+      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
       return;
     }
     const threadId = String(req.params.threadId || '');
@@ -143,7 +154,7 @@ export function createDirectMessagesRouter(
   router.post('/:threadId/read', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'OTP_VERIFICATION_REQUIRED' });
+      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
       return;
     }
     const threadId = String(req.params.threadId || '');
@@ -157,7 +168,7 @@ export function createDirectMessagesRouter(
   router.delete('/:threadId', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'OTP_VERIFICATION_REQUIRED' });
+      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
       return;
     }
     const threadId = String(req.params.threadId || '');

@@ -93,7 +93,7 @@ export async function deleteRoleDocument(documentId: string): Promise<void> {
 }
 
 export async function logoutRoleDocumentSession(): Promise<void> {
-  const response = await fetch('/api/role-documents/session/logout', {
+  const response = await fetch('/api/direct-messages/session/logout', {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',

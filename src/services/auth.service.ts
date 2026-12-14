@@ -292,6 +292,45 @@ export function verifyOtpCode(phone: string, code: string): Promise<OtpRequestRe
   );
 }
 
+export async function verifyPasswordSession(
+  phone: string,
+  password: string,
+  identifierValue = ''
+): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const response = await fetch('/api/auth/password-session', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getDiagnosticRequestHeaders(),
+      },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: JSON.stringify({
+        phone: normalizePhone(phone),
+        identifierValue: sanitizeDigitsOnly(identifierValue, 32),
+        password,
+      }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      message?: string;
+    };
+    if (!response.ok || !data.ok) {
+      return {
+        ok: false,
+        message: data.message || 'ورود امن با گذرواژه در سرور تأیید نشد.',
+      };
+    }
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      message: 'ارتباط با سرور برای تأیید گذرواژه برقرار نشد.',
+    };
+  }
+}
+
 function getRegisteredUsers(): StoredUserEntry[] {
   return readStorage<StoredUserEntry[]>(STORAGE_KEYS.REGISTERED_USERS, []);
 }

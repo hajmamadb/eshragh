@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BellRing, Loader2, LockKeyhole, Megaphone, Send } from 'lucide-react';
+import { BellRing, Loader2, LockKeyhole, Megaphone, Send, Users } from 'lucide-react';
 import {
+  AnnouncementAudienceCriteria,
+  AnnouncementAudienceOptions,
   fetchAdminSystemAnnouncements,
+  fetchAnnouncementAudienceOptions,
   publishSystemAnnouncement,
+  previewSystemAnnouncementAudience,
 } from '../../services/announcements.service';
-import {
-  getTsmsAdminToken,
-  setTsmsAdminToken,
-} from '../../services/tsms-admin.service';
 import { SystemAnnouncement } from '../../types/notifications';
 import { toPersianDigits } from '../../lib/normalization';
 import { AdminDashboardProps } from '../../types/admin';
@@ -22,7 +22,19 @@ function formatAnnouncementDate(value: string): string {
 
 export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify }) => {
   const [announcements, setAnnouncements] = useState<SystemAnnouncement[] | null>(null);
-  const [token, setToken] = useState('');
+  const [audienceOptions, setAudienceOptions] =
+    useState<AnnouncementAudienceOptions | null>(null);
+  const [audience, setAudience] = useState<AnnouncementAudienceCriteria>({
+    mode: 'all',
+    roles: [],
+    specialties: [],
+    skills: [],
+    tendencies: [],
+    provinces: [],
+  });
+  const [recipientCount, setRecipientCount] = useState<number | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [sendViaBale, setSendViaBale] = useState(false);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [loading, setLoading] = useState(true);
@@ -33,9 +45,15 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
     setLoading(true);
     setError('');
     try {
-      setAnnouncements(await fetchAdminSystemAnnouncements());
+      const [nextAnnouncements, options] = await Promise.all([
+        fetchAdminSystemAnnouncements(),
+        fetchAnnouncementAudienceOptions(),
+      ]);
+      setAnnouncements(nextAnnouncements);
+      setAudienceOptions(options);
     } catch (cause) {
       setAnnouncements(null);
+      setAudienceOptions(null);
       setError(cause instanceof Error ? cause.message : 'دریافت پیام‌های مدیریت انجام نشد.');
     } finally {
       setLoading(false);
@@ -43,30 +61,68 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
   }, []);
 
   useEffect(() => {
-    setToken(getTsmsAdminToken());
     void load();
   }, [load]);
 
-  const unlock = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setTsmsAdminToken(token);
-    await load();
-  };
+  useEffect(() => {
+    if (!audienceOptions) return;
+    if (audience.mode === 'all') {
+      setRecipientCount(audienceOptions.totalUsers);
+      setPreviewLoading(false);
+      return;
+    }
+
+    let active = true;
+    setPreviewLoading(true);
+    const timer = window.setTimeout(() => {
+      void previewSystemAnnouncementAudience(audience)
+        .then((count) => {
+          if (active) setRecipientCount(count);
+        })
+        .catch((cause) => {
+          if (active) {
+            setRecipientCount(null);
+            setError(
+              cause instanceof Error ? cause.message : 'محاسبهٔ مخاطبان انجام نشد.'
+            );
+          }
+        })
+        .finally(() => {
+          if (active) setPreviewLoading(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [audience, audienceOptions]);
 
   const publish = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!window.confirm('این پیام برای همهٔ کاربران سامانه منتشر شود؟')) return;
+    if (recipientCount === null || recipientCount < 1 || previewLoading) return;
+    const targetLabel =
+      audience.mode === 'all' ? 'همهٔ کاربران' : `${toPersianDigits(recipientCount)} کاربر انتخاب‌شده`;
+    const baleLabel = sendViaBale ? ' و ارسال متن کامل از طریق ربات بله' : '';
+    if (!window.confirm(`این پیام برای ${targetLabel}${baleLabel} منتشر شود؟`)) return;
     setSaving(true);
     setError('');
     try {
-      const created = await publishSystemAnnouncement({ title, body });
+      const created = await publishSystemAnnouncement({
+        title,
+        body,
+        audience,
+        sendViaBale,
+      });
       setAnnouncements((previous) => [created, ...(previous || [])]);
       setTitle('');
       setBody('');
+      setSendViaBale(false);
       onNotify(
         'success',
-        'پیام عمومی منتشر شد',
-        'پیام در مرکز اعلان کاربران نمایش داده می‌شود.'
+        'پیام منتشر شد',
+        sendViaBale
+          ? 'پیام در مرکز اعلان مخاطبان قرار گرفت و برای مخاطبان دارای گفت‌وگوی بله ارسال شد.'
+          : 'پیام در مرکز اعلان مخاطبان قرار گرفت.'
       );
     } catch (cause) {
       const message =
@@ -95,27 +151,19 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
           <h2 className="text-base font-bold text-brand-primary">دسترسی امن پیام‌های مدیریت</h2>
         </div>
         <p className="mt-3 text-sm leading-6 text-status-gray">
-          برای انتشار پیام عمومی، توکن مدیریت سرویس‌ها را وارد کنید. توکن فقط در نشست فعلی مرورگر
-          نگهداری می‌شود و برای هر انتشار، تأیید جداگانه گرفته می‌شود.
+          برای انتشار پیام، با حساب مدیر سامانه وارد شوید. دسترسی با نشست امن ورود و شماره‌های مجاز
+          پیکربندی‌شده روی سرور بررسی می‌شود؛ در این صفحه نیازی به توکن نیست.
         </p>
-        <form onSubmit={unlock} className="mt-5 space-y-3">
-          <input
-            type="password"
-            autoComplete="current-password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            className="min-h-12 w-full rounded-xl border border-ui-border-strong px-3 text-sm"
-            placeholder="توکن مدیریت سرویس‌ها"
-            aria-label="توکن مدیریت سرویس‌ها"
-          />
-          {error && <p role="alert" className="text-sm text-status-red">{error}</p>}
-          <button
-            disabled={!token.trim() || loading}
-            className="min-h-11 rounded-xl bg-brand-primary px-5 text-sm font-bold text-white disabled:opacity-50"
-          >
-            بررسی دسترسی
+        {error && <p role="alert" className="mt-4 text-sm text-status-red">{error}</p>}
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-bold text-white disabled:opacity-50"
+        >
+          {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+          تلاش دوباره
           </button>
-        </form>
       </section>
     );
   }
@@ -130,13 +178,81 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
           <div>
             <h2 className="text-base font-bold text-brand-primary">ارسال پیام عمومی</h2>
             <p className="mt-1 text-xs leading-5 text-status-gray">
-              پیام پس از انتشار در مرکز اعلان همهٔ کاربران قرار می‌گیرد و وضعیت خواندن هر کاربر جداگانه
-              ثبت می‌شود.
+              مخاطبان را بر اساس ویژگی‌های حساب انتخاب کنید؛ می‌توانید ارسال متن کامل از طریق ربات بله را هم فعال کنید.
             </p>
           </div>
         </div>
 
         <form onSubmit={(event) => void publish(event)} className="mt-5 space-y-4">
+          <fieldset className="space-y-3 rounded-xl border border-ui-border p-4">
+            <legend className="px-1 text-sm font-bold text-brand-text">مخاطبان پیام</legend>
+            <div className="flex flex-wrap gap-3 text-sm">
+              <label className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-ui-border px-3">
+                <input
+                  type="radio"
+                  name="announcement-audience-mode"
+                  checked={audience.mode === 'all'}
+                  onChange={() => setAudience((current) => ({ ...current, mode: 'all' }))}
+                />
+                همهٔ کاربران
+              </label>
+              <label className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-ui-border px-3">
+                <input
+                  type="radio"
+                  name="announcement-audience-mode"
+                  checked={audience.mode === 'filtered'}
+                  onChange={() => setAudience((current) => ({ ...current, mode: 'filtered' }))}
+                />
+                انتخاب بر اساس ویژگی
+              </label>
+            </div>
+            {audience.mode === 'filtered' && audienceOptions && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {([
+                  ['roles', 'نقش'],
+                  ['specialties', 'تخصص'],
+                  ['skills', 'مهارت'],
+                  ['tendencies', 'گرایش'],
+                  ['provinces', 'استان'],
+                ] as const).map(([field, label]) => (
+                  <label key={field} className="block space-y-1.5">
+                    <span className="text-xs font-bold text-brand-text">{label}</span>
+                    <select
+                      multiple
+                      value={audience[field]}
+                      onChange={(event) => {
+                        const values = Array.from(
+                          event.currentTarget.selectedOptions,
+                          (option) => option.value
+                        );
+                        setAudience((current) => ({ ...current, [field]: values }));
+                      }}
+                      className="min-h-24 w-full rounded-xl border border-ui-border-strong bg-white p-2 text-sm"
+                      aria-label={`فیلتر ${label}`}
+                    >
+                      {(audienceOptions[field] || []).map((value) => (
+                        <option key={value} value={value}>{value}</option>
+                      ))}
+                    </select>
+                    <span className="text-[10px] text-status-gray">
+                      برای انتخاب چند مورد، کلید Ctrl را نگه دارید.
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center gap-2 text-sm text-brand-primary" aria-live="polite">
+              {previewLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Users className="h-4 w-4" />
+              )}
+              {previewLoading
+                ? 'در حال محاسبهٔ مخاطبان…'
+                : `تعداد مخاطبان: ${recipientCount === null ? '—' : toPersianDigits(recipientCount)}`}
+            </div>
+          </fieldset>
+
           <label className="block space-y-1.5">
             <span className="text-sm font-bold text-brand-text">عنوان پیام</span>
             <input
@@ -168,14 +284,38 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
             </span>
           </label>
 
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-ui-border p-4">
+            <input
+              type="checkbox"
+              checked={sendViaBale}
+              onChange={(event) => setSendViaBale(event.target.checked)}
+              className="mt-1"
+            />
+            <span>
+              <span className="block text-sm font-bold text-brand-text">
+                ارسال همین متن از طریق ربات بله
+              </span>
+              <span className="mt-1 block text-xs leading-5 text-status-gray">
+                فقط برای مخاطبان انتخاب‌شده‌ای که حسابشان به گفت‌وگوی بله متصل است ارسال می‌شود.
+              </span>
+            </span>
+          </label>
+
           {error && <p role="alert" className="text-sm text-status-red">{error}</p>}
           <button
             type="submit"
-            disabled={saving || !title.trim() || !body.trim()}
+            disabled={
+              saving ||
+              previewLoading ||
+              recipientCount === null ||
+              recipientCount < 1 ||
+              !title.trim() ||
+              !body.trim()
+            }
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 text-sm font-bold text-white disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            انتشار برای همه
+            انتشار برای {recipientCount === null ? '—' : toPersianDigits(recipientCount)} مخاطب
           </button>
         </form>
       </section>
@@ -210,6 +350,11 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
                 </p>
                 <p className="mt-3 text-[11px] text-status-gray">
                   {announcement.createdBy} · {formatAnnouncementDate(announcement.createdAt)}
+                  {' · '}
+                  {announcement.audienceMode === 'filtered'
+                    ? `${toPersianDigits(announcement.recipientCount || 0)} مخاطب انتخاب‌شده`
+                    : 'همهٔ کاربران'}
+                  {announcement.sendViaBale ? ' · ارسال به بله' : ''}
                 </p>
               </article>
             ))

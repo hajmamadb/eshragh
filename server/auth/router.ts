@@ -1,0 +1,85 @@
+import { Router } from 'express';
+import { normalizePhone } from '../../src/lib/validation';
+import { toEnglishDigits } from '../../src/lib/normalization';
+import {
+  issuePasswordVerifiedSession,
+} from '../auth-sessions';
+import { getCoreDatabase } from '../database/core';
+import type { EshraghCoreDatabase } from '../database/core';
+
+const PASSWORD_LOGIN_LIMIT = 8;
+const PASSWORD_LOGIN_WINDOW_MS = 15 * 60_000;
+
+function isSameOriginRequest(req: import('express').Request): boolean {
+  const origin = req.get('origin');
+  const host = req.get('host');
+  if (!origin || !host) return false;
+  try {
+    const parsedOrigin = new URL(origin);
+    const allowedProtocol =
+      parsedOrigin.protocol === 'https:' ||
+      (process.env.NODE_ENV !== 'production' && parsedOrigin.protocol === 'http:');
+    return allowedProtocol && parsedOrigin.host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+export function createPasswordSessionRouter(
+  db: EshraghCoreDatabase = getCoreDatabase()
+): Router {
+  const router = Router();
+  const failedAttempts = new Map<string, { count: number; resetAt: number }>();
+
+  router.post('/password-session', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isSameOriginRequest(req)) {
+      return res.status(403).json({ ok: false, message: 'درخواست ورود معتبر نیست.' });
+    }
+
+    const phone = normalizePhone(toEnglishDigits(String(req.body?.phone || '')));
+    const identifierValue = toEnglishDigits(
+      String(req.body?.identifierValue || '')
+    ).replace(/\D+/g, '');
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!/^09\d{9}$/.test(phone) || !password || password.length > 128 || identifierValue.length > 32) {
+      return res.status(401).json({ ok: false, message: 'شماره یا گذرواژه درست نیست.' });
+    }
+
+    const remoteAddress = req.ip || req.socket.remoteAddress || 'unknown';
+    const rateLimitKey = `${remoteAddress}:${phone}`;
+    const now = Date.now();
+    for (const [key, entry] of failedAttempts) {
+      if (entry.resetAt <= now) failedAttempts.delete(key);
+    }
+    if (failedAttempts.size > 10_000) {
+      for (const key of failedAttempts.keys()) {
+        failedAttempts.delete(key);
+        if (failedAttempts.size <= 9_000) break;
+      }
+    }
+    const attempt = failedAttempts.get(rateLimitKey);
+    if (attempt && attempt.count >= PASSWORD_LOGIN_LIMIT) {
+      return res.status(429).json({
+        ok: false,
+        message: 'تعداد تلاش‌های ورود بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.',
+      });
+    }
+
+    const verifiedPhone = db.verifyPasswordLogin(phone, identifierValue, password);
+    if (!verifiedPhone) {
+      failedAttempts.set(rateLimitKey, {
+        count: (attempt?.count || 0) + 1,
+        resetAt: attempt?.resetAt || now + PASSWORD_LOGIN_WINDOW_MS,
+      });
+      return res.status(401).json({ ok: false, message: 'شماره یا گذرواژه درست نیست.' });
+    }
+
+    failedAttempts.delete(rateLimitKey);
+    issuePasswordVerifiedSession(res, verifiedPhone, db);
+    return res.json({ ok: true });
+  });
+
+  return router;
+}

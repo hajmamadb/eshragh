@@ -12,6 +12,37 @@ function canonicalScope(scope: string) {
   const digits = match[2].replace(/\D/g, '');
   return match[1] + '_' + (match[1] === 'phone' ? normalizePhone(digits) : digits);
 }
+
+function verifyStoredPassword(password: string, stored: string): boolean {
+  const [algorithm, iterationsValue, saltHex, expectedHash] = stored.split('$');
+  if (algorithm !== 'pbkdf2-sha256') {
+    return crypto.timingSafeEqual(
+      crypto.createHash('sha256').update(password).digest(),
+      crypto.createHash('sha256').update(stored).digest()
+    );
+  }
+
+  const iterations = Number(iterationsValue);
+  if (
+    !Number.isInteger(iterations) ||
+    iterations < 100_000 ||
+    iterations > 1_000_000 ||
+    !/^(?:[0-9a-f]{2}){16}$/i.test(saltHex || '') ||
+    !/^(?:[0-9a-f]{2}){32}$/i.test(expectedHash || '')
+  ) {
+    return false;
+  }
+
+  const actual = crypto.pbkdf2Sync(
+    password,
+    Buffer.from(saltHex, 'hex'),
+    iterations,
+    32,
+    'sha256'
+  );
+  const expected = Buffer.from(expectedHash, 'hex');
+  return crypto.timingSafeEqual(actual, expected);
+}
 import fs from 'fs';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
@@ -128,6 +159,35 @@ export interface AccountStatePatch {
   followUpAnswers?: Record<string, unknown> | null;
   activityDraft?: Record<string, unknown> | null;
   clearDomains?: string[];
+}
+
+export interface SystemAnnouncementAudienceCriteria {
+  mode: 'all' | 'filtered';
+  roles: string[];
+  specialties: string[];
+  skills: string[];
+  tendencies: string[];
+  provinces: string[];
+}
+
+export interface SystemAnnouncementAudienceOptions {
+  totalUsers: number;
+  roles: string[];
+  specialties: string[];
+  skills: string[];
+  tendencies: string[];
+  provinces: string[];
+}
+
+export interface SystemAnnouncementRecord {
+  id: string;
+  title: string;
+  body: string;
+  createdBy: string;
+  createdAt: string;
+  audienceMode: 'all' | 'filtered';
+  recipientCount: number;
+  sendViaBale: boolean;
 }
 
 export interface RoleDocumentFileRecord {
@@ -524,6 +584,29 @@ export class EshraghCoreDatabase {
         read_at TEXT NOT NULL,
         PRIMARY KEY (announcement_id, user_id)
       );
+
+      CREATE TABLE IF NOT EXISTS system_announcement_dismissals (
+        announcement_id TEXT NOT NULL REFERENCES system_announcements(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
+        dismissed_at TEXT NOT NULL,
+        PRIMARY KEY (announcement_id, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS system_announcement_targets (
+        announcement_id TEXT PRIMARY KEY REFERENCES system_announcements(id) ON DELETE CASCADE,
+        mode TEXT NOT NULL CHECK (mode IN ('all', 'filtered')),
+        filters_json TEXT NOT NULL DEFAULT '{}',
+        recipient_count INTEGER NOT NULL DEFAULT 0,
+        send_via_bale INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS system_announcement_recipients (
+        announcement_id TEXT NOT NULL REFERENCES system_announcements(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
+        PRIMARY KEY (announcement_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_system_announcement_recipients_user
+        ON system_announcement_recipients (user_id, announcement_id);
 
       CREATE TABLE IF NOT EXISTS global_app_state (
         state_key TEXT PRIMARY KEY,
@@ -1453,6 +1536,42 @@ export class EshraghCoreDatabase {
          VALUES (?, ?, ?, ?)`
       )
       .run(tokenHash, phone, createdAt, expiresAt);
+  }
+
+  public verifyPasswordLogin(
+    phone: string,
+    identifierValue: string,
+    password: string
+  ): string | null {
+    const normalizedPhone = normalizePhone(toEnglishDigits(phone));
+    const normalizedIdentifier = toEnglishDigits(identifierValue).replace(/\D+/g, '');
+    if ((!normalizedPhone && !normalizedIdentifier) || !password || password.length > 128) {
+      return null;
+    }
+
+    const rows = this.db
+      .prepare(
+        `SELECT phone, identifier_value, password_mock, profile_json
+         FROM user_accounts_state
+         WHERE (? != '' AND phone = ?) OR (? != '' AND identifier_value = ?)`
+      )
+      .all(
+        normalizedPhone,
+        normalizedPhone,
+        normalizedIdentifier,
+        normalizedIdentifier
+      ) as Array<Record<string, unknown>>;
+
+    for (const row of rows) {
+      const storedPassword = String(row.password_mock || '');
+      if (!storedPassword || !verifyStoredPassword(password, storedPassword)) continue;
+      const profile = this.safeJsonParse<Record<string, unknown>>(row.profile_json);
+      const accountPhone = normalizePhone(
+        toEnglishDigits(String(row.phone || profile?.phone || ''))
+      );
+      if (accountPhone) return accountPhone;
+    }
+    return null;
   }
 
   public getAuthSession(
@@ -3153,37 +3272,228 @@ export class EshraghCoreDatabase {
     return true;
   }
 
-  public createSystemAnnouncement(title: string, body: string): Record<string, string> {
+  private listSystemAnnouncementAudienceMembers(): Array<{
+    userId: string;
+    phone: string;
+    roles: string[];
+    specialties: string[];
+    skills: string[];
+    tendencies: string[];
+    provinces: string[];
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT user_id, phone, profile_json, activity_json
+         FROM user_accounts_state
+         WHERE profile_json IS NOT NULL AND profile_json != ''`
+      )
+      .all() as Array<Record<string, unknown>>;
+    const cleanValues = (...values: unknown[]): string[] =>
+      values
+        .flatMap((value) => (Array.isArray(value) ? value : [value]))
+        .map((value) => String(value || '').trim())
+        .filter(Boolean);
+
+    const members = rows.flatMap((row) => {
+      const profile = this.safeJsonParse<Record<string, unknown>>(row.profile_json);
+      if (!profile) return [];
+      const activity = this.safeJsonParse<Record<string, unknown>>(row.activity_json);
+      const cards = Array.isArray(activity?.profileCards)
+        ? activity.profileCards.filter(
+            (card): card is Record<string, unknown> =>
+              Boolean(card) && typeof card === 'object' && !Array.isArray(card)
+          )
+        : [];
+      const userId = String(profile.id || row.user_id || '').trim();
+      if (!userId) return [];
+      return [{
+        userId,
+        phone: normalizePhone(String(profile.phone || row.phone || '')),
+        roles: cleanValues(
+          profile.role,
+          profile.primaryRole,
+          ...cards.map((card) => card.detectedRole),
+          ...cards.map((card) => card.detectedRoles)
+        ),
+        specialties: cleanValues(
+          ...cards.map((card) => card.detectedSpecialty),
+          ...cards.map((card) => card.detectedSpecialties)
+        ),
+        skills: cleanValues(...cards.map((card) => card.detectedSkills)),
+        tendencies: cleanValues(...cards.map((card) => card.detectedTendency)),
+        provinces: cleanValues(profile.province),
+      }];
+    });
+    return Array.from(new Map(members.map((member) => [member.userId, member])).values());
+  }
+
+  private matchSystemAnnouncementAudience(
+    criteria: SystemAnnouncementAudienceCriteria
+  ) {
+    const selected = {
+      roles: criteria.roles.map((value) => value.toLocaleLowerCase()),
+      specialties: criteria.specialties.map((value) => value.toLocaleLowerCase()),
+      skills: criteria.skills.map((value) => value.toLocaleLowerCase()),
+      tendencies: criteria.tendencies.map((value) => value.toLocaleLowerCase()),
+      provinces: criteria.provinces.map((value) => value.toLocaleLowerCase()),
+    };
+    const hasFilters = Object.values(selected).some((values) => values.length > 0);
+    const members = this.listSystemAnnouncementAudienceMembers();
+    if (criteria.mode === 'all') return members;
+    if (!hasFilters) return [];
+
+    return members.filter((member) =>
+      Object.entries(selected).every(([key, values]) => {
+        if (!values.length) return true;
+        const memberValues = member[key as keyof typeof selected]
+          .map((value) => value.toLocaleLowerCase());
+        return values.some((value) => memberValues.includes(value));
+      })
+    );
+  }
+
+  public getSystemAnnouncementAudienceOptions(): SystemAnnouncementAudienceOptions {
+    const members = this.listSystemAnnouncementAudienceMembers();
+    const uniqueValues = (key: 'roles' | 'specialties' | 'skills' | 'tendencies' | 'provinces') =>
+      Array.from(new Set(members.flatMap((member) => member[key])))
+        .sort((left, right) => left.localeCompare(right, 'fa'));
+    return {
+      totalUsers: members.length,
+      roles: uniqueValues('roles'),
+      specialties: uniqueValues('specialties'),
+      skills: uniqueValues('skills'),
+      tendencies: uniqueValues('tendencies'),
+      provinces: uniqueValues('provinces'),
+    };
+  }
+
+  public countSystemAnnouncementAudience(
+    criteria: SystemAnnouncementAudienceCriteria
+  ): number {
+    return this.matchSystemAnnouncementAudience(criteria).length;
+  }
+
+  public getSystemAnnouncementUserIdByPhone(phone: string): string | null {
+    const normalizedPhone = normalizePhone(phone);
+    if (!normalizedPhone) return null;
+    const rows = this.db
+      .prepare(
+        `SELECT user_id, profile_json
+         FROM user_accounts_state
+         WHERE phone = ?
+         ORDER BY updated_at DESC`
+      )
+      .all(normalizedPhone) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(row.profile_json);
+      const userId = String(profile?.id || row.user_id || '').trim();
+      if (userId) return userId;
+    }
+    return null;
+  }
+
+  public createSystemAnnouncement(
+    title: string,
+    body: string,
+    criteria: SystemAnnouncementAudienceCriteria = {
+      mode: 'all',
+      roles: [],
+      specialties: [],
+      skills: [],
+      tendencies: [],
+      provinces: [],
+    },
+    sendViaBale = false
+  ): SystemAnnouncementRecord {
+    const recipients = this.matchSystemAnnouncementAudience(criteria);
+    if (criteria.mode === 'filtered' && recipients.length === 0) {
+      throw new Error('برای فیلترهای انتخاب‌شده کاربری پیدا نشد.');
+    }
     const id = `announcement-${crypto.randomUUID()}`;
     const createdAt = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO system_announcements (id, title, body, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?)`
-      )
-      .run(id, title, body, 'مدیر سامانه', createdAt);
-    this.db
-      .prepare(
-        `INSERT INTO system_audit_log
-          (id, entity_type, entity_id, action, actor, summary, metadata_json, created_at)
-         VALUES (?, 'system_announcement', ?, 'published', 'مدیر سامانه', ?, ?, ?)`
-      )
-      .run(
-        crypto.randomUUID(),
-        id,
-        title,
-        JSON.stringify({ bodyLength: body.length, audience: 'all' }),
-        createdAt
+    const recipientIds = Array.from(new Set(recipients.map((recipient) => recipient.userId)));
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO system_announcements (id, title, body, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(id, title, body, 'مدیر سامانه', createdAt);
+      this.db
+        .prepare(
+          `INSERT INTO system_announcement_targets
+            (announcement_id, mode, filters_json, recipient_count, send_via_bale)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          criteria.mode,
+          JSON.stringify(criteria),
+          recipientIds.length,
+          sendViaBale ? 1 : 0
+        );
+      const insertRecipient = this.db.prepare(
+        `INSERT OR IGNORE INTO system_announcement_recipients (announcement_id, user_id)
+         VALUES (?, ?)`
       );
-    this.queueBaleBroadcast(
-      `announcement:${id}`,
-      `اطلاعیهٔ تازه در سامانهٔ اشراق\n${title}\nبرای مشاهدهٔ متن کامل، وارد سامانه شوید.`
-    );
-    return { id, title, body, createdBy: 'مدیر سامانه', createdAt };
+      for (const userId of recipientIds) insertRecipient.run(id, userId);
+
+      if (sendViaBale) {
+        const message = `${title}\n\n${body}`;
+        if (criteria.mode === 'all') {
+          this.queueBaleBroadcast(`announcement:${id}`, message);
+        } else {
+          for (const phone of new Set(
+            recipients.map((recipient) => recipient.phone).filter(Boolean)
+          )) {
+            this.queueBaleNotificationForPhone(
+              `announcement:${id}:${phone}`,
+              phone,
+              message
+            );
+          }
+        }
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO system_audit_log
+            (id, entity_type, entity_id, action, actor, summary, metadata_json, created_at)
+           VALUES (?, 'system_announcement', ?, 'published', 'مدیر سامانه', ?, ?, ?)`
+        )
+        .run(
+          crypto.randomUUID(),
+          id,
+          title,
+          JSON.stringify({
+            bodyLength: body.length,
+            audience: criteria,
+            recipientCount: recipientIds.length,
+            sendViaBale,
+          }),
+          createdAt
+        );
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return {
+      id,
+      title,
+      body,
+      createdBy: 'مدیر سامانه',
+      createdAt,
+      audienceMode: criteria.mode,
+      recipientCount: recipientIds.length,
+      sendViaBale,
+    };
   }
 
   public listSystemAnnouncementsForUser(
     userId: string,
+    includeTargeted = true,
     limit = 50
   ): Array<Record<string, unknown>> {
     const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
@@ -3193,12 +3503,25 @@ export class EshraghCoreDatabase {
                 a.created_by AS "createdBy", a.created_at AS "createdAt",
                 CASE WHEN r.read_at IS NULL THEN 0 ELSE 1 END AS "isRead"
          FROM system_announcements a
+         LEFT JOIN system_announcement_targets t ON t.announcement_id = a.id
          LEFT JOIN system_announcement_reads r
            ON r.announcement_id = a.id AND r.user_id = ?
+         LEFT JOIN system_announcement_dismissals d
+           ON d.announcement_id = a.id AND d.user_id = ?
+         WHERE d.announcement_id IS NULL
+           AND (
+             t.announcement_id IS NULL
+             OR t.mode = 'all'
+             OR (? = 1 AND EXISTS (
+               SELECT 1 FROM system_announcement_recipients target_recipient
+               WHERE target_recipient.announcement_id = a.id
+                 AND target_recipient.user_id = ?
+             ))
+           )
          ORDER BY a.created_at DESC
          LIMIT ?`
       )
-      .all(userId, safeLimit) as Array<Record<string, unknown>>;
+      .all(userId, userId, includeTargeted ? 1 : 0, userId, safeLimit) as Array<Record<string, unknown>>;
   }
 
   public listSystemAnnouncementsForAdmin(limit = 100): Array<Record<string, unknown>> {
@@ -3207,8 +3530,13 @@ export class EshraghCoreDatabase {
       .prepare(
         `SELECT a.id, a.title, a.body,
                 a.created_by AS "createdBy", a.created_at AS "createdAt",
-                COUNT(r.user_id) AS "readCount"
+                COUNT(r.user_id) AS "readCount",
+                COALESCE(t.mode, 'all') AS "audienceMode",
+                COALESCE(t.recipient_count, 0) AS "recipientCount",
+                COALESCE(t.send_via_bale, 0) AS "sendViaBale",
+                t.filters_json AS "audienceFilters"
          FROM system_announcements a
+         LEFT JOIN system_announcement_targets t ON t.announcement_id = a.id
          LEFT JOIN system_announcement_reads r ON r.announcement_id = a.id
          GROUP BY a.id
          ORDER BY a.created_at DESC
@@ -3217,17 +3545,62 @@ export class EshraghCoreDatabase {
       .all(safeLimit) as Array<Record<string, unknown>>;
   }
 
-  public markSystemAnnouncementRead(announcementId: string, userId: string): boolean {
+  public markSystemAnnouncementRead(
+    announcementId: string,
+    userId: string,
+    includeTargeted = true
+  ): boolean {
     const announcement = this.db
       .prepare(
-        'SELECT id FROM system_announcements WHERE id = ?'
+        `SELECT a.id
+         FROM system_announcements a
+         LEFT JOIN system_announcement_targets t ON t.announcement_id = a.id
+         WHERE a.id = ?
+           AND (
+             t.announcement_id IS NULL OR t.mode = 'all' OR
+             (? = 1 AND EXISTS (
+               SELECT 1 FROM system_announcement_recipients recipient
+               WHERE recipient.announcement_id = a.id AND recipient.user_id = ?
+             ))
+           )`
       )
-      .get(announcementId);
+      .get(announcementId, includeTargeted ? 1 : 0, userId);
     if (!announcement) return false;
     this.db
       .prepare(
         `INSERT OR IGNORE INTO system_announcement_reads
           (announcement_id, user_id, read_at)
+         VALUES (?, ?, ?)`
+      )
+      .run(announcementId, userId, new Date().toISOString());
+    return true;
+  }
+
+  public dismissSystemAnnouncement(
+    announcementId: string,
+    userId: string,
+    includeTargeted = true
+  ): boolean {
+    const announcement = this.db
+      .prepare(
+        `SELECT a.id
+         FROM system_announcements a
+         LEFT JOIN system_announcement_targets t ON t.announcement_id = a.id
+         WHERE a.id = ?
+           AND (
+             t.announcement_id IS NULL OR t.mode = 'all' OR
+             (? = 1 AND EXISTS (
+               SELECT 1 FROM system_announcement_recipients recipient
+               WHERE recipient.announcement_id = a.id AND recipient.user_id = ?
+             ))
+           )`
+      )
+      .get(announcementId, includeTargeted ? 1 : 0, userId);
+    if (!announcement) return false;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO system_announcement_dismissals
+          (announcement_id, user_id, dismissed_at)
          VALUES (?, ?, ?)`
       )
       .run(announcementId, userId, new Date().toISOString());

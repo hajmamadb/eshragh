@@ -9,7 +9,7 @@ import {
 } from '../database/core';
 import {
   getOtpVerifiedPhone,
-  revokeOtpVerifiedSession,
+  revokeAuthenticatedSession,
 } from '../auth-sessions';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -134,7 +134,7 @@ export function createRoleDocumentsRouter(): express.Router {
     if (!isSameOriginRequest(req)) {
       return res.status(403).json({ message: 'درخواست خروج معتبر نیست.' });
     }
-    revokeOtpVerifiedSession(req, res);
+    revokeAuthenticatedSession(req, res);
     return res.json({ ok: true });
   });
 

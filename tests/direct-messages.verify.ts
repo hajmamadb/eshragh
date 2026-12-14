@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
 import express from 'express';
 import { createServer } from 'node:http';
 import test from 'node:test';
@@ -39,7 +39,7 @@ function createMessagingSession(db: EshraghCoreDatabase, phone: string): string 
   return token;
 }
 
-test('direct messaging requires OTP sessions and persists private messages per participant', async () => {
+test('direct messaging requires authenticated sessions and persists private messages per participant', async () => {
   const db = new EshraghCoreDatabase(':memory:');
   const alicePhone = '09123456789';
   const bobPhone = '09123456780';
@@ -133,4 +133,29 @@ test('direct messaging requires OTP sessions and persists private messages per p
       server.close((error) => (error ? reject(error) : resolve()))
     );
   }
+});
+
+test('server password verification authenticates the synced account and rejects incorrect credentials', () => {
+  const db = new EshraghCoreDatabase(':memory:');
+  const phone = '09123456789';
+  const identifierValue = '0123456789';
+  const password = 'secure-password';
+  const salt = randomBytes(16);
+  const hash = pbkdf2Sync(password, salt, 210_000, 32, 'sha256').toString('hex');
+  db.upsertAccountState(`phone_${phone}`, {
+    userId: 'password-user',
+    phone,
+    identifierValue,
+    passwordMock: `pbkdf2-sha256$210000$${salt.toString('hex')}$${hash}`,
+    profile: {
+      id: 'password-user',
+      phone,
+      identifierValue,
+    },
+  });
+
+  assert.equal(db.verifyPasswordLogin(phone, '', password), phone);
+  assert.equal(db.verifyPasswordLogin('', identifierValue, password), phone);
+  assert.equal(db.verifyPasswordLogin(phone, '', 'wrong-password'), null);
+  assert.equal(db.verifyPasswordLogin('09123456780', '', password), null);
 });

@@ -1,5 +1,22 @@
-import { getTsmsAdminToken } from './tsms-admin.service';
 import { SystemAnnouncement } from '../types/notifications';
+
+export interface AnnouncementAudienceCriteria {
+  mode: 'all' | 'filtered';
+  roles: string[];
+  specialties: string[];
+  skills: string[];
+  tendencies: string[];
+  provinces: string[];
+}
+
+export interface AnnouncementAudienceOptions {
+  totalUsers: number;
+  roles: string[];
+  specialties: string[];
+  skills: string[];
+  tendencies: string[];
+  provinces: string[];
+}
 
 async function readJson<T>(response: Response): Promise<T> {
   const data = (await response.json().catch(() => ({}))) as T & {
@@ -42,25 +59,76 @@ export async function markSystemAnnouncementRead(
   await readJson<{ ok?: boolean }>(response);
 }
 
+export async function dismissSystemAnnouncement(
+  announcementId: string
+): Promise<void> {
+  const response = await fetch(
+    `/api/announcements/${encodeURIComponent(announcementId)}/dismiss`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: JSON.stringify({}),
+    }
+  );
+  await readJson<{ ok?: boolean }>(response);
+}
+
 export async function fetchAdminSystemAnnouncements(): Promise<SystemAnnouncement[]> {
   const response = await fetch('/api/admin/announcements', {
     cache: 'no-store',
-    headers: { Authorization: `Bearer ${getTsmsAdminToken()}` },
+    credentials: 'same-origin',
   });
   const data = await readJson<{ announcements?: SystemAnnouncement[] }>(response);
-  return Array.isArray(data.announcements) ? data.announcements : [];
+  return Array.isArray(data.announcements)
+    ? data.announcements.map((announcement) => ({
+        ...announcement,
+        sendViaBale: Boolean(announcement.sendViaBale),
+      }))
+    : [];
+}
+
+export async function fetchAnnouncementAudienceOptions(): Promise<AnnouncementAudienceOptions> {
+  const response = await fetch('/api/admin/announcements/audience-options', {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
+  const data = await readJson<{ options?: AnnouncementAudienceOptions }>(response);
+  if (!data.options) throw new Error('فهرست مخاطبان در پاسخ سرور وجود ندارد.');
+  return data.options;
+}
+
+export async function previewSystemAnnouncementAudience(
+  audience: AnnouncementAudienceCriteria
+): Promise<number> {
+  const response = await fetch('/api/admin/announcements/audience-preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    cache: 'no-store',
+    body: JSON.stringify({ audience }),
+  });
+  const data = await readJson<{ recipientCount?: number }>(response);
+  if (typeof data.recipientCount !== 'number') {
+    throw new Error('تعداد مخاطبان در پاسخ سرور معتبر نیست.');
+  }
+  return data.recipientCount;
 }
 
 export async function publishSystemAnnouncement(input: {
   title: string;
   body: string;
+  audience: AnnouncementAudienceCriteria;
+  sendViaBale: boolean;
 }): Promise<SystemAnnouncement> {
   const response = await fetch('/api/admin/announcements', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${getTsmsAdminToken()}`,
       'Content-Type': 'application/json',
     },
+    credentials: 'same-origin',
+    cache: 'no-store',
     body: JSON.stringify(input),
   });
   const data = await readJson<{ announcement?: SystemAnnouncement }>(response);

@@ -29,6 +29,7 @@ import { createCatalogRouter } from './server/catalog/router';
 import { createDirectMessagesRouter } from './server/direct-messages/router';
 import { createFeedbackRouter } from './server/feedback/router';
 import { createDiagnosticsRouter } from './server/diagnostics/router';
+import { createPasswordSessionRouter } from './server/auth/router';
 import {
   makeTraceId,
   reportServerDiagnostic,
@@ -106,6 +107,7 @@ app.use(
   createDiagnosticsRouter()
 );
 app.use(express.json({ limit: '16mb' }));
+app.use('/api/auth', createPasswordSessionRouter());
 app.use('/api/ai-models', createAiModelsRouter());
 app.use('/api/bale', createBaleRouter());
 app.use('/api/catalog', createCatalogRouter());

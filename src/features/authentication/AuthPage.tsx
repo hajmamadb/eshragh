@@ -49,6 +49,8 @@ import {
   OtpChannelPreference,
   requestOtp,
   registerMockUser,
+  clearAuthSession,
+  verifyPasswordSession,
   verifyShahkarBackend,
 } from '../../services/auth.service';
 import {
@@ -188,6 +190,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
           setLoginError(result.error);
           return;
         }
+        const verified = await verifyPasswordSession(
+          result.session.user?.phone || '',
+          loginPassword,
+          result.session.user?.identifierValue || loginForeignUniqueCode
+        );
+        if (!verified.ok) {
+          clearAuthSession();
+          setLoginError(verified.message || 'ورود امن با گذرواژه تأیید نشد.');
+          return;
+        }
         onAuthSuccess(result.session, 'ورود کاربر اتباع با کد یکتا با موفقیت انجام شد.');
       } catch (loginError) {
         setLoginError(
@@ -206,6 +218,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
       const result = await loginWithPasswordMock(loginPhone, loginPassword, rememberMe);
       if (!result.ok) {
         setLoginError(result.error);
+        return;
+      }
+      const verified = await verifyPasswordSession(loginPhone, loginPassword);
+      if (!verified.ok) {
+        clearAuthSession();
+        setLoginError(verified.message || 'ورود امن با گذرواژه تأیید نشد.');
         return;
       }
       onAuthSuccess(result.session, 'ورود به سامانه اشراق با موفقیت انجام شد.');
