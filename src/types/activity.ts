@@ -221,6 +221,7 @@ export interface RoleSkillVerdict {
   submittedDocumentUrl?: string;
   submittedDocumentNote?: string;
   submittedAt?: string;
+  verificationHistory?: InteractiveQaTurnMessage[];
 }
 
 export interface DemographicInsight {

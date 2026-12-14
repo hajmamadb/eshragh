@@ -27,8 +27,12 @@ export const RoleQaPage: React.FC<RoleQaPageProps> = ({
 }) => {
   const handleApplyInteractiveQaResolution: React.ComponentProps<
     typeof InteractiveRoleQaSection
-  >['onApplyResolution'] = ({ cardId, resolution, targetRole, targetSpecialty }) => {
+  >['onApplyResolution'] = ({ cardId, resolution, targetRole, targetSpecialty, history }) => {
     const now = new Date().toISOString();
+    const resolvedVerdicts = resolution.verdicts.map((verdict) => ({
+      ...verdict,
+      verificationHistory: history,
+    }));
     const docsNeededCount = resolution.verdicts.filter(
       (v) => v.status === 'user_claimed_needs_docs'
     ).length;
@@ -36,11 +40,11 @@ export const RoleQaPage: React.FC<RoleQaPageProps> = ({
     if (cardId && activity.profileCards.some((c) => c.id === cardId)) {
       const nextCards = activity.profileCards.map((card) => {
         if (card.id !== cardId) return card;
-        const resolvedNames = new Set(resolution.verdicts.map((v) => v.name));
+        const resolvedNames = new Set(resolvedVerdicts.map((v) => v.name));
         const keptOldVerdicts = (card.roleSkillVerdicts || []).filter(
           (v) => !resolvedNames.has(v.name)
         );
-        const mergedVerdicts = [...resolution.verdicts, ...keptOldVerdicts];
+        const mergedVerdicts = [...resolvedVerdicts, ...keptOldVerdicts];
         const nextRoles =
           resolution.detectedRoles.length > 0
             ? resolution.detectedRoles
@@ -64,7 +68,7 @@ export const RoleQaPage: React.FC<RoleQaPageProps> = ({
           roleSkillVerdicts: mergedVerdicts,
           initialRequirements: mergeQaResolutionIntoRequirements(
             card.initialRequirements,
-            resolution.verdicts
+            resolvedVerdicts
           ),
           aiConfidencePercent: resolution.finalConfidencePercent,
           aiConfidence:
@@ -96,8 +100,8 @@ export const RoleQaPage: React.FC<RoleQaPageProps> = ({
         detectedTendency: resolution.detectedTendency,
         detectedSkills: resolution.detectedSkills,
         contentTopics: [resolution.detectedTendency || 'کنشگری رسانه‌ای'],
-        initialRequirements: mergeQaResolutionIntoRequirements([], resolution.verdicts),
-        roleSkillVerdicts: resolution.verdicts,
+        initialRequirements: mergeQaResolutionIntoRequirements([], resolvedVerdicts),
+        roleSkillVerdicts: resolvedVerdicts,
         categories: ['media_content'],
         experience: '',
         experienceBasis: 'احراز و جمع‌بندی از طریق پرسش و پاسخ تعاملی هوش مصنوعی',

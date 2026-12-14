@@ -17,11 +17,15 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  FileText,
   Handshake,
+  History,
+  MessageSquareText,
   Paperclip,
   Percent,
   Plus,
   Send,
+  ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
@@ -47,14 +51,16 @@ import {
   getCachedSkillEvaluations,
   respondToSkillRenewalInDb,
 } from '../../services/state-sync.service';
-import { SkillEvaluationStore } from '../../types/admin';
+import { SkillEvaluationRecord, SkillEvaluationStore } from '../../types/admin';
 import { detectPlatformFromUrl, normalizeSafeHttpUrl } from '../../lib/validation';
 import {
   ActivityCategoryId,
   ActivityEnvironmentItem,
   ExperienceDuration,
+  InteractiveQaTurnMessage,
   ParticipationType,
   ProfileActivityCard,
+  RoleSkillVerdict,
   TargetAudience,
 } from '../../types/activity';
 import {
@@ -103,6 +109,14 @@ interface ActivityDetailPageProps {
   }) => void;
 }
 
+interface ActivityRoleSkillValidityRow {
+  id: string;
+  fullName: string;
+  roleSkill: string;
+  evaluation: SkillEvaluationRecord | null;
+  verdict: RoleSkillVerdict | null;
+}
+
 const FALLBACK_COLLABORATION_TYPES = [
   'تولید محتوای مشترک',
   'توزیع و بازنشر متقابل',
@@ -145,6 +159,271 @@ function formatDateTimeFa(value: string): string {
   }).format(date);
 }
 
+function RoleSkillValidityDetailModal({
+  row,
+  card,
+  onClose,
+}: {
+  row: ActivityRoleSkillValidityRow;
+  card: ProfileActivityCard;
+  onClose: () => void;
+}) {
+  const evaluation = row.evaluation;
+  const lifecycle = evaluation ? computeEvaluationLifecycle(evaluation) : null;
+  const verificationHistory: InteractiveQaTurnMessage[] =
+    row.verdict?.verificationHistory || [];
+  const requirements = card.initialRequirements || [];
+  const requirementStatusLabel = (status: string) =>
+    status === 'met' ? 'تکمیل‌شده' : status === 'needs_action' ? 'نیازمند اقدام' : 'در انتظار';
+  const verdictStatusLabel = row.verdict
+    ? row.verdict.status === 'confirmed_ai'
+      ? 'تأیید هوش مصنوعی'
+      : row.verdict.status === 'rejected_ai'
+      ? 'رد هوش مصنوعی'
+      : 'نیازمند مدرک'
+    : 'حکم مستقل برای این نقش‌مهارت ثبت نشده';
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-end justify-center bg-brand-primary/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="role-skill-validity-modal-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="motion-modal max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-t-[20px] border border-ui-border bg-brand-surface p-4 shadow-xl sm:rounded-[20px] sm:p-5">
+        <div className="flex items-start justify-between gap-3 border-b border-ui-border pb-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-status-gray">
+              <Award className="h-4 w-4 text-brand-gold" />
+              <span>جزئیات احراز و اعتبار فعالیت</span>
+            </div>
+            <h2 id="role-skill-validity-modal-title" className="mt-1 text-base font-extrabold text-brand-primary">
+              {row.fullName}
+            </h2>
+            <p className="mt-0.5 text-sm font-bold text-brand-text">{row.roleSkill}</p>
+            <p className="mt-1 text-xs text-status-gray">{card.title}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="بستن جزئیات"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-status-gray hover:bg-ui-subtle"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-4 text-xs leading-6">
+          <section className="rounded-[12px] border border-ui-border bg-ui-subtle p-3">
+            <h3 className="mb-2 flex items-center gap-1.5 font-bold text-brand-primary">
+              <CalendarClock className="h-4 w-4 text-brand-tertiary" />
+              ارزیابی و اعتبار
+            </h3>
+            {evaluation && lifecycle ? (
+              <>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <p><strong>سطح: </strong>{getGradeShortFa(evaluation.grade)}</p>
+                  <p><strong>وضعیت: </strong>{lifecycle.effectiveStatus}</p>
+                  <p><strong>امتیاز: </strong>{evaluation.scorePercent === null ? 'ثبت نشده' : `${toPersianDigits(evaluation.scorePercent)}٪`}</p>
+                  <p><strong>مدت کل اعتبار: </strong>{toPersianDigits(lifecycle.validityDays)} روز</p>
+                  <p><strong>اعتبار باقی‌مانده: </strong>{toPersianDigits(lifecycle.remainingDays)} روز</p>
+                  <p><strong>مهلت یادآوری: </strong>{toPersianDigits(lifecycle.reminderDaysBefore)} روز پیش از پایان</p>
+                  <p><strong>زمان یادآوری: </strong>{evaluation.reminderAt ? formatDateTimeFa(evaluation.reminderAt) : 'ثبت نشده'}</p>
+                  <p><strong>اعتبار تا: </strong>{lifecycle.validUntilIso ? formatDateTimeFa(lifecycle.validUntilIso) : 'ندارد'}</p>
+                  <p><strong>زمان ارزیابی: </strong>{evaluation.evaluatedAt ? formatDateTimeFa(evaluation.evaluatedAt) : 'ثبت نشده'}</p>
+                  <p><strong>ارزیاب: </strong>{evaluation.evaluatedBy || 'ثبت نشده'}</p>
+                </div>
+                {evaluation.evaluatorNote && (
+                  <p className="mt-2 rounded-[9px] bg-brand-surface p-2">
+                    <strong>یادداشت ارزیاب: </strong>{evaluation.evaluatorNote}
+                  </p>
+                )}
+                <div className="mt-3 grid gap-2 border-t border-ui-border pt-3 sm:grid-cols-4">
+                  <p><strong>کمیت: </strong>{toPersianDigits(evaluation.criteriaScores.quantity)}</p>
+                  <p><strong>کیفیت: </strong>{toPersianDigits(evaluation.criteriaScores.quality)}</p>
+                  <p><strong>محتوا: </strong>{toPersianDigits(evaluation.criteriaScores.content)}</p>
+                  <p><strong>محیط: </strong>{toPersianDigits(evaluation.criteriaScores.environment)}</p>
+                </div>
+              </>
+            ) : (
+              <p className="text-status-gray">
+                برای این فرد و این نقش‌مهارت در همین فعالیت، ارزیابی رسمی و اعتبار ثبت نشده است.
+              </p>
+            )}
+          </section>
+
+          <section className="rounded-[12px] border border-ui-border bg-brand-surface p-3">
+            <h3 className="mb-2 flex items-center gap-1.5 font-bold text-brand-primary">
+              <ShieldCheck className="h-4 w-4 text-brand-tertiary" />
+              نحوهٔ کشف و احراز
+            </h3>
+            <p><strong>نتیجه: </strong>{verdictStatusLabel}</p>
+            {row.verdict ? (
+              <>
+                <p><strong>نوع مورد: </strong>{row.verdict.itemType === 'role' ? 'نقش' : 'مهارت'}</p>
+                <p><strong>اطمینان: </strong>{toPersianDigits(row.verdict.confidencePercent)}٪</p>
+                {row.verdict.definition && <p><strong>تعریف: </strong>{row.verdict.definition}</p>}
+                {row.verdict.reasoning && <p><strong>مبنای تشخیص: </strong>{row.verdict.reasoning}</p>}
+                {row.verdict.requiredDocumentHint && (
+                  <p><strong>مدرک موردنیاز: </strong>{row.verdict.requiredDocumentHint}</p>
+                )}
+                {row.verdict.submittedDocumentName && (
+                  <p><strong>مدرک ثبت‌شده: </strong>{row.verdict.submittedDocumentName}</p>
+                )}
+                {row.verdict.submittedDocumentNote && (
+                  <p><strong>توضیح مدرک: </strong>{row.verdict.submittedDocumentNote}</p>
+                )}
+                {row.verdict.submittedAt && (
+                  <p><strong>زمان ارسال مدرک: </strong>{formatDateTimeFa(row.verdict.submittedAt)}</p>
+                )}
+              </>
+            ) : (
+              <p className="text-status-gray">
+                برای این نقش‌مهارت حکم مستقل کشف/احراز در اطلاعات کارت ثبت نشده است؛ نتیجهٔ ارزیابی رسمی در بخش بالا نمایش داده می‌شود.
+              </p>
+            )}
+            {card.aiReasoning && <p className="mt-2"><strong>جمع‌بندی هوش مصنوعی: </strong>{card.aiReasoning}</p>}
+            {card.sourceNote && <p className="mt-1"><strong>یادداشت منبع: </strong>{card.sourceNote}</p>}
+          </section>
+
+          <section className="rounded-[12px] border border-ui-border bg-brand-surface p-3">
+            <h3 className="mb-2 flex items-center gap-1.5 font-bold text-brand-primary">
+              <FileText className="h-4 w-4 text-brand-tertiary" />
+              شواهد و الزامات ثبت‌شده
+            </h3>
+            {requirements.length > 0 ? (
+              <div className="space-y-2">
+                {requirements.map((requirement) => (
+                  <article key={requirement.id} className="rounded-[9px] bg-ui-subtle p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="text-brand-primary">{requirement.title}</strong>
+                      <span>{requirementStatusLabel(requirement.status)}</span>
+                    </div>
+                    <p>{requirement.description}</p>
+                    {requirement.basis && <p className="text-status-gray"><strong>مبنا: </strong>{requirement.basis}</p>}
+                    {requirement.aiDecision && (
+                      <p className="text-status-gray">
+                        تصمیم سامانه: {requirement.aiDecision}
+                        {requirement.confidencePercent !== undefined
+                          ? ` · ${toPersianDigits(requirement.confidencePercent)}٪`
+                          : ''}
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className="text-status-gray">الزام یا شاهد تفصیلی جداگانه‌ای در این کارت ثبت نشده است.</p>
+            )}
+            {card.summary && <p className="mt-2"><strong>شرح فعالیت: </strong>{card.summary}</p>}
+            {card.environments.length > 0 && (
+              <div className="mt-2">
+                <strong>پیوندهای بررسی‌شده:</strong>
+                <ul className="mt-1 list-inside list-disc space-y-1">
+                  {card.environments.map((environment) => {
+                    const safeUrl = normalizeSafeHttpUrl(environment.url);
+                    return (
+                      <li key={environment.id}>
+                        {safeUrl ? (
+                          <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="break-all text-brand-tertiary hover:underline">
+                            {environment.title || environment.handleOrDomain}
+                          </a>
+                        ) : (
+                          <span>{environment.title || environment.handleOrDomain}</span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            {card.mediaAttachments && card.mediaAttachments.length > 0 && (
+              <div className="mt-2">
+                <strong>پیوست‌های بررسی‌شده:</strong>
+                <ul className="mt-1 list-inside list-disc space-y-1">
+                  {card.mediaAttachments.map((attachment) => (
+                    <li key={attachment.id}>
+                      {attachment.name}
+                      {attachment.textExcerpt ? ` — ${attachment.textExcerpt}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-[12px] border border-ui-border bg-ui-subtle p-3">
+            <h3 className="mb-2 flex items-center gap-1.5 font-bold text-brand-primary">
+              <MessageSquareText className="h-4 w-4 text-brand-tertiary" />
+              رفت‌وبرگشت‌های منجر به احراز
+            </h3>
+            {verificationHistory.length > 0 ? (
+              <ol className="space-y-2">
+                {verificationHistory.map((message) => (
+                  <li key={message.id} className="rounded-[9px] border border-ui-border bg-brand-surface p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="text-brand-primary">
+                        {message.sender === 'ai' ? 'سامانهٔ هوشمند' : 'پاسخ کاربر'}
+                      </strong>
+                      <span className="text-[10px] text-status-gray">
+                        {message.createdAt ? formatDateTimeFa(message.createdAt) : 'زمان ثبت نشده'}
+                      </span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap">{message.text}</p>
+                    {message.selectedOptionLabel && (
+                      <p className="mt-1"><strong>گزینهٔ انتخاب‌شده: </strong>{message.selectedOptionLabel}</p>
+                    )}
+                    {message.extraNote && <p className="mt-1"><strong>توضیح کاربر: </strong>{message.extraNote}</p>}
+                    {message.targetItemName && (
+                      <p className="mt-1 text-status-gray">
+                        مورد بررسی: {message.targetItemName}
+                        {message.confidencePercent !== undefined
+                          ? ` · اطمینان ${toPersianDigits(message.confidencePercent)}٪`
+                          : ''}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-status-gray">
+                متن گفت‌وگوی مرحله‌ای برای این احراز در دادهٔ فعلی ذخیره نشده است. در احرازهای تعاملی جدید، رفت‌وبرگشت‌ها در این بخش ثبت می‌شوند.
+              </p>
+            )}
+          </section>
+
+          {evaluation && Array.isArray(evaluation.history) && evaluation.history.length > 0 && (
+            <section className="rounded-[12px] border border-ui-border bg-brand-surface p-3">
+              <h3 className="mb-2 flex items-center gap-1.5 font-bold text-brand-primary">
+                <History className="h-4 w-4 text-brand-tertiary" />
+                تاریخچهٔ تغییرات ارزیابی
+              </h3>
+              <ol className="space-y-2">
+                {evaluation.history.map((entry) => (
+                  <li key={entry.id} className="rounded-[9px] bg-ui-subtle p-2.5">
+                    <strong>
+                      {entry.fromGrade ? `${getGradeShortFa(entry.fromGrade)} ← ` : ''}
+                      {getGradeShortFa(entry.toGrade)}
+                    </strong>
+                    <span className="ms-2 text-status-gray">
+                      {entry.createdAt ? formatDateTimeFa(entry.createdAt) : 'زمان ثبت نشده'}
+                    </span>
+                    {entry.note && <p className="mt-1">{entry.note}</p>}
+                    {entry.evaluatedBy && <p className="text-status-gray">ثبت‌کننده: {entry.evaluatedBy}</p>}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   card,
   ownerFullName,
@@ -175,6 +454,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   const [evaluations, setEvaluations] = useState<SkillEvaluationStore>(() =>
     getCachedSkillEvaluations()
   );
+  const [selectedRoleSkillDetailId, setSelectedRoleSkillDetailId] = useState<string | null>(null);
   const [showContinuationForm, setShowContinuationForm] = useState(openRenewalFormInitially);
   const [selectedRenewalItemId, setSelectedRenewalItemId] = useState<string>(
     initialRenewalItemId || ''
@@ -207,7 +487,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
     [cardEvaluations]
   );
 
-  const roleSkillValidityRows = useMemo(() => {
+  const roleSkillValidityRows = useMemo<ActivityRoleSkillValidityRow[]>(() => {
     const normalize = (value: string) => normalizePersianText(value);
     const activityTitle = normalize(card.title);
     const activityRecords = Object.values(evaluations).filter(
@@ -232,6 +512,10 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
       records: typeof activityRecords,
       roleSkill: string
     ) => records.find((record) => normalize(record.skillName) === normalize(roleSkill)) || null;
+    const findMatchingVerdict = (roleSkill: string) =>
+      card.roleSkillVerdicts?.find(
+        (verdict) => normalize(verdict.name) === normalize(roleSkill)
+      ) || null;
 
     return [
       ...ownerRoleSkills.map((roleSkill) => ({
@@ -239,6 +523,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
         fullName: ownerFullName,
         roleSkill,
         evaluation: findMatchingEvaluation(ownerRecords, roleSkill),
+        verdict: findMatchingVerdict(roleSkill),
       })),
       ...activityTeamMembers.flatMap((member) =>
         member.roleSkills.map((roleSkill) => ({
@@ -251,10 +536,24 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
                 roleSkill
               )
             : null,
+          verdict: null,
         }))
       ),
     ];
   }, [activityTeamMembers, card, cardEvaluations, evaluations, ownerFullName, ownerUserId]);
+
+  const selectedRoleSkillDetail = roleSkillValidityRows.find(
+    (row) => row.id === selectedRoleSkillDetailId
+  ) || null;
+
+  useEffect(() => {
+    if (!selectedRoleSkillDetail) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedRoleSkillDetailId(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedRoleSkillDetail]);
 
   useEffect(() => {
     if (openRenewalFormInitially) {
@@ -718,22 +1017,25 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
               const ev = row.evaluation;
               if (!ev) {
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={row.id}
-                    className="rounded-[12px] border border-white/80 bg-white/90 p-3 text-xs shadow-2xs"
+                    onClick={() => setSelectedRoleSkillDetailId(row.id)}
+                    aria-haspopup="dialog"
+                    aria-label={`جزئیات احراز ${row.fullName}، ${row.roleSkill}`}
+                    className="w-full rounded-[12px] border border-white/80 bg-white/90 p-3 text-start text-xs shadow-2xs transition hover:border-brand-primary/30 hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary"
                   >
-                    <div className="flex flex-wrap items-center gap-2 font-bold text-brand-primary">
-                      <span>{row.fullName}</span>
-                      <span aria-hidden="true">|</span>
+                    <strong className="block text-sm text-brand-primary">{row.fullName}</strong>
+                    <span className="mt-1 flex flex-wrap items-center gap-2 font-bold text-brand-text">
                       <span>{row.roleSkill}</span>
                       <span className="rounded-[6px] border border-ui-border bg-ui-subtle px-1.5 py-0.5 text-[10px] text-status-gray">
                         ارزیابی نشده
                       </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-status-gray">
-                      برای این فرد و این نقش‌مهارت در همین فعالیت، ارزیابی و اعتبار ثبت نشده است.
-                    </p>
-                  </div>
+                    </span>
+                    <span className="mt-2 block text-[11px] text-status-gray">
+                      برای همین فعالیت اعتباری ثبت نشده · برای مشاهدهٔ جزئیات احراز کلیک کنید
+                    </span>
+                  </button>
                 );
               }
 
@@ -761,20 +1063,20 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
                   ? `نیازمند تمدید · ${toPersianDigits(lc.remainingDays)} روز باقی`
                   : `تا ${toPersianDigits(lc.remainingDays)} روز دیگر فعال است`;
               return (
-                <div
+                <button
+                  type="button"
                   key={row.id}
-                  className="rounded-[12px] border border-white/80 bg-white/90 p-3 text-xs space-y-2 shadow-2xs"
+                  onClick={() => setSelectedRoleSkillDetailId(row.id)}
+                  aria-haspopup="dialog"
+                  aria-label={`جزئیات اعتبار ${row.fullName}، ${row.roleSkill}`}
+                  className="w-full rounded-[12px] border border-white/80 bg-white/90 p-3 text-start text-xs shadow-2xs transition hover:border-brand-primary/30 hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-bold text-brand-primary">
-                      <Award className="h-3.5 w-3.5 text-brand-gold" />
-                      <span>{row.fullName}</span>
-                      <span aria-hidden="true">|</span>
-                      <span>{row.roleSkill}</span>
-                      <span
-                        className={`rounded-[6px] border px-1.5 py-0.5 text-[10px] font-extrabold ${gradeStyle}`}
-                      >
-                        {getGradeShortFa(ev.grade)}
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <strong className="block text-sm text-brand-primary">{row.fullName}</strong>
+                      <span className="mt-0.5 flex items-center gap-1.5 font-bold text-brand-text">
+                        <Award className="h-3.5 w-3.5 shrink-0 text-brand-gold" />
+                        {row.roleSkill}
                       </span>
                     </div>
                     <span className="text-[11px] font-extrabold text-brand-primary tabular-nums">
@@ -782,8 +1084,25 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
                     </span>
                   </div>
 
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`rounded-[6px] border px-1.5 py-0.5 text-[10px] font-extrabold ${gradeStyle}`}
+                    >
+                      {getGradeShortFa(ev.grade)}
+                    </span>
+                    <span className="text-[10.5px] text-status-gray">
+                      مدت کل اعتبار: <strong className="text-brand-text">{toPersianDigits(lc.validityDays)} روز</strong>
+                    </span>
+                    <span className="text-[10.5px] text-status-gray">
+                      یادآوری: <strong className="text-brand-text">{ev.reminderAt ? formatDateTimeFa(ev.reminderAt) : 'ثبت نشده'}</strong>
+                    </span>
+                    <span className="text-[10.5px] text-status-gray">
+                      باقی‌مانده: <strong className="text-brand-text">{toPersianDigits(lc.remainingDays)} روز</strong>
+                    </span>
+                  </div>
+
                   {['A', 'B', 'C'].includes(ev.grade) && !lc.isStagnantClosed && (
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-ui-subtle">
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-ui-subtle">
                       <div
                         className={`h-full rounded-full transition-all ${
                           lc.needsRenewalAction ? 'bg-amber-500' : 'bg-brand-primary'
@@ -792,34 +1111,11 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
                       />
                     </div>
                   )}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-status-gray">
-                    <span>
-                      مدت کل اعتبار:{' '}
-                      <strong className="text-brand-text">
-                        {toPersianDigits(lc.validityDays)} روز
-                      </strong>
-                    </span>
-                    <span>
-                      زمان یادآوری:{' '}
-                      <strong className="text-brand-text">
-                        {ev.reminderAt ? formatDateTimeFa(ev.reminderAt) : 'ثبت نشده'}
-                        {' · '}{toPersianDigits(lc.reminderDaysBefore)} روز مانده به پایان
-                      </strong>
-                    </span>
-                    <span>
-                      اعتبار تا:{' '}
-                      <strong className="text-brand-text">
-                        {lc.validUntilIso ? formatDateTimeFa(lc.validUntilIso) : 'ندارد'}
-                      </strong>
-                    </span>
-                    <span>
-                      زمان ارزیابی:{' '}
-                      <strong className="text-brand-text">
-                        {ev.evaluatedAt ? formatDateTimeFa(ev.evaluatedAt) : 'ثبت نشده'}
-                      </strong>
-                    </span>
-                  </div>
-                </div>
+
+                  <span className="mt-2 block text-[10px] font-bold text-brand-tertiary">
+                    برای مشاهدهٔ شواهد احراز و تاریخچه کلیک کنید
+                  </span>
+                </button>
               );
             })}
           </div>
@@ -1426,6 +1722,14 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {selectedRoleSkillDetail && (
+        <RoleSkillValidityDetailModal
+          row={selectedRoleSkillDetail}
+          card={card}
+          onClose={() => setSelectedRoleSkillDetailId(null)}
+        />
       )}
 
       {isOwner && !readOnly && showEditModal && (

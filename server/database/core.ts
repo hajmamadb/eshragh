@@ -4238,6 +4238,20 @@ export class EshraghCoreDatabase {
         ? (activity.profileCards as Array<Record<string, unknown>>)
         : [];
       if (cards.length === 0) continue;
+      const publicCards = cards.map((card) => ({
+        ...card,
+        ...(Array.isArray(card.roleSkillVerdicts)
+          ? {
+              roleSkillVerdicts: (
+                card.roleSkillVerdicts as Array<Record<string, unknown>>
+              ).map((verdict) => {
+                const publicVerdict = { ...verdict };
+                delete publicVerdict.verificationHistory;
+                return publicVerdict;
+              }),
+            }
+          : {}),
+      }));
 
       const userId = String(profile.id || r.user_id || r.account_scope_key || '');
       if (!userId || seenUserIds.has(userId)) continue;
@@ -4274,7 +4288,7 @@ export class EshraghCoreDatabase {
         groups,
         followersCount,
         avatarDataUrl,
-        profileCards: cards,
+        profileCards: publicCards,
       });
     }
 

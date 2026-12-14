@@ -96,6 +96,7 @@ test('confirmed role updates create unread in-app and linked Bale notifications 
       },
     ],
   });
+
   db.upsertAccountState(
     `phone_${phone}`,
     {
@@ -161,4 +162,44 @@ test('confirmed role updates create unread in-app and linked Bale notifications 
     0
   );
   assert.equal(db.listRenewalNotifications({ userId: 'user-role-2' }).length, 1);
+});
+
+test('public explore feed excludes saved role-skill verification conversations', () => {
+  const db = new EshraghCoreDatabase(':memory:');
+  db.upsertAccountState(
+    'phone_09123456789',
+    {
+      userId: 'user-verification-history',
+      phone: '09123456789',
+      profile: {
+        id: 'user-verification-history',
+        firstName: 'آزمایشی',
+        lastName: 'کاربر',
+      },
+      activity: {
+        profileCards: [
+          {
+            id: 'card-with-history',
+            title: 'فعالیت آزمایشی',
+            roleSkillVerdicts: [
+              {
+                itemType: 'skill',
+                name: 'سناریونویسی',
+                verificationHistory: [
+                  { id: 'turn-1', sender: 'ai', text: 'این مهارت را چگونه انجام داده‌اید؟' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    '09123456789'
+  );
+
+  const publicVerdict = db.listPublicExploreFeed()[0].profileCards[0].roleSkillVerdicts as Array<
+    Record<string, unknown>
+  >;
+  assert.equal('verificationHistory' in publicVerdict[0], false);
+  assert.equal(publicVerdict[0].name, 'سناریونویسی');
 });

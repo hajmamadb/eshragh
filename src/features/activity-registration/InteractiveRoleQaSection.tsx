@@ -48,6 +48,7 @@ interface InteractiveRoleQaSectionProps {
     targetRole: string;
     targetSpecialty: string;
     model: string;
+    history: InteractiveQaTurnMessage[];
   }) => void;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }
@@ -401,6 +402,7 @@ export const InteractiveRoleQaSection: React.FC<InteractiveRoleQaSectionProps> =
       targetRole: selectedRole,
       targetSpecialty: specialtyInput.trim() || currentResponse.resolution.detectedSpecialty,
       model: currentResponse.model,
+      history: messages,
     });
     setAppliedOnce(true);
   };
