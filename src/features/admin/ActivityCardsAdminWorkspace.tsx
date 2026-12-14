@@ -72,6 +72,25 @@ function getActivityTeam(
     : null;
 }
 
+function findTeamMemberUser(
+  member: ActivityTeamMember,
+  users: AdminUserDirectoryEntry[]
+): AdminUserDirectoryEntry | null {
+  const expectedName = normalizePersianText(member.fullName);
+  const expectedSuffix = toPersianDigits(member.nationalCodeSuffix);
+  const matches = users.filter((user) => {
+    if (
+      user.identifierType !== 'national_code' ||
+      normalizePersianText(user.fullName) !== expectedName
+    ) {
+      return false;
+    }
+    const nationalCode = toPersianDigits(user.identifierValue).replace(/[^۰-۹]/g, '');
+    return nationalCode.endsWith(expectedSuffix);
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function formatDateTimeFa(value?: string): string {
   if (!value) return '—';
   const date = new Date(value);
@@ -408,6 +427,28 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
   const selectedCard = allCards.find((item) => item.key === selectedCardKey) || null;
   const archivedCount = allCards.filter(({ card }) => Boolean(card.archivedAt)).length;
   const activeCount = allCards.filter(({ card }) => isActiveActivityCard(card)).length;
+  const selectedActivityTeam = selectedCard
+    ? getActivityTeam(selectedCard.card, selectedCard.owner.username)
+    : null;
+  const activityTeamMembers = selectedActivityTeam?.members.map((member) => {
+    const directoryUser = findTeamMemberUser(member, users);
+    return {
+      id: member.id,
+      fullName: directoryUser?.fullName || member.fullName,
+      userId: directoryUser?.userId || null,
+      roleSkills: Array.from(
+        new Set(
+          [
+            ...(directoryUser?.roles || []),
+            ...(directoryUser?.skills || []),
+            ...member.responsibilities,
+          ]
+            .map((item) => item.trim())
+            .filter(Boolean)
+        )
+      ),
+    };
+  }) || [];
 
   if (selectedCard) {
     return (
@@ -416,6 +457,8 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
           card={selectedCard.card}
           ownerFullName={selectedCard.owner.fullName}
           ownerUsername={selectedCard.owner.username}
+          ownerUserId={selectedCard.owner.userId}
+          activityTeamMembers={activityTeamMembers}
           hasSentCollaboration={false}
           isOwner
           readOnly

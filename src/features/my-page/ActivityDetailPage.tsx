@@ -35,7 +35,7 @@ import {
   EXPERIENCE_OPTIONS,
   PARTICIPATION_OPTIONS,
 } from '../../data/activity-catalog';
-import { toPersianDigits } from '../../lib/normalization';
+import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
 import {
   computeEvaluationLifecycle,
   findEvaluationsForCard,
@@ -83,6 +83,13 @@ interface ActivityDetailPageProps {
   canVerify?: boolean;
   openRenewalFormInitially?: boolean;
   initialRenewalItemId?: string | null;
+  ownerUserId?: string;
+  activityTeamMembers?: Array<{
+    id: string;
+    fullName: string;
+    roleSkills: string[];
+    userId: string | null;
+  }>;
   onBack: () => void;
   onRequestVerifyEnvironment?: (cardId: string, environmentId?: string) => void;
   onUpdateCard?: (updatedCard: ProfileActivityCard) => void;
@@ -126,6 +133,18 @@ function splitCommaTags(raw: string): string[] {
   );
 }
 
+function formatDateTimeFa(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('fa-IR', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
 export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   card,
   ownerFullName,
@@ -136,6 +155,8 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   backLabel = 'بازگشت به صفحه من',
   openRenewalFormInitially = false,
   initialRenewalItemId = null,
+  ownerUserId,
+  activityTeamMembers = [],
   onBack,
   onUpdateCard,
   onRenewalCompleted,
@@ -185,6 +206,55 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
     () => cardEvaluations.filter((e) => ['A', 'B', 'C'].includes(e.grade)),
     [cardEvaluations]
   );
+
+  const roleSkillValidityRows = useMemo(() => {
+    const normalize = (value: string) => normalizePersianText(value);
+    const activityTitle = normalize(card.title);
+    const activityRecords = Object.values(evaluations).filter(
+      (record) =>
+        record.cardId === card.id ||
+        (Boolean(record.activityTitle) && normalize(record.activityTitle) === activityTitle)
+    );
+    const ownerRecords = ownerUserId
+      ? activityRecords.filter((record) => record.userId === ownerUserId)
+      : cardEvaluations;
+    const ownerRoleSkills = Array.from(
+      new Set(
+        [
+          ...(card.detectedRoles?.length ? card.detectedRoles : [card.detectedRole]),
+          ...card.detectedSkills,
+        ]
+          .map((item) => item.trim())
+          .filter(Boolean)
+      )
+    );
+    const findMatchingEvaluation = (
+      records: typeof activityRecords,
+      roleSkill: string
+    ) => records.find((record) => normalize(record.skillName) === normalize(roleSkill)) || null;
+
+    return [
+      ...ownerRoleSkills.map((roleSkill) => ({
+        id: `owner-${normalize(roleSkill)}`,
+        fullName: ownerFullName,
+        roleSkill,
+        evaluation: findMatchingEvaluation(ownerRecords, roleSkill),
+      })),
+      ...activityTeamMembers.flatMap((member) =>
+        member.roleSkills.map((roleSkill) => ({
+          id: `${member.id}-${normalize(roleSkill)}`,
+          fullName: member.fullName,
+          roleSkill,
+          evaluation: member.userId
+            ? findMatchingEvaluation(
+                activityRecords.filter((record) => record.userId === member.userId),
+                roleSkill
+              )
+            : null,
+        }))
+      ),
+    ];
+  }, [activityTeamMembers, card, cardEvaluations, evaluations, ownerFullName, ownerUserId]);
 
   useEffect(() => {
     if (openRenewalFormInitially) {
@@ -606,7 +676,9 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
       </section>
 
       {/* Skill Validity Countdown, Multi-Channel Status & Continuation Form */}
-      {(passingCardEvaluations.length > 0 || isCardStagnantClosed) && (
+      {(passingCardEvaluations.length > 0 ||
+        isCardStagnantClosed ||
+        (activityTeamMembers.length > 0 && roleSkillValidityRows.length > 0)) && (
         <section
           ref={renewalSectionRef}
           aria-label="وضعیت اعتبار مهارتی و استمرار فعالیت"
@@ -642,65 +714,111 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
 
           {/* Evaluated Skills Validity List */}
           <div className="space-y-2">
-            {passingCardEvaluations.map((ev) => {
+            {roleSkillValidityRows.map((row) => {
+              const ev = row.evaluation;
+              if (!ev) {
+                return (
+                  <div
+                    key={row.id}
+                    className="rounded-[12px] border border-white/80 bg-white/90 p-3 text-xs shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 font-bold text-brand-primary">
+                      <span>{row.fullName}</span>
+                      <span aria-hidden="true">|</span>
+                      <span>{row.roleSkill}</span>
+                      <span className="rounded-[6px] border border-ui-border bg-ui-subtle px-1.5 py-0.5 text-[10px] text-status-gray">
+                        ارزیابی نشده
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-status-gray">
+                      برای این فرد و این نقش‌مهارت در همین فعالیت، ارزیابی و اعتبار ثبت نشده است.
+                    </p>
+                  </div>
+                );
+              }
+
               const lc = computeEvaluationLifecycle(ev);
               const gradeStyle =
                 ev.grade === 'A'
                   ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
                   : ev.grade === 'B'
                   ? 'bg-sky-100 text-sky-800 border-sky-200'
-                  : 'bg-amber-100 text-amber-900 border-amber-200';
+                  : ev.grade === 'C'
+                  ? 'bg-amber-100 text-amber-900 border-amber-200'
+                  : ev.grade === 'D'
+                  ? 'bg-rose-100 text-rose-800 border-rose-200'
+                  : 'bg-ui-subtle text-status-gray border-ui-border';
+              const statusLabel =
+                ev.grade === 'D'
+                  ? 'رد شده؛ اعتبار فعال ندارد'
+                  : ev.grade === 'pending'
+                  ? 'در انتظار سطح‌بندی'
+                  : lc.isStagnantClosed
+                  ? 'راکد و بسته‌شده'
+                  : lc.effectiveStatus === 'expired'
+                  ? 'اعتبار پایان‌یافته'
+                  : lc.effectiveStatus === 'expiring_soon'
+                  ? `نیازمند تمدید · ${toPersianDigits(lc.remainingDays)} روز باقی`
+                  : `تا ${toPersianDigits(lc.remainingDays)} روز دیگر فعال است`;
               return (
                 <div
-                  key={ev.itemId}
+                  key={row.id}
                   className="rounded-[12px] border border-white/80 bg-white/90 p-3 text-xs space-y-2 shadow-2xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 font-bold text-brand-primary">
                       <Award className="h-3.5 w-3.5 text-brand-gold" />
-                      <span>{ev.skillName}</span>
+                      <span>{row.fullName}</span>
+                      <span aria-hidden="true">|</span>
+                      <span>{row.roleSkill}</span>
                       <span
                         className={`rounded-[6px] border px-1.5 py-0.5 text-[10px] font-extrabold ${gradeStyle}`}
                       >
                         {getGradeShortFa(ev.grade)}
                       </span>
                     </div>
-                    {lc.isStagnantClosed ? (
-                      <span className="text-[11px] font-bold text-rose-700">راکد و بسته‌شده</span>
-                    ) : (
-                      <span className="text-[11px] font-extrabold text-brand-primary tabular-nums">
-                        این نقش-مهارت در این فعالیت تا {toPersianDigits(lc.remainingDays)} روز دیگر
-                        فعال است
-                      </span>
-                    )}
+                    <span className="text-[11px] font-extrabold text-brand-primary tabular-nums">
+                      {statusLabel}
+                    </span>
                   </div>
 
-                  {!lc.isStagnantClosed && (
-                    <>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-ui-subtle">
-                        <div
-                          className={`h-full rounded-full transition-all ${
-                            lc.needsRenewalAction ? 'bg-amber-500' : 'bg-brand-primary'
-                          }`}
-                          style={{ width: `${lc.progressPercent}%` }}
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-status-gray">
-                        <span>
-                          مدت اعتبار کل (طبق سطح {getGradeShortFa(ev.grade)}):{' '}
-                          <strong className="text-brand-text">
-                            {toPersianDigits(lc.validityDays)} روز
-                          </strong>
-                        </span>
-                        <span>
-                          یادآوری استمرار:{' '}
-                          <strong className="text-brand-text">
-                            {toPersianDigits(lc.reminderDaysBefore)} روز مانده به پایان
-                          </strong>
-                        </span>
-                      </div>
-                    </>
+                  {['A', 'B', 'C'].includes(ev.grade) && !lc.isStagnantClosed && (
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-ui-subtle">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          lc.needsRenewalAction ? 'bg-amber-500' : 'bg-brand-primary'
+                        }`}
+                        style={{ width: `${lc.progressPercent}%` }}
+                      />
+                    </div>
                   )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-status-gray">
+                    <span>
+                      مدت کل اعتبار:{' '}
+                      <strong className="text-brand-text">
+                        {toPersianDigits(lc.validityDays)} روز
+                      </strong>
+                    </span>
+                    <span>
+                      زمان یادآوری:{' '}
+                      <strong className="text-brand-text">
+                        {ev.reminderAt ? formatDateTimeFa(ev.reminderAt) : 'ثبت نشده'}
+                        {' · '}{toPersianDigits(lc.reminderDaysBefore)} روز مانده به پایان
+                      </strong>
+                    </span>
+                    <span>
+                      اعتبار تا:{' '}
+                      <strong className="text-brand-text">
+                        {lc.validUntilIso ? formatDateTimeFa(lc.validUntilIso) : 'ندارد'}
+                      </strong>
+                    </span>
+                    <span>
+                      زمان ارزیابی:{' '}
+                      <strong className="text-brand-text">
+                        {ev.evaluatedAt ? formatDateTimeFa(ev.evaluatedAt) : 'ثبت نشده'}
+                      </strong>
+                    </span>
+                  </div>
                 </div>
               );
             })}
