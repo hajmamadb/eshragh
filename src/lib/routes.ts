@@ -15,6 +15,7 @@ export type AdminSectionKey =
   | 'verification'
   | 'evaluation'
   | 'users'
+  | 'activity-cards'
   | 'gamification'
   | 'role-skills'
   | 'ai-models'
@@ -138,6 +139,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     requiresAuth: false,
   },
   {
+    pageKey: 'admin-activity-cards',
+    code: 'ADM_ACT',
+    routePath: '/admin/activity-cards',
+    titleFa: 'داشبورد مدیریت — کارت‌های فعالیت کاربران',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
+  {
     pageKey: 'admin-gamification',
     code: 'ADM_GAM',
     routePath: '/admin/gamification',
@@ -208,6 +217,7 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSectionKey>([
   'verification',
   'evaluation',
   'users',
+  'activity-cards',
   'gamification',
   'role-skills',
   'ai-models',

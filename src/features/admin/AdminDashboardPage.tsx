@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Activity,
   Award,
   Bot,
   Bug,
@@ -66,6 +67,7 @@ import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
 import { SystemAnnouncementsAdminWorkspace } from './SystemAnnouncementsAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
+import { ActivityCardsAdminWorkspace } from './ActivityCardsAdminWorkspace';
 import {
   RoleSkillIdentityPage,
   RoleSkillsIdentitySubmenu,
@@ -641,6 +643,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => {
+              setAdminSection('activity-cards');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'activity-cards'
+                ? 'bg-brand-primary text-brand-surface'
+                : 'text-brand-text hover:bg-ui-subtle'
+            }`}
+          >
+            <Activity className="h-4 w-4 shrink-0 text-brand-tertiary" />
+            <span>کارت‌های فعالیت کاربران</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setAdminSection('gamification');
               setMobileSidebarOpen(false);
             }}
@@ -957,6 +974,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                     ? 'میز ارزیابی و سطح‌بندی مهارت‌ها (الف · ب · ج · د)'
                     : adminSection === 'users'
                     ? 'لیست کاربران ثبت‌شده در دیتابیس'
+                    : adminSection === 'activity-cards'
+                    ? 'کارت‌های فعالیت کاربران'
                     : adminSection === 'gamification'
                     ? 'مدیریت جامع گیمیفیکیشن و موتور قوانین'
                     : adminSection === 'role-skills'
@@ -1155,6 +1174,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 setAdminSection('verification');
               }}
             />
+          ) : adminSection === 'activity-cards' ? (
+            <ActivityCardsAdminWorkspace />
           ) : adminSection === 'gamification' ? (
             <GamificationAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'role-skills' ? (

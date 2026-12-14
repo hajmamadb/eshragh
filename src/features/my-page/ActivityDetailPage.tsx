@@ -77,6 +77,7 @@ interface ActivityDetailPageProps {
   ownerUsername: string;
   hasSentCollaboration: boolean;
   isOwner?: boolean;
+  readOnly?: boolean;
   backLabel?: string;
   canVerify?: boolean;
   openRenewalFormInitially?: boolean;
@@ -130,6 +131,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   ownerUsername,
   hasSentCollaboration,
   isOwner = false,
+  readOnly = false,
   backLabel = 'بازگشت به صفحه من',
   openRenewalFormInitially = false,
   initialRenewalItemId = null,
@@ -542,25 +544,26 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
           <span>{backLabel}</span>
         </button>
 
-        {isOwner ? (
-          <button
-            type="button"
-            onClick={handleOpenEditModal}
-            className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
-          >
-            <Edit3 className="h-4 w-4" />
-            <span>ویرایش و اصلاح</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setShowCollabModal(true)}
-            className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
-          >
-            <Handshake className="h-4 w-4" />
-            <span>{hasSentCollaboration ? 'پیشنهاد مجدد همکاری' : 'پیشنهاد همکاری'}</span>
-          </button>
-        )}
+        {!readOnly &&
+          (isOwner ? (
+            <button
+              type="button"
+              onClick={handleOpenEditModal}
+              className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
+            >
+              <Edit3 className="h-4 w-4" />
+              <span>ویرایش و اصلاح</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowCollabModal(true)}
+              className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
+            >
+              <Handshake className="h-4 w-4" />
+              <span>{hasSentCollaboration ? 'پیشنهاد مجدد همکاری' : 'پیشنهاد همکاری'}</span>
+            </button>
+          ))}
       </div>
 
       {/* Main Hero Card */}
@@ -711,7 +714,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
           </div>
 
           {/* Owner Interactive Yes / No Prompt + Continuation Form */}
-          {isOwner && activeRenewalTarget && (
+          {isOwner && !readOnly && activeRenewalTarget && (
             <div className="rounded-[12px] border border-brand-primary/20 bg-white p-3 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div className="text-xs font-extrabold text-brand-primary">
@@ -1155,7 +1158,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
         </section>
       )}
 
-      {!isOwner && (
+      {!isOwner && !readOnly && (
         <section className="rounded-[16px] border border-brand-primary/25 bg-ui-primary-soft p-4 space-y-3">
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-brand-primary text-brand-surface">
@@ -1187,7 +1190,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
         </section>
       )}
 
-      {!isOwner && showCollabModal && (
+      {!isOwner && !readOnly && showCollabModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-brand-primary/50 p-4 backdrop-blur-[2px]"
           role="dialog"
@@ -1296,7 +1299,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
         </div>
       )}
 
-      {isOwner && showEditModal && (
+      {isOwner && !readOnly && showEditModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-brand-primary/50 p-4 backdrop-blur-[2px]"
           role="dialog"
