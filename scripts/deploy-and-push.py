@@ -65,7 +65,7 @@ def get_deploy_config() -> dict[str, str]:
     missing = [k for k in required if not merged.get(k)]
     if missing:
         raise RuntimeError(
-            "فایل تنظیمات دیپلوی (.env.deploy) ناقص است. کلیدهای مفقود: " + ", ".join(missing)
+            "Missing deploy config keys in .env.deploy: " + ", ".join(missing)
         )
     merged.setdefault("DEPLOY_PORT", "22")
     merged.setdefault("DEPLOY_SITE_URL", "https://masalname.ir")
@@ -73,10 +73,10 @@ def get_deploy_config() -> dict[str, str]:
 
 
 def run_cmd(cmd: list[str], title: str) -> None:
-    print(f"\n▶ {title} ...", flush=True)
+    print(f"\n>>> {title} ...", flush=True)
     result = subprocess.run(cmd, cwd=ROOT)
     if result.returncode != 0:
-        raise RuntimeError(f"مرحله «{title}» با خطا مواجه شد (کد {result.returncode}).")
+        raise RuntimeError(f"Step '{title}' failed with exit code {result.returncode}.")
 
 
 def git_output(args: list[str]) -> str:
@@ -166,27 +166,27 @@ def deploy_to_server(cfg: dict[str, str], files: list[str]) -> None:
         import paramiko
     except ImportError as exc:
         raise RuntimeError(
-            "کتابخانه paramiko نصب نیست. لطفاً یک‌بار دستور `pip install paramiko` را اجرا کنید."
+            "Python package 'paramiko' is not installed. Run: pip install paramiko"
         ) from exc
 
     dist_dir = ROOT / "dist"
     if not dist_dir.is_dir():
-        raise RuntimeError("پوشه dist یافت نشد؛ ابتدا بیلد باید انجام شود.")
+        raise RuntimeError("dist/ directory not found; build must run first.")
 
-    print(f"\n▶ آماده‌سازی بسته دیپلوی ({len(files)} فایل + dist/) ...", flush=True)
+    print(f"\n>>> Packaging deploy archive ({len(files)} files + dist/) ...", flush=True)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for rel in files:
             tar.add(ROOT / rel, arcname=rel)
         tar.add(dist_dir, arcname="dist")
     payload = buf.getvalue()
-    print(f"  حجم بسته فشرده: {len(payload) / 1024:.1f} KB", flush=True)
+    print(f"    Archive size: {len(payload) / 1024:.1f} KB", flush=True)
 
     remote_dir = cfg["DEPLOY_REMOTE_DIR"].rstrip("/")
     service = cfg["DEPLOY_SERVICE"]
     password = cfg["DEPLOY_PASSWORD"]
 
-    print(f"▶ اتصال به سرور {cfg['DEPLOY_HOST']}:{cfg['DEPLOY_PORT']} و ارسال فایل‌ها ...", flush=True)
+    print(f">>> Uploading to {cfg['DEPLOY_HOST']}:{cfg['DEPLOY_PORT']} ...", flush=True)
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(
@@ -210,21 +210,21 @@ def deploy_to_server(cfg: dict[str, str], files: list[str]) -> None:
         rc = stdout.channel.recv_exit_status()
         err_text = stderr.read().decode("utf-8", errors="replace").strip()
         if rc != 0:
-            raise RuntimeError(f"استخراج فایل‌ها روی سرور ناموفق بود (rc={rc}): {err_text}")
+            raise RuntimeError(f"Remote extract failed (rc={rc}): {err_text}")
 
         if "package.json" in files or "pnpm-lock.yaml" in files:
-            print("▶ بروزرسانی وابستگی‌های سرور (pnpm install) ...", flush=True)
+            print(">>> Updating server dependencies (pnpm install) ...", flush=True)
             _, out_i, err_i = client.exec_command(
                 f"cd {remote_dir} && pnpm install --frozen-lockfile"
             )
             rc_i = out_i.channel.recv_exit_status()
             if rc_i != 0:
                 raise RuntimeError(
-                    "نصب وابستگی‌ها روی سرور ناموفق بود: "
+                    "Remote pnpm install failed: "
                     + err_i.read().decode("utf-8", errors="replace")
                 )
 
-        print(f"▶ ری‌استارت سرویس {service} ...", flush=True)
+        print(f">>> Restarting service {service} ...", flush=True)
         escaped_pw = password.replace("'", "'\"'\"'")
         _, out_r, err_r = client.exec_command(
             f"echo '{escaped_pw}' | sudo -S systemctl restart {service} && sleep 2 && systemctl is-active {service}"
@@ -233,63 +233,56 @@ def deploy_to_server(cfg: dict[str, str], files: list[str]) -> None:
         active_state = status[-1] if status else ""
         if active_state != "active":
             raise RuntimeError(
-                f"سرویس {service} فعال نشد (وضعیت: {active_state}): "
+                f"Service {service} is not active (state: {active_state}): "
                 + err_r.read().decode("utf-8", errors="replace")
             )
-        print(f"  وضعیت سرویس: {active_state} ✅", flush=True)
+        print(f"    Service status: {active_state} [OK]", flush=True)
     finally:
         client.close()
 
     site_url = cfg["DEPLOY_SITE_URL"].rstrip("/")
-    print(f"▶ بررسی پاسخ زنده سایت ({site_url}) ...", flush=True)
+    print(f">>> Verifying live site ({site_url}) ...", flush=True)
     for path in ("/auth", "/build-info.json"):
         url = f"{site_url}{path}"
         with urllib.request.urlopen(url, timeout=15) as resp:
             body = resp.read()
             extra = f" | {body.decode('utf-8', errors='replace')}" if path.endswith(".json") else ""
-            print(f"  HTTP {resp.status} {url}{extra}", flush=True)
+            print(f"    HTTP {resp.status} {url}{extra}", flush=True)
 
 
 def commit_and_push(auto: bool, custom_message: str | None) -> None:
     status_lines = [line for line in git_output(["status", "--porcelain"]).splitlines() if line.strip()]
     if status_lines:
         changed_files = [line[3:].strip().strip('"') for line in status_lines]
-        suggested = custom_message.strip() if custom_message else build_auto_persian_commit_message(changed_files)
+        commit_msg = custom_message.strip() if custom_message else build_auto_persian_commit_message(changed_files)
+        print(f"\n>>> Changed files ({len(changed_files)}): " + ", ".join(changed_files[:6]) + (" ..." if len(changed_files) > 6 else ""), flush=True)
+        print("    Auto Persian UTF-8 commit message generated.", flush=True)
 
-        if auto or custom_message:
-            commit_msg = suggested
-        else:
-            print(f"\nپیام کامیت پیشنهادی:\n  {suggested}")
-            try:
-                typed = input("پیام کامیت فارسی دلخواه (برای استفاده از پیشنهاد بالا Enter بزنید): ").strip()
-            except EOFError:
-                typed = ""
-            commit_msg = typed or suggested
-
-        run_cmd(["git", "add", "-A"], "افزودن تغییرات به git")
+        run_cmd(["git", "add", "-A"], "Staging changes (git add -A)")
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as tmp:
             tmp.write(commit_msg)
             tmp_path = tmp.name
         try:
-            run_cmd(["git", "commit", "-F", tmp_path], f"ثبت کامیت فارسی: {commit_msg}")
+            run_cmd(["git", "commit", "-F", tmp_path], "Creating Persian UTF-8 commit")
         finally:
             try:
                 os.unlink(tmp_path)
             except OSError:
                 pass
     else:
-        print("\n▶ هیچ تغییر ثبت‌نشده‌ای برای کامیت وجود ندارد.", flush=True)
+        print("\n>>> Working tree is clean (nothing new to commit).", flush=True)
 
     counts = git_output(["rev-list", "--left-right", "--count", "HEAD...origin/main"]).split()
     ahead = int(counts[0]) if len(counts) == 2 else 0
     if ahead > 0:
-        run_cmd(["git", "push", "origin", "main"], f"ارسال {ahead} کامیت به گیت‌هاب (origin/main)")
+        run_cmd(["git", "push", "origin", "main"], f"Pushing {ahead} commit(s) to origin/main")
     else:
-        print("▶ مخزن محلی با origin/main کاملاً همگام است.", flush=True)
+        print(">>> Local branch is already synced with origin/main.", flush=True)
 
     head_hash = git_output(["rev-parse", "HEAD"])
     LAST_COMMIT_FILE.write_text(head_hash + "\n", encoding="utf-8")
-    print(f"▶ آخرین کامیت ثبت‌شده: {git_output(['log', '-1', '--oneline'])}", flush=True)
+    short_hash = git_output(["rev-parse", "--short", "HEAD"])
+    print(f">>> Latest commit hash: {short_hash} (pushed to origin/main)", flush=True)
 
 
 def main() -> int:
@@ -299,26 +292,26 @@ def main() -> int:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     print("============================================================")
-    print("  سامانه اشراق - بیلد، دیپلوی روی سرور و پوش فارسی در گیت")
+    print("  ESHRAGH - Build, Deploy to Server & Persian Git Push")
     print("============================================================", flush=True)
 
-    parser = argparse.ArgumentParser(description="بیلد، دیپلوی روی سرور و کامیت/پوش فارسی")
-    parser.add_argument("--auto", action="store_true", help="تولید خودکار پیام کامیت بدون پرسش")
-    parser.add_argument("-m", "--message", default=None, help="پیام کامیت فارسی دلخواه")
-    parser.add_argument("--full", action="store_true", help="ارسال کامل فایل‌های پروژه")
+    parser = argparse.ArgumentParser(description="Build, deploy to production, and push Persian commit")
+    parser.add_argument("--auto", action="store_true", help="Auto-generate Persian commit message")
+    parser.add_argument("-m", "--message", default=None, help="Custom Persian commit message")
+    parser.add_argument("--full", action="store_true", help="Upload all tracked project files")
     args = parser.parse_args()
 
     cfg = get_deploy_config()
     tsc_bin = str(ROOT / "node_modules" / ".bin" / "tsc.cmd")
     vite_bin = str(ROOT / "node_modules" / ".bin" / "vite.cmd")
 
-    run_cmd([tsc_bin, "--noEmit"], "بررسی خطاهای TypeScript")
-    run_cmd([vite_bin, "build"], "بیلد نسخه تولید (Vite)")
+    run_cmd([tsc_bin, "--noEmit"], "TypeScript check (tsc --noEmit)")
+    run_cmd([vite_bin, "build"], "Production build (vite build)")
 
     files = collect_deploy_files(full=args.full)
     deploy_to_server(cfg, files)
     commit_and_push(auto=args.auto, custom_message=args.message)
-    print("\n✅ تمام مراحل (بیلد، دیپلوی روی سرور و پوش در گیت‌هاب) با موفقیت انجام شد.", flush=True)
+    print("\n[OK] All steps completed successfully (Build + Deploy + Git Push).", flush=True)
     return 0
 
 
@@ -326,5 +319,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:
-        print(f"\n❌ خطا: {exc}", file=sys.stderr, flush=True)
+        print(f"\n[ERROR] {exc}", file=sys.stderr, flush=True)
         raise SystemExit(1)
