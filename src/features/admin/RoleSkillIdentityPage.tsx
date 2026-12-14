@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, BookOpenText, Loader2, Save, Search, Table2 } from 'lucide-react';
-import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, BookOpenText, Loader2, Save, Table2 } from 'lucide-react';
+import { toPersianDigits } from '../../lib/normalization';
 import { getRoleDescription } from '../../data/role-descriptions';
 import { getRoleSkillLevelData } from '../../data/role-skill-levels';
 import { getRoleSkillCategoryDescriptions } from '../../data/role-skill-category-descriptions';
@@ -10,11 +10,6 @@ import {
 } from '../../services/role-skills.service';
 import { RoleSkillEntry } from '../../types/role';
 
-interface RoleSkillsIdentitySubmenuProps {
-  selectedEntryId: string | null;
-  onSelect: (entryId: string) => void;
-}
-
 function getEntryLabel(entry: RoleSkillEntry): string {
   return (
     entry.roleSkillTitle.trim() ||
@@ -22,74 +17,6 @@ function getEntryLabel(entry: RoleSkillEntry): string {
     `ردیف ${toPersianDigits(entry.rowIndex)}`
   );
 }
-
-export const RoleSkillsIdentitySubmenu: React.FC<RoleSkillsIdentitySubmenuProps> = ({
-  selectedEntryId,
-  onSelect,
-}) => {
-  const { entries, loading, error } = useRoleSkillsCatalog();
-  const [searchQuery, setSearchQuery] = useState('');
-  const filteredEntries = useMemo(() => {
-    const query = normalizePersianText(searchQuery);
-    if (!query) return entries;
-    return entries.filter((entry) =>
-      normalizePersianText(
-        `${getEntryLabel(entry)} ${entry.role} ${entry.domain} ${entry.specialty} ${entry.tendency}`
-      ).includes(query)
-    );
-  }, [entries, searchQuery]);
-
-  return (
-    <div className="ms-5 mt-1 border-s border-ui-border-strong ps-2">
-      <div className="relative mb-1.5">
-        <Search className="pointer-events-none absolute start-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-status-gray" />
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="جست‌وجوی شناسنامه‌ها"
-          aria-label="جست‌وجوی شناسنامه‌های نقش‌ـ‌مهارت"
-          className="h-8 w-full rounded-[8px] border border-ui-border bg-brand-surface ps-7 pe-2 text-[11px] text-brand-text outline-none focus:border-brand-primary"
-        />
-      </div>
-      <div className="max-h-56 space-y-0.5 overflow-y-auto pe-1">
-        {loading && entries.length === 0 ? (
-          <div className="flex items-center gap-2 px-2 py-3 text-[11px] text-status-gray">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            در حال بارگذاری...
-          </div>
-        ) : error && entries.length === 0 ? (
-          <p role="alert" className="px-2 py-2 text-[11px] leading-5 text-status-red">
-            {error}
-          </p>
-        ) : filteredEntries.length === 0 ? (
-          <p className="px-2 py-2 text-[11px] text-status-gray">
-            شناسنامه‌ای با این جست‌وجو پیدا نشد.
-          </p>
-        ) : (
-          filteredEntries.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              onClick={() => onSelect(entry.id)}
-              aria-current={selectedEntryId === entry.id ? 'page' : undefined}
-              className={`flex min-h-8 w-full items-center gap-2 rounded-[7px] px-2 text-start text-[11px] transition-colors ${
-                selectedEntryId === entry.id
-                  ? 'bg-ui-primary-soft font-bold text-brand-primary'
-                  : 'text-brand-text hover:bg-ui-subtle'
-              }`}
-            >
-              <span className="shrink-0 text-[10px] tabular-nums text-status-gray">
-                {toPersianDigits(entry.rowIndex)}
-              </span>
-              <span className="truncate">{getEntryLabel(entry)}</span>
-            </button>
-          ))
-        )}
-      </div>
-    </div>
-  );
-};
 
 interface RoleSkillIdentityPageProps {
   entryId: string;
@@ -166,7 +93,7 @@ export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
         className="inline-flex min-h-9 items-center gap-2 rounded-[9px] border border-ui-border bg-brand-surface px-3 text-xs font-bold text-brand-primary transition-colors hover:bg-ui-primary-soft"
       >
         <ArrowRight className="h-4 w-4" />
-        بازگشت به جدول نقش‌ـ‌مهارت
+        بازگشت به فهرست شناسنامه مهارت‌ها
       </button>
 
       {entry ? (

@@ -68,10 +68,7 @@ import { SystemAnnouncementsAdminWorkspace } from './SystemAnnouncementsAdminWor
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
 import { ActivityCardsAdminWorkspace } from './ActivityCardsAdminWorkspace';
-import {
-  RoleSkillIdentityPage,
-  RoleSkillsIdentitySubmenu,
-} from './RoleSkillIdentityPage';
+import { RoleSkillIdentityPage } from './RoleSkillIdentityPage';
 import { UsersAdminWorkspace } from './UsersAdminWorkspace';
 import {
   ADMIN_STAGE_CONFIG,
@@ -683,17 +680,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <Table2 className="h-4 w-4 shrink-0 text-brand-tertiary" />
-            <span>جدول نقش-مهارت</span>
+            <span>شناسنامه مهارت‌ها</span>
           </button>
-          {adminSection === 'role-skills' && (
-            <RoleSkillsIdentitySubmenu
-              selectedEntryId={selectedRoleSkillEntryId}
-              onSelect={(entryId) => {
-                setRoleSkillEntry(entryId);
-                setMobileSidebarOpen(false);
-              }}
-            />
-          )}
           <button
             type="button"
             onClick={() => {
@@ -981,7 +969,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                     : adminSection === 'role-skills'
                     ? selectedRoleSkillEntryId
                       ? 'شناسنامه نقش‌ـ‌مهارت'
-                      : 'جدول مرجع نقش-مهارت (دیتابیس)'
+                      : 'شناسنامه مهارت‌ها'
                     : adminSection === 'ai-models'
                     ? 'تنظیمات مدل‌های هوش مصنوعی (گپ‌جی‌پی‌تی و OpenAI)'
                     : adminSection === 'tsms'

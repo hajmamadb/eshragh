@@ -42,6 +42,9 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
 
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
+  const [domainFilter, setDomainFilter] = useState<string>('all');
+  const [specialtyFilter, setSpecialtyFilter] = useState<string>('all');
+  const [tendencyFilter, setTendencyFilter] = useState<string>('all');
   const [columnEFilter, setColumnEFilter] = useState<ColumnEFilter>('all');
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -82,10 +85,61 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
     return Array.from(set);
   }, [entries]);
 
+  const distinctDomains = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          entries
+            .filter((entry) => roleFilter === 'all' || entry.role.trim() === roleFilter)
+            .map((entry) => entry.domain.trim())
+            .filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b, 'fa')),
+    [entries, roleFilter]
+  );
+
+  const distinctSpecialties = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          entries
+            .filter(
+              (entry) =>
+                (roleFilter === 'all' || entry.role.trim() === roleFilter) &&
+                (domainFilter === 'all' || entry.domain.trim() === domainFilter)
+            )
+            .map((entry) => entry.specialty.trim())
+            .filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b, 'fa')),
+    [entries, roleFilter, domainFilter]
+  );
+
+  const distinctTendencies = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          entries
+            .filter(
+              (entry) =>
+                (roleFilter === 'all' || entry.role.trim() === roleFilter) &&
+                (domainFilter === 'all' || entry.domain.trim() === domainFilter) &&
+                (specialtyFilter === 'all' || entry.specialty.trim() === specialtyFilter)
+            )
+            .map((entry) => entry.tendency.trim())
+            .filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b, 'fa')),
+    [entries, roleFilter, domainFilter, specialtyFilter]
+  );
+
   const filteredEntries = useMemo(() => {
     const normQ = normalizePersianText(searchQuery);
     return entries.filter((row) => {
       if (roleFilter !== 'all' && row.role.trim() !== roleFilter) return false;
+      if (domainFilter !== 'all' && row.domain.trim() !== domainFilter) return false;
+      if (specialtyFilter !== 'all' && row.specialty.trim() !== specialtyFilter) return false;
+      if (tendencyFilter !== 'all' && row.tendency.trim() !== tendencyFilter) return false;
       const hasColE = Boolean(row.roleSkillTitle.trim());
       if (columnEFilter === 'empty' && hasColE) return false;
       if (columnEFilter === 'filled' && !hasColE) return false;
@@ -98,7 +152,15 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
       }
       return true;
     });
-  }, [entries, searchQuery, roleFilter, columnEFilter]);
+  }, [
+    entries,
+    searchQuery,
+    roleFilter,
+    domainFilter,
+    specialtyFilter,
+    tendencyFilter,
+    columnEFilter,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -252,12 +314,10 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <Database className="h-5 w-5 text-brand-tertiary" />
-            <h2 className="text-base font-bold text-brand-primary">
-              مدیریت جدول مرجع نقش-مهارت (پایگاه داده SQLite)
-            </h2>
+            <h2 className="text-base font-bold text-brand-primary">شناسنامه مهارت‌ها</h2>
           </div>
           <p className="text-xs text-status-gray">
-            تمامی بخش‌های سامانه اشراق (پروفایل کاربران، کاروسل نقش-مهارت و تشخیص هوشمند) مستقیماً از این جدول پایگاه داده خوانده می‌شوند. برای تکمیل ستون E کافی است عنوان ترکیبی (مثلاً «فیلمنامه نویس») را در هر ردیف وارد کرده و Enter بزنید.
+            برای یافتن شناسنامه، در {toPersianDigits(entries.length)} نقش‌ـ‌مهارت جست‌وجو یا بر اساس نقش، حوزه، تخصص و گرایش فیلتر کنید؛ سپس روی ردیف موردنظر بزنید. اطلاعات این فهرست از پایگاه داده سامانه خوانده می‌شود.
           </p>
         </div>
 
@@ -395,6 +455,9 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
             value={roleFilter}
             onChange={(e) => {
               setRoleFilter(e.target.value);
+              setDomainFilter('all');
+              setSpecialtyFilter('all');
+              setTendencyFilter('all');
               setCurrentPage(1);
             }}
             className="h-10 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
@@ -403,6 +466,60 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
             {distinctRoles.map((r) => (
               <option key={r} value={r}>
                 {r}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={domainFilter}
+            onChange={(e) => {
+              setDomainFilter(e.target.value);
+              setSpecialtyFilter('all');
+              setTendencyFilter('all');
+              setCurrentPage(1);
+            }}
+            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            aria-label="فیلتر بر اساس حوزه تخصصی"
+          >
+            <option value="all">همه حوزه‌ها</option>
+            {distinctDomains.map((domain) => (
+              <option key={domain} value={domain}>
+                {domain}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={specialtyFilter}
+            onChange={(e) => {
+              setSpecialtyFilter(e.target.value);
+              setTendencyFilter('all');
+              setCurrentPage(1);
+            }}
+            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            aria-label="فیلتر بر اساس تخصص"
+          >
+            <option value="all">همه تخصص‌ها</option>
+            {distinctSpecialties.map((specialty) => (
+              <option key={specialty} value={specialty}>
+                {specialty}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={tendencyFilter}
+            onChange={(e) => {
+              setTendencyFilter(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            aria-label="فیلتر بر اساس گرایش یا مهارت"
+          >
+            <option value="all">همه گرایش‌ها و مهارت‌ها</option>
+            {distinctTendencies.map((tendency) => (
+              <option key={tendency} value={tendency}>
+                {tendency}
               </option>
             ))}
           </select>
