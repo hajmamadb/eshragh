@@ -4,6 +4,7 @@ import {
   buildInitialRoleSkillEntries,
   parseRoleSkillCsv,
 } from '../../src/data/role-skill-seed';
+import { getRoleDescription } from '../../src/data/role-descriptions';
 import {
   OfficialRole,
   RoleBankDataset,
@@ -12,25 +13,6 @@ import {
   RoleSkillEntry,
   RoleSpecialty,
 } from '../../src/types/role';
-
-const ROLE_DESCRIPTIONS: Record<string, string> = {
-  آفرینشگر:
-    'تولید و خلق آثار اصیل ادبی، نمایشی، تصویری، تجسمی، شنیداری و تولیدات مبتنی بر هوش مصنوعی برای انتقال مفاهیم دینی و فرهنگی.',
-  توزیعگر:
-    'عرضه، پخش، انتشار هدفمند و مدیریت سکوهای مجازی، کانال‌ها، وب‌سایت‌ها و شبکه‌های توزیع محتوای دینی و فرهنگی.',
-  'متفکر رسانه':
-    'پژوهش، تألیف، رصد، تحلیل جریان‌های رسانه‌ای، ایده‌پردازی، مربیگری و طراحی مسیر رشد در اکوسیستم رسانه.',
-  پیشران:
-    'مدیریت، راهبری، کارگردانی، سردبیری، تهیه‌کنندگی و هدایت تیم‌ها، گروه‌ها و محصولات رسانه‌ای و فرهنگی.',
-  تعاملگر:
-    'تعامل فعال فردی، گروهی و شبکه‌ای در بسترهای مجازی، روایتگری میدان و تسهیل پویایی مخاطبان.',
-  سفیر:
-    'ایجاد پیوند و نمایندگی میان شبکه کنشگران با نهادهای رسمی، حلقه‌های موضوعی، جغرافیایی و مهارتی.',
-  'مرجع پاسخ':
-    'پاسخگویی علمی و تخصصی، ترویج اندیشه، راستی‌آزمایی و مرجعیت محتوایی در علوم اسلامی و انسانی.',
-  فناور:
-    'توسعه نرم‌افزار، هوش مصنوعی، تحلیل داده، زیرساخت و امنیت سایبری در خدمت رسانه‌های نوین.',
-};
 
 export class RoleSkillsSqliteRepository {
   private db: DatabaseSync;
@@ -450,7 +432,7 @@ export class RoleSkillsSqliteRepository {
         code: roleCode,
         title: rNode.title,
         description:
-          ROLE_DESCRIPTIONS[rNode.title] ||
+          getRoleDescription(rNode.title) ||
           `مجموعه حوزه‌ها، تخصص‌ها و مهارت‌های زیرمجموعه نقش ${rNode.title}.`,
         domains,
       });

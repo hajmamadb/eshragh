@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Loader2, Save, Search, Table2 } from 'lucide-react';
+import { ArrowRight, BookOpenText, Loader2, Save, Search, Table2 } from 'lucide-react';
 import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
+import { getRoleDescription } from '../../data/role-descriptions';
 import {
   updateRoleSkillEntry,
   useRoleSkillsCatalog,
@@ -101,6 +102,7 @@ export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
 }) => {
   const { entries, loading, error } = useRoleSkillsCatalog();
   const entry = entries.find((item) => item.id === entryId);
+  const roleDescription = entry ? getRoleDescription(entry.role) : undefined;
   const [form, setForm] = useState({
     rowIndex: '',
     role: '',
@@ -258,6 +260,21 @@ export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
                 </button>
               </div>
             </form>
+            <section className="mt-6 rounded-[12px] border border-ui-border bg-ui-subtle/50 p-4 sm:p-5">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-brand-primary">
+                <BookOpenText className="h-4 w-4 text-brand-tertiary" />
+                تعریف نقش «{entry.role}»
+              </h3>
+              {roleDescription ? (
+                <p className="whitespace-pre-line text-sm leading-8 text-brand-text">
+                  {roleDescription}
+                </p>
+              ) : (
+                <p className="text-sm leading-7 text-status-gray">
+                  برای این عنوان نقش، تعریفی در فایل مرجع ثبت نشده است.
+                </p>
+              )}
+            </section>
           </div>
         </div>
       ) : loading ? (
