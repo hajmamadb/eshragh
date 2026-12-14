@@ -3,6 +3,7 @@ import {
   Activity,
   Archive,
   CalendarDays,
+  ChevronDown,
   RefreshCw,
   Search,
   UserRound,
@@ -22,6 +23,53 @@ interface ActivityCardListItem {
   key: string;
   owner: AdminUserDirectoryEntry;
   card: ProfileActivityCard;
+}
+
+interface ActivityTeamMember {
+  id: string;
+  fullName: string;
+  nationalCodeSuffix: string;
+  responsibilities: string[];
+}
+
+interface ActivityTeamWorkItem {
+  id: string;
+  title: string;
+  assigneeId: string;
+}
+
+const MONJI_TWELFTH_ACTIVITY_TEAM = {
+  members: [
+    {
+      id: 'mohammad-bakhtiari',
+      fullName: 'محمد بختیاری',
+      nationalCodeSuffix: '7801',
+      responsibilities: ['ایده‌پرداز', 'سناریونویس'],
+    },
+    {
+      id: 'morteza-hajiani',
+      fullName: 'مرتضی حاجیانی',
+      nationalCodeSuffix: '0011',
+      responsibilities: ['گرافیست'],
+    },
+  ] satisfies ActivityTeamMember[],
+  workItems: [
+    { id: 'ideation', title: 'ایده‌پردازی محتوا', assigneeId: 'mohammad-bakhtiari' },
+    { id: 'screenwriting', title: 'نگارش سناریو', assigneeId: 'mohammad-bakhtiari' },
+    { id: 'graphic-design', title: 'طراحی گرافیک و پوستر', assigneeId: 'morteza-hajiani' },
+  ] satisfies ActivityTeamWorkItem[],
+};
+
+function getActivityTeam(
+  card: ProfileActivityCard,
+  ownerUsername: string
+): typeof MONJI_TWELFTH_ACTIVITY_TEAM | null {
+  const username = ownerUsername.trim().replace(/^@/, '').toLowerCase();
+  const title = normalizePersianText(card.title);
+  return username === 'eshragh_8063' &&
+    title === normalizePersianText('ایتا - منجی دوازدهم')
+    ? MONJI_TWELFTH_ACTIVITY_TEAM
+    : null;
 }
 
 function formatDateTimeFa(value?: string): string {
@@ -67,18 +115,28 @@ function DetailSection({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-[14px] border border-ui-border bg-brand-surface p-4">
-      <h3 className="mb-3 border-b border-ui-border pb-2 text-sm font-bold text-brand-primary">
+    <details className="group space-y-3 rounded-[14px] border border-ui-border bg-brand-surface p-4">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 border-b border-ui-border pb-2 text-sm font-bold text-brand-primary [&::-webkit-details-marker]:hidden">
         {title}
-      </h3>
+        <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" />
+      </summary>
       <div className="space-y-3 text-xs leading-6 text-brand-text">{children}</div>
-    </section>
+    </details>
   );
 }
 
-function ActivityCardSupplementalDetails({ card }: { card: ProfileActivityCard }) {
+function ActivityCardSupplementalDetails({
+  card,
+  ownerFullName,
+  ownerUsername,
+}: {
+  card: ProfileActivityCard;
+  ownerFullName: string;
+  ownerUsername: string;
+}) {
   const sourceLabel =
     card.source === 'ai_approved' ? 'تأیید پیش‌نمایش هوشمند' : 'اصلاح و انتشار توسط کاربر';
+  const activityTeam = getActivityTeam(card, ownerUsername);
   const lifecycleDetails = [
     card.lifecycleStatus ? `وضعیت: ${getActivityStateLabel(card)}` : '',
     card.closedAt ? `زمان بسته‌شدن: ${formatDateTimeFa(card.closedAt)}` : '',
@@ -222,6 +280,58 @@ function ActivityCardSupplementalDetails({ card }: { card: ProfileActivityCard }
           ))}
         </DetailSection>
       )}
+
+      {activityTeam && (
+        <DetailSection title="اعضای تیم و تقسیم فعالیت‌های خرد">
+          <div className="rounded-[10px] bg-ui-subtle p-3">
+            <strong className="text-brand-primary">صاحب کارت: </strong>
+            <span>{ownerFullName}</span>
+          </div>
+          <div className="space-y-2">
+            {activityTeam.members.map((member) => (
+              <article
+                key={member.id}
+                className="rounded-[10px] border border-ui-border bg-brand-surface p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-brand-primary">{member.fullName}</strong>
+                  <span className="text-[11px] text-status-gray">
+                    کد ملی: <bdi dir="ltr">******{member.nationalCodeSuffix}</bdi>
+                  </span>
+                </div>
+                <p className="mt-1 text-status-gray">
+                  مسئولیت‌ها: {member.responsibilities.join(' · ')}
+                </p>
+              </article>
+            ))}
+          </div>
+          <div>
+            <h4 className="mb-2 font-bold text-brand-primary">فعالیت‌های خرد در حال انجام</h4>
+            <ul className="space-y-2">
+              {activityTeam.workItems.map((workItem) => {
+                const assignee = activityTeam.members.find(
+                  (member) => member.id === workItem.assigneeId
+                );
+                return (
+                  <li
+                    key={workItem.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-ui-subtle p-3"
+                  >
+                    <span>{workItem.title}</span>
+                    <span className="font-bold text-brand-primary">
+                      {assignee?.fullName || 'مسئول تعیین نشده'}
+                      {' · '}در حال انجام
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <p className="text-[11px] text-status-gray">
+            برای حفظ محرمانگی، کد ملی اعضا به‌صورت پوشیده نمایش داده می‌شود.
+          </p>
+        </DetailSection>
+      )}
     </>
   );
 }
@@ -313,7 +423,11 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
           onBack={() => setSelectedCardKey(null)}
           onSubmitCollaboration={() => undefined}
         />
-        <ActivityCardSupplementalDetails card={selectedCard.card} />
+        <ActivityCardSupplementalDetails
+          card={selectedCard.card}
+          ownerFullName={selectedCard.owner.fullName}
+          ownerUsername={selectedCard.owner.username}
+        />
       </div>
     );
   }

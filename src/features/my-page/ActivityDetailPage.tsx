@@ -11,6 +11,7 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Compass,
   Edit3,
@@ -844,13 +845,14 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
       )}
 
       {/* Role, Specialty, Tendency, Skills & Content Topics */}
-      <section className="rounded-[16px] border border-ui-border bg-brand-surface p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2 border-b border-ui-border pb-2.5">
+      <details className="group space-y-3 rounded-[16px] border border-ui-border bg-brand-surface p-4">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-ui-border pb-2.5 [&::-webkit-details-marker]:hidden">
           <div className="flex items-center gap-1.5 text-sm font-bold text-brand-primary">
             <Award className="h-4 w-4 text-brand-gold" />
             <span>نقش، تخصص، گرایش و مهارت‌ها</span>
           </div>
-        </div>
+          <ChevronDown className="h-4 w-4 shrink-0 text-brand-primary transition-transform group-open:rotate-180" />
+        </summary>
 
         <dl className="divide-y divide-ui-border text-xs">
           <div className="flex items-start justify-between gap-2 py-2">
@@ -930,93 +932,99 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
             </p>
           </div>
         )}
-      </section>
+      </details>
 
       {/* Experience, Participation, Categories, Audiences & Outputs */}
-      <section className="rounded-[16px] border border-ui-border bg-brand-surface p-4 space-y-3">
-        <h3 className="text-sm font-bold text-brand-primary border-b border-ui-border pb-2.5">
-          سابقه، نوع مشارکت و ویژگی‌های اجرایی
-        </h3>
+      <details className="group space-y-3 rounded-[16px] border border-ui-border bg-brand-surface p-4">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-ui-border pb-2.5 text-sm font-bold text-brand-primary [&::-webkit-details-marker]:hidden">
+          <span>سابقه، نوع مشارکت و ویژگی‌های اجرایی</span>
+          <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" />
+        </summary>
 
-        <div className="rounded-[12px] border border-ui-border bg-ui-subtle p-3 space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
-              <Clock className="h-3.5 w-3.5 text-brand-tertiary" />
-              <span>سابقه فعالیت</span>
-            </span>
-            <span className="font-bold text-brand-primary">{expLabel}</span>
+        <div className="space-y-3">
+          <div className="rounded-[12px] border border-ui-border bg-ui-subtle p-3 space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
+                <Clock className="h-3.5 w-3.5 text-brand-tertiary" />
+                <span>سابقه فعالیت</span>
+              </span>
+              <span className="font-bold text-brand-primary">{expLabel}</span>
+            </div>
+            {card.experienceBasis && (
+              <p className="text-[11px] font-normal text-status-gray">
+                <strong className="font-bold text-brand-text">مبنای تشخیص: </strong>
+                {card.experienceBasis}
+              </p>
+            )}
           </div>
-          {card.experienceBasis && (
-            <p className="text-[11px] font-normal text-status-gray">
-              <strong className="font-bold text-brand-text">مبنای تشخیص: </strong>
-              {card.experienceBasis}
-            </p>
-          )}
-        </div>
 
-        <div className="rounded-[12px] border border-ui-border bg-ui-subtle p-3 space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
-              <Briefcase className="h-3.5 w-3.5 text-brand-tertiary" />
-              <span>نوع مشارکت</span>
-            </span>
-            <span className="font-bold text-brand-primary text-end">
-              {participationLabels || 'مستقل'}
-            </span>
+          <div className="rounded-[12px] border border-ui-border bg-ui-subtle p-3 space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
+                <Briefcase className="h-3.5 w-3.5 text-brand-tertiary" />
+                <span>نوع مشارکت</span>
+              </span>
+              <span className="font-bold text-brand-primary text-end">
+                {participationLabels || 'مستقل'}
+              </span>
+            </div>
+            {card.participationBasis && (
+              <p className="text-[11px] font-normal text-status-gray">
+                <strong className="font-bold text-brand-text">مبنای تشخیص: </strong>
+                {card.participationBasis}
+              </p>
+            )}
           </div>
-          {card.participationBasis && (
-            <p className="text-[11px] font-normal text-status-gray">
-              <strong className="font-bold text-brand-text">مبنای تشخیص: </strong>
-              {card.participationBasis}
-            </p>
-          )}
-        </div>
 
-        <dl className="divide-y divide-ui-border text-xs">
-          {(card.startDate || card.endDate) && (
-            <div className="flex items-center justify-between gap-2 py-2">
-              <dt className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
-                <Calendar className="h-3.5 w-3.5 text-brand-tertiary" />
-                <span>تاریخ شروع و پایان</span>
-              </dt>
-              <dd className="font-medium text-brand-text tabular-nums">
-                {card.startDate ? `از ${toPersianDigits(card.startDate)}` : 'شروع نامشخص'} تا{' '}
-                {card.endDate ? toPersianDigits(card.endDate) : 'ادامه دارد'}
-              </dd>
-            </div>
-          )}
-          {categoryLabels && (
-            <div className="py-2 space-y-0.5">
-              <dt className="font-bold text-brand-primary">دسته‌های فعالیت</dt>
-              <dd className="text-status-gray">{categoryLabels}</dd>
-            </div>
-          )}
-          {audienceLabels && (
-            <div className="py-2 space-y-0.5">
-              <dt className="font-bold text-brand-primary">مخاطبان هدف</dt>
-              <dd className="text-status-gray">{audienceLabels}</dd>
-            </div>
-          )}
-          {card.outputs.length > 0 && (
-            <div className="py-2 space-y-0.5">
-              <dt className="font-bold text-brand-primary">قالب‌ها و خروجی‌ها</dt>
-              <dd className="text-status-gray">{card.outputs.join(' · ')}</dd>
-            </div>
-          )}
-        </dl>
-      </section>
+          <dl className="divide-y divide-ui-border text-xs">
+            {(card.startDate || card.endDate) && (
+              <div className="flex items-center justify-between gap-2 py-2">
+                <dt className="inline-flex items-center gap-1.5 font-bold text-brand-primary">
+                  <Calendar className="h-3.5 w-3.5 text-brand-tertiary" />
+                  <span>تاریخ شروع و پایان</span>
+                </dt>
+                <dd className="font-medium text-brand-text tabular-nums">
+                  {card.startDate ? `از ${toPersianDigits(card.startDate)}` : 'شروع نامشخص'} تا{' '}
+                  {card.endDate ? toPersianDigits(card.endDate) : 'ادامه دارد'}
+                </dd>
+              </div>
+            )}
+            {categoryLabels && (
+              <div className="py-2 space-y-0.5">
+                <dt className="font-bold text-brand-primary">دسته‌های فعالیت</dt>
+                <dd className="text-status-gray">{categoryLabels}</dd>
+              </div>
+            )}
+            {audienceLabels && (
+              <div className="py-2 space-y-0.5">
+                <dt className="font-bold text-brand-primary">مخاطبان هدف</dt>
+                <dd className="text-status-gray">{audienceLabels}</dd>
+              </div>
+            )}
+            {card.outputs.length > 0 && (
+              <div className="py-2 space-y-0.5">
+                <dt className="font-bold text-brand-primary">قالب‌ها و خروجی‌ها</dt>
+                <dd className="text-status-gray">{card.outputs.join(' · ')}</dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      </details>
 
       {/* Environments & Per-Link Metrics */}
       {card.environments.length > 0 && (
-        <section className="rounded-[16px] border border-ui-border bg-brand-surface p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2 border-b border-ui-border pb-2.5">
-            <h3 className="text-sm font-bold text-brand-primary">
+        <details className="group space-y-3 rounded-[16px] border border-ui-border bg-brand-surface p-4">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-ui-border pb-2.5 [&::-webkit-details-marker]:hidden">
+            <span className="text-sm font-bold text-brand-primary">
               محیط‌های فعالیت و آمار اختصاصی
-            </h3>
-            <span className="text-xs font-medium text-status-gray tabular-nums">
-              {toPersianDigits(card.environments.length)} محیط
             </span>
-          </div>
+            <span className="flex shrink-0 items-center gap-2">
+              <span className="text-xs font-medium text-status-gray tabular-nums">
+                {toPersianDigits(card.environments.length)} محیط
+              </span>
+              <ChevronDown className="h-4 w-4 text-brand-primary transition-transform group-open:rotate-180" />
+            </span>
+          </summary>
 
           <div className="space-y-3">
             {card.environments.map((env) => {
@@ -1130,17 +1138,20 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
               );
             })}
           </div>
-        </section>
+        </details>
       )}
 
       {/* Media Attachments */}
 
       {card.mediaAttachments && card.mediaAttachments.length > 0 && (
-        <section className="rounded-[16px] border border-ui-border bg-brand-surface p-4 space-y-2.5">
-          <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-brand-primary">
-            <Paperclip className="h-4 w-4 text-brand-tertiary" />
-            <span>پیوست‌های رسانه‌ای ({toPersianDigits(card.mediaAttachments.length)})</span>
-          </h3>
+        <details className="group space-y-3 rounded-[16px] border border-ui-border bg-brand-surface p-4">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold text-brand-primary [&::-webkit-details-marker]:hidden">
+            <span className="inline-flex items-center gap-1.5">
+              <Paperclip className="h-4 w-4 text-brand-tertiary" />
+              <span>پیوست‌های رسانه‌ای ({toPersianDigits(card.mediaAttachments.length)})</span>
+            </span>
+            <ChevronDown className="h-4 w-4 shrink-0 text-brand-primary transition-transform group-open:rotate-180" />
+          </summary>
           <div className="flex flex-wrap gap-2">
             {card.mediaAttachments.map((att) => (
               <span
@@ -1155,7 +1166,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
               </span>
             ))}
           </div>
-        </section>
+        </details>
       )}
 
       {!isOwner && !readOnly && (
