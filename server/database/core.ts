@@ -218,6 +218,7 @@ export class EshraghCoreDatabase {
     fs.mkdirSync(this.uploadsDir, { recursive: true });
     this.db = openDatabase(dbFilePath);
     this.initSchema();
+    this.seedSystemAdminsFromEnvironment();
     this.installAccountHistory();
     this.ensureSkillEvaluationColumns();
     this.syncPagesRegistry();
@@ -260,6 +261,29 @@ export class EshraghCoreDatabase {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  private seedSystemAdminsFromEnvironment(): void {
+    const phones = Array.from(
+      new Set(
+        String(process.env.SYSTEM_ADMIN_PHONES || '')
+          .split(/[,\s;]+/)
+          .map((phone) => normalizePhone(phone))
+          .filter((phone) => /^09\d{9}$/.test(phone))
+      )
+    );
+    if (phones.length === 0) return;
+
+    const now = new Date().toISOString();
+    const seedAdmin = this.db.prepare(
+      `INSERT INTO system_admins (phone, role, source, created_at, updated_at)
+       VALUES (?, 'root', 'environment-seed', ?, ?)
+       ON CONFLICT(phone) DO UPDATE SET
+         role = 'root',
+         source = 'environment-seed',
+         updated_at = excluded.updated_at`
+    );
+    for (const phone of phones) seedAdmin.run(phone, now, now);
   }
 
   private initSchema(): void {
@@ -577,6 +601,14 @@ export class EshraghCoreDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_system_announcements_created
         ON system_announcements (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS system_admins (
+        phone TEXT PRIMARY KEY,
+        role TEXT NOT NULL CHECK (role IN ('root', 'admin')),
+        source TEXT NOT NULL DEFAULT 'manual',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
 
       CREATE TABLE IF NOT EXISTS system_announcement_reads (
         announcement_id TEXT NOT NULL REFERENCES system_announcements(id) ON DELETE CASCADE,
@@ -1536,6 +1568,22 @@ export class EshraghCoreDatabase {
          VALUES (?, ?, ?, ?)`
       )
       .run(tokenHash, phone, createdAt, expiresAt);
+  }
+
+  public hasSystemAdmins(): boolean {
+    const row = this.db
+      .prepare('SELECT 1 FROM system_admins LIMIT 1')
+      .get();
+    return Boolean(row);
+  }
+
+  public isRootSystemAdminPhone(phone: string): boolean {
+    const normalizedPhone = normalizePhone(phone);
+    if (!normalizedPhone) return false;
+    const row = this.db
+      .prepare('SELECT 1 FROM system_admins WHERE phone = ? AND role = \'root\'')
+      .get(normalizedPhone);
+    return Boolean(row);
   }
 
   public verifyPasswordLogin(

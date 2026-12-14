@@ -3,7 +3,6 @@ import { Request } from 'express';
 import { getSystemAdminVerifiedPhone } from '../auth-sessions';
 import type { EshraghCoreDatabase } from '../database/core';
 import { getCoreDatabase } from '../database/core';
-import { normalizePhone } from '../../src/lib/validation';
 
 export function isAuthorizedForServiceSettings(req: Request): boolean {
   const configuredToken = process.env.TSMS_ADMIN_TOKEN?.trim();
@@ -17,19 +16,10 @@ export function isAuthorizedForServiceSettings(req: Request): boolean {
   return expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
 }
 
-export function isSystemAdminPhoneAllowlistConfigured(): boolean {
-  return Boolean(parseSystemAdminPhones().length);
-}
-
-function parseSystemAdminPhones(): string[] {
-  return Array.from(
-    new Set(
-      String(process.env.SYSTEM_ADMIN_PHONES || '')
-        .split(/[,\s;]+/)
-        .map((phone) => normalizePhone(phone))
-        .filter(Boolean)
-    )
-  );
+export function isSystemAdminRegistryConfigured(
+  db: EshraghCoreDatabase = getCoreDatabase()
+): boolean {
+  return db.hasSystemAdmins();
 }
 
 export function isAuthorizedForSystemAnnouncements(
@@ -37,5 +27,5 @@ export function isAuthorizedForSystemAnnouncements(
   db: EshraghCoreDatabase = getCoreDatabase()
 ): boolean {
   const phone = getSystemAdminVerifiedPhone(req, db);
-  return Boolean(phone && parseSystemAdminPhones().includes(normalizePhone(phone)));
+  return Boolean(phone && db.isRootSystemAdminPhone(phone));
 }

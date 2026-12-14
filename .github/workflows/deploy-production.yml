@@ -73,7 +73,7 @@ jobs:
         run: pnpm lint
 
       - name: آزمون‌های متمرکز
-        run: pnpm exec tsx --test src/lib/skill-evaluation.test.ts server/role-documents/router.test.ts server/database/core.test.ts tests/direct-messages.verify.ts tests/password-session.verify.ts tests/announcements-audience.verify.ts tests/otp-delivery.verify.ts tests/bale-router.verify.ts
+        run: pnpm exec tsx --test src/lib/skill-evaluation.test.ts src/components/navigation/NotificationCenter.test.ts server/role-documents/router.test.ts server/database/core.test.ts tests/direct-messages.verify.ts tests/password-session.verify.ts tests/announcements-audience.verify.ts tests/otp-delivery.verify.ts tests/bale-router.verify.ts
 
       - name: ساخت برنامه
         env:

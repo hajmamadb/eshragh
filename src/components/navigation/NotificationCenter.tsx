@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Bell,
@@ -40,6 +47,41 @@ interface NotificationCenterProps {
 type NotificationSource = 'announcement' | 'renewal' | 'direct';
 type NotificationTone = 'info' | 'success' | 'warning';
 type NotificationFilter = 'all' | 'unread';
+
+interface PanelPosition {
+  left: number;
+  top: number;
+  width: number;
+  maxHeight: number;
+}
+
+export function calculateNotificationPanelPosition(input: {
+  containerLeft: number;
+  containerTop: number;
+  frameLeft: number;
+  frameRight: number;
+  frameBottom: number;
+  triggerRight: number;
+  triggerBottom: number;
+  viewportHeight: number;
+}): PanelPosition {
+  const width = Math.max(0, Math.min(424, input.frameRight - input.frameLeft - 24));
+  const minLeft = input.frameLeft + 12;
+  const maxLeft = Math.max(minLeft, input.frameRight - 12 - width);
+  const left = Math.max(
+    minLeft,
+    Math.min(input.triggerRight - width, maxLeft)
+  );
+  const top = input.triggerBottom + 8;
+  const bottom = Math.min(input.viewportHeight, input.frameBottom);
+  const maxHeight = Math.max(0, Math.min(590, bottom - top - 12));
+  return {
+    left: left - input.containerLeft,
+    top: top - input.containerTop,
+    width,
+    maxHeight,
+  };
+}
 
 interface CenterNotification {
   id: string;
@@ -123,6 +165,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   >([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [panelPosition, setPanelPosition] = useState<PanelPosition | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const reducedMotion = useReducedMotion();
@@ -184,6 +228,38 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const updatePanelPosition = () => {
+      const container = containerRef.current;
+      const trigger = triggerRef.current;
+      if (!container || !trigger) return;
+
+      const containerRect = container.getBoundingClientRect();
+      const triggerRect = trigger.getBoundingClientRect();
+      const frame = container.closest('.mobile-app-frame');
+      const frameRect = frame?.getBoundingClientRect();
+      setPanelPosition(calculateNotificationPanelPosition({
+        containerLeft: containerRect.left,
+        containerTop: containerRect.top,
+        frameLeft: frameRect?.left ?? 0,
+        frameRight: frameRect?.right ?? window.innerWidth,
+        frameBottom: frameRect?.bottom ?? window.innerHeight,
+        triggerRight: triggerRect.right,
+        triggerBottom: triggerRect.bottom,
+        viewportHeight: window.innerHeight,
+      }));
+    };
+
+    updatePanelPosition();
+    window.addEventListener('resize', updatePanelPosition);
+    window.addEventListener('scroll', updatePanelPosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePanelPosition);
+      window.removeEventListener('scroll', updatePanelPosition, true);
     };
   }, [isOpen]);
 
@@ -521,7 +597,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     : { type: 'spring' as const, stiffness: 380, damping: 30 };
 
   return (
-    <div className="relative" dir="rtl">
+    <div ref={containerRef} className="relative" dir="rtl">
       <motion.button
         ref={triggerRef}
         type="button"
@@ -571,7 +647,17 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
             transition={motionTransition}
-            className="absolute right-0 top-[calc(100%+0.5rem)] z-50 flex max-h-[min(36.875rem,calc(100dvh-5.5rem))] w-[min(26.5rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[22px] border border-ui-border bg-brand-surface text-brand-text shadow-[0_20px_60px_rgba(8,10,79,0.2)]"
+            style={
+              panelPosition
+                ? {
+                    left: panelPosition.left,
+                    top: panelPosition.top,
+                    width: panelPosition.width,
+                    maxHeight: panelPosition.maxHeight,
+                  }
+                : undefined
+            }
+            className="absolute z-50 flex flex-col overflow-hidden rounded-[22px] border border-ui-border bg-brand-surface text-brand-text shadow-[0_20px_60px_rgba(8,10,79,0.2)]"
           >
             <header className="bg-brand-gradient px-4 pb-4 pt-4 text-brand-surface">
               <div className="flex items-start justify-between gap-3">

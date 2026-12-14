@@ -56,3 +56,17 @@ test('system announcements send full text to linked chats only when Bale deliver
   );
   assert.ok(notifications.every((notification) => notification.message === 'عنوان اطلاعیه\n\nمتن کامل اطلاعیه'));
 });
+
+test('system admin seed creates root records from server configuration without source literals', () => {
+  const previous = process.env.SYSTEM_ADMIN_PHONES;
+  process.env.SYSTEM_ADMIN_PHONES = '09120000000, invalid';
+  try {
+    const db = new EshraghCoreDatabase(':memory:');
+    assert.equal(db.hasSystemAdmins(), true);
+    assert.equal(db.isRootSystemAdminPhone('09120000000'), true);
+    assert.equal(db.isRootSystemAdminPhone('09120000001'), false);
+  } finally {
+    if (previous === undefined) delete process.env.SYSTEM_ADMIN_PHONES;
+    else process.env.SYSTEM_ADMIN_PHONES = previous;
+  }
+});

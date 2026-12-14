@@ -6,7 +6,7 @@ import type {
 } from '../database/core';
 import {
   isAuthorizedForSystemAnnouncements,
-  isSystemAdminPhoneAllowlistConfigured,
+  isSystemAdminRegistryConfigured,
 } from '../admin/settings-auth';
 import { getAuthenticatedAppPhone } from '../auth-sessions';
 
@@ -133,9 +133,9 @@ export function createAdminAnnouncementsRouter(): express.Router {
   const db = getCoreDatabase();
 
   router.use((req, res, next) => {
-    if (!isSystemAdminPhoneAllowlistConfigured()) {
+    if (!isSystemAdminRegistryConfigured(db)) {
       return res.status(503).json({
-        message: 'شماره مدیر سامانه روی سرور پیکربندی نشده است؛ SYSTEM_ADMIN_PHONES را تنظیم کنید.',
+        message: 'مدیر ریشه در پایگاه داده ثبت نشده است؛ SYSTEM_ADMIN_PHONES را در محیط سرور تنظیم و backend را راه‌اندازی مجدد کنید.',
       });
     }
     if (!isAuthorizedForSystemAnnouncements(req, db)) {
