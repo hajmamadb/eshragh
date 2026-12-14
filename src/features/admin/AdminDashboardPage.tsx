@@ -1162,6 +1162,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               <RoleSkillIdentityPage
                 entryId={selectedRoleSkillEntryId}
                 onBack={() => setRoleSkillEntry(null)}
+                onNotify={onNotify}
               />
             ) : (
               <RoleSkillsAdminWorkspace

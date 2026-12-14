@@ -1,7 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRight, Loader2, Search, Table2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Loader2, Save, Search, Table2 } from 'lucide-react';
 import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
-import { useRoleSkillsCatalog } from '../../services/role-skills.service';
+import {
+  updateRoleSkillEntry,
+  useRoleSkillsCatalog,
+} from '../../services/role-skills.service';
 import { RoleSkillEntry } from '../../types/role';
 
 interface RoleSkillsIdentitySubmenuProps {
@@ -88,14 +91,66 @@ export const RoleSkillsIdentitySubmenu: React.FC<RoleSkillsIdentitySubmenuProps>
 interface RoleSkillIdentityPageProps {
   entryId: string;
   onBack: () => void;
+  onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }
 
 export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
   entryId,
   onBack,
+  onNotify,
 }) => {
   const { entries, loading, error } = useRoleSkillsCatalog();
   const entry = entries.find((item) => item.id === entryId);
+  const [form, setForm] = useState({
+    rowIndex: '',
+    role: '',
+    domain: '',
+    specialty: '',
+    tendency: '',
+  });
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (!entry) return;
+    setForm({
+      rowIndex: String(entry.rowIndex),
+      role: entry.role,
+      domain: entry.domain,
+      specialty: entry.specialty,
+      tendency: entry.tendency,
+    });
+  }, [entry?.id, entry?.updatedAt]);
+
+  const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!entry) return;
+
+    const rowIndex = Number(form.rowIndex);
+    if (!Number.isSafeInteger(rowIndex) || rowIndex < 1) {
+      onNotify('error', 'شماره ردیف معتبر نیست', 'شماره ردیف باید یک عدد صحیح مثبت باشد.');
+      return;
+    }
+    if (!form.role.trim()) {
+      onNotify('error', 'عنوان نقش الزامی است');
+      return;
+    }
+
+    setIsSaving(true);
+    const result = await updateRoleSkillEntry(entry.id, {
+      rowIndex,
+      role: form.role,
+      domain: form.domain,
+      specialty: form.specialty,
+      tendency: form.tendency,
+    });
+    setIsSaving(false);
+
+    if (result.ok) {
+      onNotify('success', 'شناسنامه نقش‌ـ‌مهارت ذخیره شد');
+    } else {
+      onNotify('error', 'ذخیره شناسنامه ناموفق بود', result.error);
+    }
+  };
 
   return (
     <section className="space-y-5">
@@ -123,12 +178,86 @@ export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
             </h2>
           </header>
           <div className="p-5 sm:p-6">
-            <div className="rounded-[12px] border border-dashed border-ui-border-strong bg-ui-subtle/50 px-4 py-8 text-center">
-              <p className="text-sm font-bold text-brand-text">فضای شناسنامه آماده است</p>
-              <p className="mt-2 text-xs leading-6 text-status-gray">
-                اجزای اختصاصی این صفحه پس از تعیین نیازمندی‌ها اضافه می‌شوند.
+            <form onSubmit={handleSave} className="space-y-5">
+              <p className="text-xs leading-6 text-status-gray">
+                اطلاعات پایهٔ این ردیف را می‌توانید از همین شناسنامه ویرایش کنید.
               </p>
-            </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="space-y-1.5 text-xs font-bold text-brand-text">
+                  <span>شماره ردیف</span>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    value={form.rowIndex}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, rowIndex: event.target.value }))
+                    }
+                    className="h-10 w-full rounded-[9px] border border-ui-border bg-brand-surface px-3 text-sm font-normal outline-none transition-colors focus:border-brand-primary"
+                  />
+                </label>
+                <label className="space-y-1.5 text-xs font-bold text-brand-text">
+                  <span>نقش</span>
+                  <input
+                    type="text"
+                    required
+                    value={form.role}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, role: event.target.value }))
+                    }
+                    className="h-10 w-full rounded-[9px] border border-ui-border bg-brand-surface px-3 text-sm font-normal outline-none transition-colors focus:border-brand-primary"
+                  />
+                </label>
+                <label className="space-y-1.5 text-xs font-bold text-brand-text">
+                  <span>حوزه تخصصی</span>
+                  <input
+                    type="text"
+                    value={form.domain}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, domain: event.target.value }))
+                    }
+                    className="h-10 w-full rounded-[9px] border border-ui-border bg-brand-surface px-3 text-sm font-normal outline-none transition-colors focus:border-brand-primary"
+                  />
+                </label>
+                <label className="space-y-1.5 text-xs font-bold text-brand-text">
+                  <span>تخصص</span>
+                  <input
+                    type="text"
+                    value={form.specialty}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, specialty: event.target.value }))
+                    }
+                    className="h-10 w-full rounded-[9px] border border-ui-border bg-brand-surface px-3 text-sm font-normal outline-none transition-colors focus:border-brand-primary"
+                  />
+                </label>
+                <label className="space-y-1.5 text-xs font-bold text-brand-text sm:col-span-2">
+                  <span>گرایش / مهارت</span>
+                  <input
+                    type="text"
+                    value={form.tendency}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, tendency: event.target.value }))
+                    }
+                    className="h-10 w-full rounded-[9px] border border-ui-border bg-brand-surface px-3 text-sm font-normal outline-none transition-colors focus:border-brand-primary"
+                  />
+                </label>
+              </div>
+              <div className="flex justify-end border-t border-ui-border pt-4">
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[9px] bg-brand-primary px-4 text-xs font-bold text-brand-surface transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isSaving ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4" />
+                  )}
+                  {isSaving ? 'در حال ذخیره...' : 'ذخیره تغییرات'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       ) : loading ? (

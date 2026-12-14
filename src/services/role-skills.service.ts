@@ -134,7 +134,9 @@ export async function createRoleSkillEntry(input: {
 
 export async function updateRoleSkillEntry(
   id: string,
-  patch: Partial<Pick<RoleSkillEntry, 'role' | 'domain' | 'specialty' | 'tendency' | 'roleSkillTitle'>>
+  patch: Partial<
+    Pick<RoleSkillEntry, 'rowIndex' | 'role' | 'domain' | 'specialty' | 'tendency' | 'roleSkillTitle'>
+  >
 ): Promise<{ ok: true; entry: RoleSkillEntry } | { ok: false; error: string }> {
   try {
     const res = await fetch(`/api/role-skills/${encodeURIComponent(id)}`, {

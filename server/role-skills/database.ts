@@ -201,7 +201,9 @@ export class RoleSkillsSqliteRepository {
 
   public updateEntry(
     id: string,
-    patch: Partial<Pick<RoleSkillEntry, 'role' | 'domain' | 'specialty' | 'tendency' | 'roleSkillTitle'>>
+    patch: Partial<
+      Pick<RoleSkillEntry, 'rowIndex' | 'role' | 'domain' | 'specialty' | 'tendency' | 'roleSkillTitle'>
+    >
   ): RoleSkillEntry | null {
     const existing = this.db
       .prepare(
@@ -211,6 +213,20 @@ export class RoleSkillsSqliteRepository {
       .get(id) as Record<string, unknown> | undefined;
 
     if (!existing) return null;
+
+    const nextRowIndex =
+      patch.rowIndex === undefined ? Number(existing.row_index) : patch.rowIndex;
+    if (!Number.isSafeInteger(nextRowIndex) || nextRowIndex < 1) {
+      throw new Error('شماره ردیف باید یک عدد صحیح مثبت باشد.');
+    }
+    if (patch.rowIndex !== undefined) {
+      const duplicateRow = this.db
+        .prepare('SELECT 1 FROM role_skill_entries WHERE row_index = ? AND id != ?')
+        .get(nextRowIndex, id);
+      if (duplicateRow) {
+        throw new Error('این شماره ردیف برای یک ردیف دیگر ثبت شده است.');
+      }
+    }
 
     const nextRole =
       typeof patch.role === 'string' && patch.role.trim()
@@ -235,14 +251,14 @@ export class RoleSkillsSqliteRepository {
     this.db
       .prepare(
         `UPDATE role_skill_entries
-         SET role = ?, domain = ?, specialty = ?, tendency = ?, role_skill_title = ?, updated_at = ?
+         SET row_index = ?, role = ?, domain = ?, specialty = ?, tendency = ?, role_skill_title = ?, updated_at = ?
          WHERE id = ?`
       )
-      .run(nextRole, nextDomain, nextSpecialty, nextTendency, nextTitle, now, id);
+      .run(nextRowIndex, nextRole, nextDomain, nextSpecialty, nextTendency, nextTitle, now, id);
 
     return {
       id: String(existing.id),
-      rowIndex: Number(existing.row_index),
+      rowIndex: nextRowIndex,
       role: nextRole,
       domain: nextDomain,
       specialty: nextSpecialty,

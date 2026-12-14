@@ -56,6 +56,7 @@ export function createRoleSkillsRouter(): express.Router {
     try {
       const { id } = req.params;
       const patch = (req.body || {}) as {
+        rowIndex?: number;
         role?: string;
         domain?: string;
         specialty?: string;
