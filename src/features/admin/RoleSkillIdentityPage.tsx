@@ -3,6 +3,7 @@ import { ArrowRight, BookOpenText, Loader2, Save, Search, Table2 } from 'lucide-
 import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
 import { getRoleDescription } from '../../data/role-descriptions';
 import { getRoleSkillLevelData } from '../../data/role-skill-levels';
+import { getRoleSkillCategoryDescriptions } from '../../data/role-skill-category-descriptions';
 import {
   updateRoleSkillEntry,
   useRoleSkillsCatalog,
@@ -105,6 +106,7 @@ export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
   const entry = entries.find((item) => item.id === entryId);
   const roleDescription = entry ? getRoleDescription(entry.role) : undefined;
   const levelData = entry ? getRoleSkillLevelData(entry) : null;
+  const categoryDescriptions = entry ? getRoleSkillCategoryDescriptions(entry) : [];
   const [form, setForm] = useState({
     rowIndex: '',
     role: '',
@@ -361,6 +363,41 @@ export const RoleSkillIdentityPage: React.FC<RoleSkillIdentityPageProps> = ({
               ) : (
                 <p className="text-sm leading-7 text-status-gray">
                   برای این عنوان نقش، تعریفی در فایل مرجع ثبت نشده است.
+                </p>
+              )}
+            </section>
+            <section className="mt-6 rounded-[12px] border border-ui-border bg-ui-subtle/50 p-4 sm:p-5">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-brand-primary">
+                <BookOpenText className="h-4 w-4 text-brand-tertiary" />
+                تعریف حوزه و تخصص مرتبط
+              </h3>
+              <p className="mb-3 text-xs text-status-gray">
+                حوزهٔ تخصصی: <strong className="text-brand-text">{entry.domain || 'ثبت نشده'}</strong>
+                {entry.specialty && (
+                  <>
+                    {' · '}تخصص: <strong className="text-brand-text">{entry.specialty}</strong>
+                  </>
+                )}
+              </p>
+              {categoryDescriptions.length > 0 ? (
+                <div className="space-y-3">
+                  {categoryDescriptions.map((item) => (
+                    <article
+                      key={`${item.sourceRole}-${item.category}`}
+                      className="rounded-[9px] border border-ui-border bg-brand-surface p-3"
+                    >
+                      <h4 className="mb-1 text-xs font-bold text-brand-primary">
+                        {item.category}
+                      </h4>
+                      <p className="whitespace-pre-line text-sm leading-7 text-brand-text">
+                        {item.description}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm leading-7 text-status-gray">
+                  برای این حوزه یا تخصص، تعریف مستقیمی در شیت تعاریف نقش‌ها ثبت نشده است.
                 </p>
               )}
             </section>
