@@ -227,7 +227,9 @@ export interface AdminDashboardProps {
   currentUser: UserProfile | null;
   currentUserActivity: ActivityRecord;
   initialSection?: AdminSectionKey;
+  initialRoleSkillEntryId?: string | null;
   onSectionChange?: (section: AdminSectionKey) => void;
+  onRoleSkillEntryChange?: (entryId: string | null) => void;
   onExitAdmin: () => void;
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }

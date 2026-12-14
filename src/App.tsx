@@ -186,6 +186,9 @@ export default function App() {
   const [adminSection, setAdminSection] = useState<AdminSectionKey>(
     initialRoute.adminSection || 'verification'
   );
+  const [adminRoleSkillEntryId, setAdminRoleSkillEntryId] = useState<string | null>(
+    initialRoute.roleSkillEntryId || null
+  );
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isVerifyingIdentity, setIsVerifyingIdentity] = useState(false);
 
@@ -333,6 +336,7 @@ export default function App() {
     const targetUrl = buildAppRouteUrl({
       page: currentPage,
       adminSection,
+      roleSkillEntryId: adminRoleSkillEntryId,
       groupName: selectedGroupName,
       exploreUsername: exploreTargetUsername,
       directThreadId: directTargetThreadId,
@@ -346,6 +350,7 @@ export default function App() {
   }, [
     currentPage,
     adminSection,
+    adminRoleSkillEntryId,
     selectedGroupName,
     exploreTargetUsername,
     directTargetThreadId,
@@ -358,6 +363,7 @@ export default function App() {
       if (!parsed.page) return;
       if (parsed.page === 'admin') {
         setAdminSection(parsed.adminSection || 'verification');
+        setAdminRoleSkillEntryId(parsed.roleSkillEntryId || null);
         setCurrentPage('admin');
         return;
       }
@@ -795,7 +801,9 @@ export default function App() {
           currentUser={session.user}
           currentUserActivity={activity}
           initialSection={adminSection}
+          initialRoleSkillEntryId={adminRoleSkillEntryId}
           onSectionChange={setAdminSection}
+          onRoleSkillEntryChange={setAdminRoleSkillEntryId}
           onExitAdmin={handleExitAdmin}
           onNotify={pushToast}
         />

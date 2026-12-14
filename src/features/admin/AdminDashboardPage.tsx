@@ -66,6 +66,10 @@ import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
 import { SystemAnnouncementsAdminWorkspace } from './SystemAnnouncementsAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
+import {
+  RoleSkillIdentityPage,
+  RoleSkillsIdentitySubmenu,
+} from './RoleSkillIdentityPage';
 import { UsersAdminWorkspace } from './UsersAdminWorkspace';
 import {
   ADMIN_STAGE_CONFIG,
@@ -113,7 +117,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   currentUser,
   currentUserActivity,
   initialSection,
+  initialRoleSkillEntryId,
   onSectionChange,
+  onRoleSkillEntryChange,
   onExitAdmin,
   onNotify,
 }) => {
@@ -124,6 +130,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const [evaluationStore, setEvaluationStore] = useState<SkillEvaluationStore>({});
   const [adminSection, setAdminSectionState] = useState<AdminSectionKey>(
     initialSection || 'verification'
+  );
+  const [selectedRoleSkillEntryId, setSelectedRoleSkillEntryId] = useState<string | null>(
+    initialRoleSkillEntryId || null
   );
   const [newFeedbackCount, setNewFeedbackCount] = useState<number>(0);
 
@@ -155,6 +164,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const setAdminSection = (next: AdminSectionKey) => {
     setAdminSectionState(next);
     onSectionChange?.(next);
+    if (next !== 'role-skills') {
+      setSelectedRoleSkillEntryId(null);
+      onRoleSkillEntryChange?.(null);
+    }
+  };
+
+  const setRoleSkillEntry = (entryId: string | null) => {
+    setSelectedRoleSkillEntryId(entryId);
+    onRoleSkillEntryChange?.(entryId);
+  };
+
+  const openRoleSkillsTable = () => {
+    setRoleSkillEntry(null);
+    setAdminSection('role-skills');
   };
 
   useEffect(() => {
@@ -162,6 +185,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
       setAdminSectionState(initialSection);
     }
   }, [initialSection, adminSection]);
+
+  useEffect(() => {
+    setSelectedRoleSkillEntryId(initialRoleSkillEntryId || null);
+  }, [initialRoleSkillEntryId]);
 
   useEffect(() => {
     const refreshBadge = () => {
@@ -629,7 +656,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => {
-              setAdminSection('role-skills');
+              openRoleSkillsTable();
               setMobileSidebarOpen(false);
             }}
             className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
@@ -641,6 +668,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             <Table2 className="h-4 w-4 shrink-0 text-brand-tertiary" />
             <span>جدول نقش-مهارت</span>
           </button>
+          {adminSection === 'role-skills' && (
+            <RoleSkillsIdentitySubmenu
+              selectedEntryId={selectedRoleSkillEntryId}
+              onSelect={(entryId) => {
+                setRoleSkillEntry(entryId);
+                setMobileSidebarOpen(false);
+              }}
+            />
+          )}
           <button
             type="button"
             onClick={() => {
@@ -924,7 +960,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                     : adminSection === 'gamification'
                     ? 'مدیریت جامع گیمیفیکیشن و موتور قوانین'
                     : adminSection === 'role-skills'
-                    ? 'جدول مرجع نقش-مهارت (دیتابیس)'
+                    ? selectedRoleSkillEntryId
+                      ? 'شناسنامه نقش‌ـ‌مهارت'
+                      : 'جدول مرجع نقش-مهارت (دیتابیس)'
                     : adminSection === 'ai-models'
                     ? 'تنظیمات مدل‌های هوش مصنوعی (گپ‌جی‌پی‌تی و OpenAI)'
                     : adminSection === 'tsms'
@@ -1120,7 +1158,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           ) : adminSection === 'gamification' ? (
             <GamificationAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'role-skills' ? (
-            <RoleSkillsAdminWorkspace onNotify={onNotify} />
+            selectedRoleSkillEntryId ? (
+              <RoleSkillIdentityPage
+                entryId={selectedRoleSkillEntryId}
+                onBack={() => setRoleSkillEntry(null)}
+              />
+            ) : (
+              <RoleSkillsAdminWorkspace
+                onNotify={onNotify}
+                onOpenEntry={(entryId) => setRoleSkillEntry(entryId)}
+              />
+            )
           ) : adminSection === 'ai-models' ? (
             <AiModelsAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'tsms' ? (

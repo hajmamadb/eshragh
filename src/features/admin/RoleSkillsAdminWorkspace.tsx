@@ -29,12 +29,14 @@ import { RoleSkillEntry } from '../../types/role';
 
 interface RoleSkillsAdminWorkspaceProps {
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
+  onOpenEntry: (entryId: string) => void;
 }
 
 type ColumnEFilter = 'all' | 'empty' | 'filled';
 
 export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> = ({
   onNotify,
+  onOpenEntry,
 }) => {
   const { entries, stats, loading, error, refresh } = useRoleSkillsCatalog();
 
@@ -479,7 +481,25 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                   return (
                     <tr
                       key={row.id}
-                      className="hover:bg-ui-subtle/60 transition-colors"
+                      tabIndex={0}
+                      aria-label={`باز کردن شناسنامه ${row.roleSkillTitle || row.role}`}
+                      onClick={(event) => {
+                        if (
+                          event.target instanceof Element &&
+                          event.target.closest('input, button, a, select, textarea')
+                        ) {
+                          return;
+                        }
+                        onOpenEntry(row.id);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          onOpenEntry(row.id);
+                        }
+                      }}
+                      className="cursor-pointer hover:bg-ui-subtle/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary transition-colors"
                     >
                       <td className="px-3 py-2 text-center text-[11px] text-status-gray tabular-nums">
                         {toPersianDigits(row.rowIndex)}

@@ -198,6 +198,7 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
 export interface ParsedAppRoute {
   page: AppPageKey | null;
   adminSection?: AdminSectionKey;
+  roleSkillEntryId?: string;
   groupName?: string;
   exploreUsername?: string;
   directThreadId?: string;
@@ -232,6 +233,20 @@ export function parseAppLocation(loc: {
       page: 'admin',
       adminSection: VALID_ADMIN_SECTIONS.has(sub) ? sub : 'verification',
     };
+  }
+
+  const roleSkillEntryPrefix = '/admin/role-skills/';
+  if (cleanPath.startsWith(roleSkillEntryPrefix)) {
+    const encodedId = cleanPath.slice(roleSkillEntryPrefix.length);
+    try {
+      return {
+        page: 'admin',
+        adminSection: 'role-skills',
+        roleSkillEntryId: decodeURIComponent(encodedId),
+      };
+    } catch {
+      return { page: 'admin', adminSection: 'role-skills' };
+    }
   }
 
   if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
@@ -293,6 +308,7 @@ export function parseAppLocation(loc: {
 export function buildAppRouteUrl(params: {
   page: AppPageKey;
   adminSection?: AdminSectionKey;
+  roleSkillEntryId?: string | null;
   groupName?: string | null;
   exploreUsername?: string | null;
   directThreadId?: string | null;
@@ -328,6 +344,9 @@ export function buildAppRouteUrl(params: {
       const sec = params.adminSection && VALID_ADMIN_SECTIONS.has(params.adminSection)
         ? params.adminSection
         : 'verification';
+      if (sec === 'role-skills' && params.roleSkillEntryId) {
+        return `/admin/role-skills/${encodeURIComponent(params.roleSkillEntryId)}`;
+      }
       return `/admin/${sec}`;
     }
     default:
