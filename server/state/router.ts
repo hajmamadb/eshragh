@@ -1,12 +1,16 @@
 import express from 'express';
-import { AccountConflict, AccountStatePatch, getCoreDatabase } from '../database/core';
+import {
+  AccountConflict,
+  AccountStatePatch,
+  EshraghCoreDatabase,
+  getCoreDatabase,
+} from '../database/core';
 import { getAuthenticatedAppPhone } from '../auth-sessions';
 
 const ALLOWED_GLOBAL_KEYS = new Set<string>(['custom_role_bank']);
 
-export function createStateRouter(): express.Router {
+export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): express.Router {
   const router = express.Router();
-  const db = getCoreDatabase();
 
   // Global state hydration: registered users directory, admin reviews, skill evaluations, custom role bank
   router.get('/global', (_req, res) => {
@@ -314,19 +318,21 @@ export function createStateRouter(): express.Router {
       return res.status(500).json({
         error: error instanceof Error ? error.message : 'خطا در بستن اعلان.',
       });
+    }
+  });
 
-      router.post('/notifications/:id/read', (req, res) => {
-        try {
-          const id = decodeURIComponent(req.params.id || '').trim();
-          const phone = getAuthenticatedAppPhone(req, db);
-          if (!phone) return res.status(401).json({ error: 'برای ثبت خواندن اعلان، دوباره وارد شوید.' });
-          const ok = db.markRenewalNotificationRead(id, phone);
-          return res.json({ ok });
-        } catch (error) {
-          return res.status(500).json({
-            error: error instanceof Error ? error.message : 'ثبت خواندن اعلان انجام نشد.',
-          });
-        }
+  router.post('/notifications/:id/read', (req, res) => {
+    try {
+      const id = decodeURIComponent(req.params.id || '').trim();
+      const phone = getAuthenticatedAppPhone(req, db);
+      if (!phone) {
+        return res.status(401).json({ error: 'برای ثبت خواندن اعلان، دوباره وارد شوید.' });
+      }
+      const ok = db.markRenewalNotificationRead(id, phone);
+      return res.json({ ok });
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : 'ثبت خواندن اعلان انجام نشد.',
       });
     }
   });
