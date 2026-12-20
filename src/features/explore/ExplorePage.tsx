@@ -37,9 +37,12 @@ import {
   writeScopedStorage,
 } from '../../lib/storage';
 import {
-  fetchPublicExploreFeedFromDb,
+  fetchPublicExploreSnapshotFromDb,
   getCachedExploreSavesByCardId,
+  getCachedExploreSnapshot,
   PublicExploreFeedEntry,
+  PublicExploreProfileEntry,
+  PublicExploreSkillEvaluation,
 } from '../../services/state-sync.service';
 import { getReferenceCatalogList } from '../../services/catalog.service';
 import { ActivityRecord, ProfileActivityCard } from '../../types/activity';
@@ -50,6 +53,25 @@ import {
   renderPlatformIcon,
 } from '../activity-registration/LinkActivityIntroSection';
 import { ActivityDetailPage } from '../my-page/ActivityDetailPage';
+import {
+  ExploreEnvironmentsTab,
+  ExploreGroupsTab,
+  ExploreProductsTab,
+  ExploreProfilesTab,
+  ExploreRoleSkillsTab,
+  ExploreSynergyTab,
+  extractEnvironmentsFromActivities,
+  extractGroupsFromExplore,
+  extractProductsFromActivities,
+  extractRoleSkillsFromActivities,
+} from './ExploreDiscoveryTabs';
+import {
+  EXPLORE_TABS_META,
+  ExploreTabId,
+  ExploreTabsBar,
+  parseExploreTabFromUrl,
+  syncExploreTabToUrl,
+} from './ExploreTabsBar';
 import { ExploreUserProfilePage } from './ExploreUserProfilePage';
 
 interface ExplorePageProps {
@@ -185,6 +207,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   onOpenDirectWithUser,
   onNotify,
 }) => {
+  const [activeTab, setActiveTab] = useState<ExploreTabId>(() => parseExploreTabFromUrl());
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<ExploreFilterId>('all');
   const [viewMode, setViewMode] = useState<'feed' | 'grid'>('feed');
@@ -192,6 +215,11 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   const [selectedProfileUsername, setSelectedProfileUsername] = useState<string | null>(
     initialProfileUsername || null
   );
+
+  const handleChangeTab = (nextTab: ExploreTabId) => {
+    setActiveTab(nextTab);
+    syncExploreTabToUrl(nextTab);
+  };
 
   useEffect(() => {
     setSelectedProfileUsername(initialProfileUsername || null);
@@ -249,16 +277,28 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     loadInteractionsForAccount(accountScopeKey)
   );
   const [dbCommunityEntries, setDbCommunityEntries] = useState<PublicExploreFeedEntry[]>([]);
+  const [dbProfiles, setDbProfiles] = useState<PublicExploreProfileEntry[]>(
+    () => getCachedExploreSnapshot().profiles
+  );
+  const [dbReviewStatuses, setDbReviewStatuses] = useState<Record<string, string>>(
+    () => getCachedExploreSnapshot().reviewStatuses
+  );
+  const [dbSkillEvaluations, setDbSkillEvaluations] = useState<
+    Record<string, PublicExploreSkillEvaluation>
+  >(() => getCachedExploreSnapshot().skillEvaluations);
   const [savesByCardId, setSavesByCardId] = useState<Record<string, string[]>>(() =>
     getCachedExploreSavesByCardId()
   );
 
   useEffect(() => {
     let active = true;
-    void fetchPublicExploreFeedFromDb().then((entries) => {
+    void fetchPublicExploreSnapshotFromDb().then((snap) => {
       if (active) {
-        setDbCommunityEntries(entries);
-        setSavesByCardId(getCachedExploreSavesByCardId());
+        setDbCommunityEntries(snap.entries);
+        setDbProfiles(snap.profiles);
+        setDbReviewStatuses(snap.reviewStatuses);
+        setDbSkillEvaluations(snap.skillEvaluations);
+        setSavesByCardId(snap.savesByCardId);
       }
     });
     return () => {
@@ -585,10 +625,104 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     );
   }
 
+  const discoveredProducts = useMemo(
+    () => extractProductsFromActivities(allItems),
+    [allItems]
+  );
+
+  const discoveredEnvironments = useMemo(
+    () => extractEnvironmentsFromActivities(allItems, dbReviewStatuses),
+    [allItems, dbReviewStatuses]
+  );
+
+  const discoveredRoleSkills = useMemo(
+    () => extractRoleSkillsFromActivities(allItems, dbReviewStatuses, dbSkillEvaluations),
+    [allItems, dbReviewStatuses, dbSkillEvaluations]
+  );
+
+  const discoveredGroups = useMemo(
+    () => extractGroupsFromExplore(dbProfiles, allItems),
+    [dbProfiles, allItems]
+  );
+
+  const synergyCount = useMemo(
+    () =>
+      allItems.filter((item) => {
+        const pTypes = item.card.participationTypes || [];
+        return (
+          pTypes.includes('group_member') ||
+          pTypes.includes('group_leader') ||
+          pTypes.includes('project_based') ||
+          pTypes.includes('volunteer') ||
+          item.synergyRequesters.length > 0 ||
+          Boolean(item.card.detectedSkills?.length)
+        );
+      }).length,
+    [allItems]
+  );
+
+  const tabCounts = useMemo<Record<ExploreTabId, number>>(
+    () => ({
+      activities: allItems.length,
+      profiles: dbProfiles.length,
+      products: discoveredProducts.length,
+      environments: discoveredEnvironments.filter((e) => e.verified).length || discoveredEnvironments.length,
+      'role-skills': discoveredRoleSkills.length,
+      groups: discoveredGroups.length,
+      synergy: synergyCount,
+    }),
+    [
+      allItems.length,
+      dbProfiles.length,
+      discoveredProducts.length,
+      discoveredEnvironments,
+      discoveredRoleSkills.length,
+      discoveredGroups.length,
+      synergyCount,
+    ]
+  );
+
+  const activeTabMeta = useMemo(
+    () => EXPLORE_TABS_META.find((t) => t.id === activeTab) || EXPLORE_TABS_META[0],
+    [activeTab]
+  );
+
+  const handleOpenProfileByUsername = (username: string) => {
+    const clean = username.trim().toLowerCase();
+    const hasActivities = allItems.some(
+      (item) => item.ownerUsername.trim().toLowerCase() === clean
+    );
+    const isCurrentUser = allItems.some(
+      (item) => item.isOwnActivity && item.ownerUsername.trim().toLowerCase() === clean
+    );
+    if (isCurrentUser && onOpenMyPage) {
+      onOpenMyPage();
+      return;
+    }
+    if (!hasActivities) {
+      onNotify(
+        'info',
+        'این کاربر هنوز فعالیت منتشرشده‌ای ندارد',
+        'می‌توانید از طریق دکمه پیام دایرکت با او گفتگو و هم‌افزایی کنید.'
+      );
+      return;
+    }
+    setSelectedItemId(null);
+    setSelectedProfileUsername(username);
+    onSelectedProfileChange?.(username);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div className="space-y-4">
-      {/* Search Bar & Interactive Category Filters */}
+      {/* Primary 7 Discovery Tabs + Search Bar */}
       <section aria-label="جستجو در اکسپلور فعالیت‌ها" className="space-y-2.5">
+        <ExploreTabsBar
+          activeTab={activeTab}
+          counts={tabCounts}
+          onChangeTab={handleChangeTab}
+        />
+
         <div className="relative flex items-center">
           <Search
             className="pointer-events-none absolute start-3.5 h-4 w-4 text-status-gray"
@@ -598,7 +732,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="جستجو در نام، شهر، مهارت، تیتر یا لینک..."
+            placeholder={activeTabMeta.searchPlaceholder}
             aria-label="جستجو در کارت‌های فعالیت کاربران"
             className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-10 text-xs font-medium text-brand-text placeholder:text-status-gray/70"
           />
@@ -614,89 +748,164 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           )}
         </div>
 
-        {/* Horizontal Interactive Category Filters */}
-        <div
-          role="tablist"
-          aria-label="فیلتر انواع کارت‌های فعالیت"
-          className="flex items-center gap-1.5 overflow-x-auto pb-1"
-        >
-          {EXPLORE_FILTERS.map((filter) => {
-            const isActive = activeFilter === filter.id;
-            const savedCount = filter.id === 'saved' ? interactions.savedItemIds.length : 0;
-            return (
-              <button
-                key={filter.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveFilter(filter.id)}
-                className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 text-xs transition-colors duration-200 ${
-                  isActive
-                    ? 'border-brand-primary bg-brand-primary font-bold text-brand-surface'
-                    : 'border-ui-border bg-brand-surface font-medium text-brand-text hover:border-ui-border-strong'
-                }`}
-              >
-                {filter.id === 'saved' && <Bookmark className="h-3.5 w-3.5 shrink-0" />}
-                <span>{filter.label}</span>
-                {filter.id === 'saved' && savedCount > 0 && (
-                  <span className="tabular-nums opacity-85">({toPersianDigits(savedCount)})</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Results Summary + Verified Filter + Feed/Grid Switcher */}
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <div className="text-xs font-medium text-status-gray tabular-nums">
-            <strong className="font-bold text-brand-primary">
-              {toPersianDigits(filteredItems.length)}
-            </strong>{' '}
-            کارت فعالیت کاربران
-          </div>
-
-          <div className="flex items-center gap-1.5">
-
+        {activeTab === 'activities' && (
+          <>
+            {/* Horizontal Interactive Category Filters */}
             <div
-              className="inline-flex items-center rounded-[10px] border border-ui-border bg-brand-surface p-0.5"
-              role="group"
-              aria-label="نحوه نمایش کارت‌ها"
+              role="tablist"
+              aria-label="فیلتر انواع کارت‌های فعالیت"
+              className="flex items-center gap-1.5 overflow-x-auto pb-1"
             >
-              <button
-                type="button"
-                onClick={() => setViewMode('feed')}
-                aria-pressed={viewMode === 'feed'}
-                aria-label="نمای پوشه‌ای کارتی"
-                title="نمای پوشه‌ای کارتی"
-                className={`flex h-9 w-9 items-center justify-center rounded-[8px] transition-colors duration-200 ${
-                  viewMode === 'feed'
-                    ? 'bg-ui-primary-soft text-brand-primary'
-                    : 'text-status-gray hover:text-brand-primary'
-                }`}
-              >
-                <List className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('grid')}
-                aria-pressed={viewMode === 'grid'}
-                aria-label="نمای شبکه‌ای اکسپلور"
-                title="نمای شبکه‌ای اکسپلور"
-                className={`flex h-9 w-9 items-center justify-center rounded-[8px] transition-colors duration-200 ${
-                  viewMode === 'grid'
-                    ? 'bg-ui-primary-soft text-brand-primary'
-                    : 'text-status-gray hover:text-brand-primary'
-                }`}
-              >
-                <LayoutGrid className="h-4 w-4" />
-              </button>
+              {EXPLORE_FILTERS.map((filter) => {
+                const isActive = activeFilter === filter.id;
+                const savedCount = filter.id === 'saved' ? interactions.savedItemIds.length : 0;
+                return (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveFilter(filter.id)}
+                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 text-xs transition-colors duration-200 ${
+                      isActive
+                        ? 'border-brand-primary bg-brand-primary font-bold text-brand-surface'
+                        : 'border-ui-border bg-brand-surface font-medium text-brand-text hover:border-ui-border-strong'
+                    }`}
+                  >
+                    {filter.id === 'saved' && <Bookmark className="h-3.5 w-3.5 shrink-0" />}
+                    <span>{filter.label}</span>
+                    {filter.id === 'saved' && savedCount > 0 && (
+                      <span className="tabular-nums opacity-85">({toPersianDigits(savedCount)})</span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          </div>
-        </div>
+
+            {/* Results Summary + Verified Filter + Feed/Grid Switcher */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="text-xs font-medium text-status-gray tabular-nums">
+                <strong className="font-bold text-brand-primary">
+                  {toPersianDigits(filteredItems.length)}
+                </strong>{' '}
+                کارت فعالیت کاربران
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <div
+                  className="inline-flex items-center rounded-[10px] border border-ui-border bg-brand-surface p-0.5"
+                  role="group"
+                  aria-label="نحوه نمایش کارت‌ها"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('feed')}
+                    aria-pressed={viewMode === 'feed'}
+                    aria-label="نمای پوشه‌ای کارتی"
+                    title="نمای پوشه‌ای کارتی"
+                    className={`flex h-9 w-9 items-center justify-center rounded-[8px] transition-colors duration-200 ${
+                      viewMode === 'feed'
+                        ? 'bg-ui-primary-soft text-brand-primary'
+                        : 'text-status-gray hover:text-brand-primary'
+                    }`}
+                  >
+                    <List className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('grid')}
+                    aria-pressed={viewMode === 'grid'}
+                    aria-label="نمای شبکه‌ای اکسپلور"
+                    title="نمای شبکه‌ای اکسپلور"
+                    className={`flex h-9 w-9 items-center justify-center rounded-[8px] transition-colors duration-200 ${
+                      viewMode === 'grid'
+                        ? 'bg-ui-primary-soft text-brand-primary'
+                        : 'text-status-gray hover:text-brand-primary'
+                    }`}
+                  >
+                    <LayoutGrid className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
       </section>
 
-      {/* Empty State */}
-      {filteredItems.length === 0 ? (
+      {/* Specialized Discovery Tabs (Tabs 2..7) */}
+      {activeTab === 'profiles' && (
+        <ExploreProfilesTab
+          profiles={dbProfiles}
+          searchQuery={searchQuery}
+          followedUsernames={interactions.followedUsernames}
+          skillEvaluations={dbSkillEvaluations}
+          onToggleFollow={toggleFollow}
+          onOpenProfile={handleOpenProfileByUsername}
+          onOpenDirect={onOpenDirectWithUser}
+        />
+      )}
+
+      {activeTab === 'products' && (
+        <ExploreProductsTab
+          products={discoveredProducts}
+          searchQuery={searchQuery}
+          onOpenActivity={handleOpenActivityDetail}
+          onOpenProfile={handleOpenProfileByUsername}
+          onOpenLightbox={(img) => setLightboxImage(img)}
+          onOpenDirect={onOpenDirectWithUser}
+        />
+      )}
+
+      {activeTab === 'environments' && (
+        <ExploreEnvironmentsTab
+          environments={discoveredEnvironments}
+          searchQuery={searchQuery}
+          onOpenActivity={handleOpenActivityDetail}
+          onOpenProfile={handleOpenProfileByUsername}
+          onOpenDirect={onOpenDirectWithUser}
+        />
+      )}
+
+      {activeTab === 'role-skills' && (
+        <ExploreRoleSkillsTab
+          roleSkills={discoveredRoleSkills}
+          searchQuery={searchQuery}
+          onOpenActivity={handleOpenActivityDetail}
+          onOpenProfile={handleOpenProfileByUsername}
+          onOpenDirect={onOpenDirectWithUser}
+        />
+      )}
+
+      {activeTab === 'groups' && (
+        <ExploreGroupsTab
+          groups={discoveredGroups}
+          searchQuery={searchQuery}
+          onOpenGroup={onOpenGroupProfile}
+          onOpenProfile={handleOpenProfileByUsername}
+        />
+      )}
+
+      {activeTab === 'synergy' && (
+        <ExploreSynergyTab
+          items={allItems}
+          searchQuery={searchQuery}
+          collaboratedCardIds={interactions.collaboratedCardIds}
+          onOpenActivity={handleOpenActivityDetail}
+          onOpenProfile={handleOpenProfileByUsername}
+          onQuickCollaborate={(cardId, cardTitle, ownerName) =>
+            handleSubmitCollaboration({
+              cardId,
+              cardTitle,
+              types: ['هم‌افزایی و همکاری مشترک'],
+              note: `اعلام آمادگی برای همکاری و هم‌افزایی با ${ownerName}`,
+            })
+          }
+          onOpenDirect={onOpenDirectWithUser}
+        />
+      )}
+
+      {/* Tab 1: Ongoing Activities Feed / Grid */}
+      {activeTab === 'activities' && (filteredItems.length === 0 ? (
         <section className="rounded-[16px] border border-dashed border-ui-border-strong bg-brand-surface p-6 text-center space-y-2.5">
           <Search className="mx-auto h-7 w-7 text-brand-tertiary" />
           <div className="text-sm font-bold text-brand-primary">
@@ -1259,7 +1468,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
             );
           })}
         </section>
-      )}
+      ))}
 
       {/* =====================================================================
           CENTERED MODAL: COMMENTS (نظردهی)

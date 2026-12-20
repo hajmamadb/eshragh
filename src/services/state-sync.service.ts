@@ -596,27 +596,115 @@ export interface PublicExploreFeedEntry {
   profileCards: ActivityRecord['profileCards'];
 }
 
+export interface PublicExploreProfileEntry {
+  userId: string;
+  fullName: string;
+  username: string;
+  initials: string;
+  province: string;
+  bio: string;
+  identityVerified: boolean;
+  groups: string[];
+  followersCount: number;
+  avatarDataUrl: string | null;
+  activitiesCount: number;
+  verifiedEnvironmentsCount: number;
+  roles: string[];
+  skills: string[];
+}
+
+export interface PublicExploreSkillEvaluation {
+  itemId: string;
+  cardId: string;
+  userId: string;
+  skillName: string;
+  activityTitle: string;
+  grade: 'A' | 'B' | 'C' | 'D' | string;
+  scorePercent: number | null;
+  evaluatorNote?: string;
+  validityDays?: number;
+  expiresAt?: string;
+  status?: string;
+}
+
+export interface PublicExploreSnapshot {
+  entries: PublicExploreFeedEntry[];
+  profiles: PublicExploreProfileEntry[];
+  savesByCardId: Record<string, string[]>;
+  reviewStatuses: Record<string, string>;
+  skillEvaluations: Record<string, PublicExploreSkillEvaluation>;
+}
+
 let cachedExploreSavesByCardId: Record<string, string[]> = {};
+let cachedExploreProfiles: PublicExploreProfileEntry[] = [];
+let cachedExploreReviewStatuses: Record<string, string> = {};
+let cachedExploreSkillEvaluations: Record<string, PublicExploreSkillEvaluation> = {};
 
 export function getCachedExploreSavesByCardId(): Record<string, string[]> {
   return cachedExploreSavesByCardId;
 }
 
-export async function fetchPublicExploreFeedFromDb(): Promise<PublicExploreFeedEntry[]> {
+export function getCachedExploreSnapshot(): Omit<PublicExploreSnapshot, 'entries'> {
+  return {
+    profiles: cachedExploreProfiles,
+    savesByCardId: cachedExploreSavesByCardId,
+    reviewStatuses: cachedExploreReviewStatuses,
+    skillEvaluations: cachedExploreSkillEvaluations,
+  };
+}
+
+export async function fetchPublicExploreSnapshotFromDb(): Promise<PublicExploreSnapshot> {
   try {
     const response = await fetch('/api/state/explore-feed', { cache: 'no-store' });
-    if (!response.ok) return [];
+    if (!response.ok) {
+      return {
+        entries: [],
+        profiles: cachedExploreProfiles,
+        savesByCardId: cachedExploreSavesByCardId,
+        reviewStatuses: cachedExploreReviewStatuses,
+        skillEvaluations: cachedExploreSkillEvaluations,
+      };
+    }
     const data = (await response.json()) as {
       entries?: PublicExploreFeedEntry[];
+      profiles?: PublicExploreProfileEntry[];
       savesByCardId?: Record<string, string[]>;
+      reviewStatuses?: Record<string, string>;
+      skillEvaluations?: Record<string, PublicExploreSkillEvaluation>;
     };
     if (data.savesByCardId && typeof data.savesByCardId === 'object') {
       cachedExploreSavesByCardId = data.savesByCardId;
     }
-    return Array.isArray(data.entries) ? data.entries : [];
+    if (Array.isArray(data.profiles)) {
+      cachedExploreProfiles = data.profiles;
+    }
+    if (data.reviewStatuses && typeof data.reviewStatuses === 'object') {
+      cachedExploreReviewStatuses = data.reviewStatuses;
+    }
+    if (data.skillEvaluations && typeof data.skillEvaluations === 'object') {
+      cachedExploreSkillEvaluations = data.skillEvaluations;
+    }
+    return {
+      entries: Array.isArray(data.entries) ? data.entries : [],
+      profiles: cachedExploreProfiles,
+      savesByCardId: cachedExploreSavesByCardId,
+      reviewStatuses: cachedExploreReviewStatuses,
+      skillEvaluations: cachedExploreSkillEvaluations,
+    };
   } catch {
-    return [];
+    return {
+      entries: [],
+      profiles: cachedExploreProfiles,
+      savesByCardId: cachedExploreSavesByCardId,
+      reviewStatuses: cachedExploreReviewStatuses,
+      skillEvaluations: cachedExploreSkillEvaluations,
+    };
   }
+}
+
+export async function fetchPublicExploreFeedFromDb(): Promise<PublicExploreFeedEntry[]> {
+  const snap = await fetchPublicExploreSnapshotFromDb();
+  return snap.entries;
 }
 
 export interface AdminUserDirectoryEntry {

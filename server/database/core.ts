@@ -4295,6 +4295,135 @@ export class EshraghCoreDatabase {
     return feed;
   }
 
+  public listPublicExploreProfiles(): Array<{
+    userId: string;
+    fullName: string;
+    username: string;
+    initials: string;
+    province: string;
+    bio: string;
+    identityVerified: boolean;
+    groups: string[];
+    followersCount: number;
+    avatarDataUrl: string | null;
+    activitiesCount: number;
+    verifiedEnvironmentsCount: number;
+    roles: string[];
+    skills: string[];
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT account_scope_key, user_id, phone, profile_json, activity_json, social_profile_json
+         FROM user_accounts_state
+         ORDER BY updated_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const reviews = this.getAdminReviews() as Record<string, { status: string }>;
+    const seenUserIds = new Set<string>();
+    const profiles: Array<{
+      userId: string;
+      fullName: string;
+      username: string;
+      initials: string;
+      province: string;
+      bio: string;
+      identityVerified: boolean;
+      groups: string[];
+      followersCount: number;
+      avatarDataUrl: string | null;
+      activitiesCount: number;
+      verifiedEnvironmentsCount: number;
+      roles: string[];
+      skills: string[];
+    }> = [];
+
+    for (const r of rows) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(r.profile_json) || {};
+      const activity = this.safeJsonParse<Record<string, unknown>>(r.activity_json) || {};
+      const social = this.safeJsonParse<Record<string, unknown>>(r.social_profile_json) || {};
+
+      const userId = String(profile.id || r.user_id || r.account_scope_key || '').trim();
+      if (!userId || seenUserIds.has(userId)) continue;
+      seenUserIds.add(userId);
+
+      const firstName = String(profile.firstName || '').trim();
+      const lastName = String(profile.lastName || '').trim();
+      const fullName = `${firstName} ${lastName}`.trim() || 'کنشگر اشراق';
+      const initials = `${firstName[0] || ''}${lastName[0] || ''}`.trim() || 'ا';
+      const phoneStr = String(profile.phone || r.phone || '');
+      const fallbackSuffix = phoneStr.slice(-4) || userId.slice(-4) || '1404';
+      const username = String(social.username || '').trim() || `eshragh_${fallbackSuffix}`;
+      const province = String(profile.province || '').trim() || 'ثبت نشده';
+      const bio = String(social.bio || '').trim();
+      const groups = Array.isArray(social.groups)
+        ? social.groups.filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+        : [];
+      const followersCount =
+        typeof social.followersCount === 'number' && Number.isFinite(social.followersCount)
+          ? Math.max(0, Math.round(social.followersCount))
+          : 0;
+      const avatarDataUrl =
+        typeof social.avatarDataUrl === 'string' && social.avatarDataUrl.startsWith('data:image/')
+          ? social.avatarDataUrl
+          : null;
+
+      const cards = Array.isArray(activity.profileCards)
+        ? (activity.profileCards as Array<Record<string, unknown>>)
+        : [];
+      const roleSet = new Set<string>();
+      const skillSet = new Set<string>();
+      const envSet = new Set<string>();
+
+      for (const card of cards) {
+        if (typeof card.detectedRole === 'string' && card.detectedRole.trim()) {
+          roleSet.add(card.detectedRole.trim());
+        }
+        if (Array.isArray(card.detectedRoles)) {
+          for (const role of card.detectedRoles) {
+            if (typeof role === 'string' && role.trim()) roleSet.add(role.trim());
+          }
+        }
+        if (Array.isArray(card.detectedSkills)) {
+          for (const skill of card.detectedSkills) {
+            if (typeof skill === 'string' && skill.trim()) skillSet.add(skill.trim());
+          }
+        }
+        if (Array.isArray(card.environments)) {
+          for (const env of card.environments as Array<Record<string, unknown>>) {
+            const envId = String(env.id || env.url || env.title || '');
+            const reviewKey = `live-env-${userId}-${card.id}-${env.id}`;
+            const isVerified =
+              env.verificationStatus === 'verified' ||
+              reviews[reviewKey]?.status === 'verified';
+            if (isVerified && envId) envSet.add(envId);
+          }
+        }
+      }
+
+      profiles.push({
+        userId,
+        fullName,
+        username,
+        initials,
+        province,
+        bio,
+        identityVerified:
+          (reviews['live-identity-' + userId]?.status ??
+            (profile.shahkarVerified ? 'verified' : 'pending')) === 'verified',
+        groups,
+        followersCount,
+        avatarDataUrl,
+        activitiesCount: cards.length,
+        verifiedEnvironmentsCount: envSet.size,
+        roles: Array.from(roleSet),
+        skills: Array.from(skillSet),
+      });
+    }
+
+    return profiles;
+  }
+
   public getExploreSavesByCardId(): Record<string, string[]> {
     const rows = this.db
       .prepare(

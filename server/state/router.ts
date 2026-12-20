@@ -374,10 +374,22 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
   router.get('/explore-feed', (_req, res) => {
     try {
       const entries = db.listPublicExploreFeed();
+      const profiles = db.listPublicExploreProfiles();
       const savesByCardId = db.getExploreSavesByCardId();
+      const rawReviews = db.getAdminReviews() as Record<string, { status?: string }>;
+      const reviewStatuses: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rawReviews || {})) {
+        if (v && typeof v.status === 'string') {
+          reviewStatuses[k] = v.status;
+        }
+      }
+      const skillEvaluations = db.getSkillEvaluations();
       return res.json({
         entries,
+        profiles,
         savesByCardId,
+        reviewStatuses,
+        skillEvaluations,
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
