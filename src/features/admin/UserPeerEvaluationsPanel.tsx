@@ -1,21 +1,55 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  CheckCircle2,
+  Clock,
   Download,
+  ExternalLink,
   Globe2,
   Package,
   RefreshCw,
   Search,
-  User,
+  Users,
 } from 'lucide-react';
 import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
+import { ExploreActivityItem } from '../../data/explore-activities';
 import { toPersianDigits } from '../../lib/normalization';
-import { ExplorePeerEvaluationRecord } from '../../services/state-sync.service';
+import {
+  ExplorePeerEvaluationRecord,
+  fetchPublicExploreSnapshotFromDb,
+  PublicExploreSnapshot,
+} from '../../services/state-sync.service';
+import {
+  extractEnvironmentsFromActivities,
+  extractProductsFromActivities,
+} from '../explore/ExploreDiscoveryTabs';
+import {
+  ExploreItemEvaluationAccordion,
+  ExploreItemEvaluationTrigger,
+} from '../explore/ExploreItemEvaluationAccordion';
 
 interface UserPeerEvaluationsPanelProps {
+  reviewerName: string;
+  onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
+  onEvaluatedCountChange?: (evaluatedCount: number, totalCount: number) => void;
+}
+
+type EntityTypeFilter = 'all' | 'user' | 'activity' | 'product' | 'environment';
+type EvalStatusFilter = 'all' | 'evaluated' | 'pending';
+
+interface UnifiedEvaluableEntity {
+  key: string;
+  targetType: 'user' | 'activity' | 'product' | 'environment';
+  targetId: string;
+  title: string;
+  subtitle: string;
+  ownerName: string;
+  ownerUsername: string;
+  activityItemId?: string;
+  externalUrl?: string;
+  metaBadges: string[];
   evaluations: ExplorePeerEvaluationRecord[];
-  loading: boolean;
-  onRefresh: () => void;
+  avgScore: number | null;
 }
 
 function getTierMeta(totalScore: number) {
@@ -31,102 +65,285 @@ function getTierMeta(totalScore: number) {
   return { label: 'نیازمند ارتقا', badge: 'border-rose-200 bg-rose-50 text-rose-700' };
 }
 
-function formatDateFa(iso?: string): string {
-  if (!iso) return '—';
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '—';
-    return new Intl.DateTimeFormat('fa-IR', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(d);
-  } catch {
-    return '—';
-  }
-}
-
 export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> = ({
-  evaluations,
-  loading,
-  onRefresh,
+  reviewerName,
+  onNotify,
+  onEvaluatedCountChange,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<'all' | 'product' | 'environment' | 'activity'>('all');
+  const [snapshot, setSnapshot] = useState<PublicExploreSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [typeFilter, setTypeFilter] = useState<EntityTypeFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<EvalStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [openKey, setOpenKey] = useState<string | null>(null);
 
-  const counts = useMemo(
-    () => ({
-      all: evaluations.length,
-      product: evaluations.filter((e) => e.targetType === 'product').length,
-      environment: evaluations.filter((e) => e.targetType === 'environment').length,
-      activity: evaluations.filter((e) => e.targetType === 'activity').length,
-    }),
-    [evaluations]
-  );
+  const loadSnapshot = async () => {
+    setLoading(true);
+    try {
+      const snap = await fetchPublicExploreSnapshotFromDb();
+      setSnapshot(snap);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSnapshot();
+  }, []);
+
+  const unifiedEntities = useMemo<UnifiedEvaluableEntity[]>(() => {
+    if (!snapshot) return [];
+    const peerMap = snapshot.peerEvaluations || {};
+    const list: UnifiedEvaluableEntity[] = [];
+
+    const makeAvg = (evals: ExplorePeerEvaluationRecord[]) =>
+      evals.length > 0
+        ? Math.round(evals.reduce((s, e) => s + e.totalScore, 0) / evals.length)
+        : null;
+
+    // 1. Users / Activists (افراد)
+    for (const prof of snapshot.profiles || []) {
+      const targetId = prof.userId;
+      const key = `user:${targetId}`;
+      const evals = peerMap[key] || [];
+      list.push({
+        key,
+        targetType: 'user',
+        targetId,
+        title: prof.fullName,
+        subtitle: prof.bio || `${prof.province} · @${prof.username}`,
+        ownerName: prof.fullName,
+        ownerUsername: prof.username,
+        metaBadges: [
+          prof.province,
+          `${toPersianDigits(prof.activitiesCount)} فعالیت`,
+          `${toPersianDigits(prof.verifiedEnvironmentsCount)} محیط احرازشده`,
+        ].filter(Boolean),
+        evaluations: evals,
+        avgScore: makeAvg(evals),
+      });
+    }
+
+    // Build ExploreActivityItem list to reuse exact product & environment extractors
+    const activityItems: ExploreActivityItem[] = [];
+    for (const entry of snapshot.entries || []) {
+      for (const card of entry.profileCards || []) {
+        if (!card?.id) continue;
+        const itemId = `db-${entry.userId}-${card.id}`;
+        activityItems.push({
+          id: itemId,
+          ownerFullName: entry.fullName,
+          ownerIdentityVerified: entry.identityVerified,
+          ownerUsername: entry.username,
+          ownerInitials: entry.initials,
+          ownerProvince: entry.province,
+          ownerCity: entry.province,
+          ownerGroup: entry.groups?.[0] || 'کنشگر مستقل',
+          followersCount: entry.followersCount,
+          filterGroups: [],
+          synergyRequesters: [],
+          initialComments: [],
+          initialRating: 0,
+          initialRatingsCount: 0,
+          card,
+        });
+
+        // 2. Activities (فعالیت‌ها)
+        const actKey = `activity:${card.id}`;
+        const actEvals = peerMap[actKey] || [];
+        list.push({
+          key: actKey,
+          targetType: 'activity',
+          targetId: card.id,
+          title: card.title,
+          subtitle: card.summary || card.roleHint || '',
+          ownerName: entry.fullName,
+          ownerUsername: entry.username,
+          activityItemId: card.id,
+          metaBadges: [
+            card.detectedRole || 'کنشگر',
+            `${toPersianDigits((card.environments || []).length)} محیط`,
+            `${toPersianDigits((card.detectedSkills || []).length)} مهارت`,
+          ].filter(Boolean),
+          evaluations: actEvals,
+          avgScore: makeAvg(actEvals),
+        });
+      }
+    }
+
+    // 3. Products & Outputs (محصولات و تولیدات)
+    const products = extractProductsFromActivities(activityItems);
+    for (const prod of products) {
+      const key = `product:${prod.id}`;
+      const evals = peerMap[key] || [];
+      list.push({
+        key,
+        targetType: 'product',
+        targetId: prod.id,
+        title: prod.title,
+        subtitle: prod.description || prod.activityTitle,
+        ownerName: prod.ownerFullName,
+        ownerUsername: prod.ownerUsername,
+        activityItemId: prod.activityItemId,
+        externalUrl: prod.url,
+        metaBadges: [prod.kindLabel, prod.sourceLabel].filter(Boolean),
+        evaluations: evals,
+        avgScore: makeAvg(evals),
+      });
+    }
+
+    // 4. Environments (محیط‌ها)
+    const environments = extractEnvironmentsFromActivities(
+      activityItems,
+      snapshot.reviewStatuses || {}
+    );
+    for (const env of environments) {
+      const key = `environment:${env.id}`;
+      const evals = peerMap[key] || [];
+      list.push({
+        key,
+        targetType: 'environment',
+        targetId: env.id,
+        title: env.title,
+        subtitle: `${env.platformLabel} · ${env.handleOrDomain || env.activityTitle}`,
+        ownerName: env.ownerFullName,
+        ownerUsername: env.ownerUsername,
+        activityItemId: env.activityItemId,
+        externalUrl: env.url,
+        metaBadges: [
+          env.platformLabel,
+          env.verified ? 'احرازشده' : 'در نوبت احراز',
+        ],
+        evaluations: evals,
+        avgScore: makeAvg(evals),
+      });
+    }
+
+    // Sort: evaluated items first (newest/highest), then pending items
+    return list.sort(
+      (a, b) =>
+        Number(b.evaluations.length > 0) - Number(a.evaluations.length > 0) ||
+        b.evaluations.length - a.evaluations.length
+    );
+  }, [snapshot]);
+
+  const counts = useMemo(() => {
+    const byType = {
+      all: unifiedEntities.length,
+      user: 0,
+      activity: 0,
+      product: 0,
+      environment: 0,
+      evaluated: 0,
+      pending: 0,
+    };
+    for (const item of unifiedEntities) {
+      byType[item.targetType] += 1;
+      if (item.evaluations.length > 0) byType.evaluated += 1;
+      else byType.pending += 1;
+    }
+    return byType;
+  }, [unifiedEntities]);
+
+  useEffect(() => {
+    onEvaluatedCountChange?.(counts.evaluated, counts.all);
+  }, [counts.evaluated, counts.all, onEvaluatedCountChange]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return evaluations.filter((ev) => {
-      if (typeFilter !== 'all' && ev.targetType !== typeFilter) return false;
+    return unifiedEntities.filter((item) => {
+      if (typeFilter !== 'all' && item.targetType !== typeFilter) return false;
+      if (statusFilter === 'evaluated' && item.evaluations.length === 0) return false;
+      if (statusFilter === 'pending' && item.evaluations.length > 0) return false;
       if (!q) return true;
       return [
-        ev.targetTitle,
-        ev.evaluatorName,
-        ev.evaluatorUsername,
-        ev.ownerUsername,
-        ev.note,
+        item.title,
+        item.subtitle,
+        item.ownerName,
+        item.ownerUsername,
+        ...item.metaBadges,
+        ...item.evaluations.map((e) => `${e.evaluatorName} ${e.note}`),
       ]
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-  }, [evaluations, typeFilter, searchQuery]);
+  }, [unifiedEntities, typeFilter, statusFilter, searchQuery]);
+
+  const handleEvaluationsUpdated = (
+    targetKey: string,
+    updatedList: ExplorePeerEvaluationRecord[]
+  ) => {
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            peerEvaluations: {
+              ...(prev.peerEvaluations || {}),
+              [targetKey]: updatedList,
+            },
+          }
+        : prev
+    );
+  };
 
   const handleExportCsv = () => {
     const header = [
       'نوع مورد',
-      'عنوان مورد ارزیابی‌شده',
-      'نام کاربری مالک',
-      'نام ارزیاب',
-      'نام کاربری ارزیاب',
-      'امتیاز کل (از ۱۰۰)',
-      'کمیت (از ۲۵)',
-      'کیفیت (از ۲۵)',
-      'محتوا (از ۲۵)',
-      'محیط (از ۲۵)',
-      'توضیحات ارزیاب',
-      'تاریخ ثبت/بروزرسانی',
+      'عنوان',
+      'صاحب اثر / کنشگر',
+      'نام کاربری',
+      'تعداد ارزیابی',
+      'میانگین امتیاز (از ۱۰۰)',
+      'آخرین ارزیاب',
+      'آخرین توضیحات',
     ];
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const typeLabel = (t: string) =>
-      t === 'product' ? 'محصول' : t === 'environment' ? 'محیط' : 'فعالیت';
-    const rows = filtered.map((ev) => [
-      typeLabel(ev.targetType),
-      ev.targetTitle,
-      ev.ownerUsername,
-      ev.evaluatorName,
-      ev.evaluatorUsername,
-      ev.totalScore,
-      ev.scores.quantity,
-      ev.scores.quality,
-      ev.scores.content,
-      ev.scores.environment,
-      ev.note,
-      ev.updatedAt,
+    const typeFa = (t: string) =>
+      t === 'user'
+        ? 'فرد / کنشگر'
+        : t === 'activity'
+        ? 'فعالیت'
+        : t === 'product'
+        ? 'محصول / اثر'
+        : 'محیط فعالیت';
+    const rows = filtered.map((item) => [
+      typeFa(item.targetType),
+      item.title,
+      item.ownerName,
+      item.ownerUsername,
+      item.evaluations.length,
+      item.avgScore ?? '',
+      item.evaluations[0]?.evaluatorName ?? '',
+      item.evaluations[0]?.note ?? '',
     ]);
     const csv = '\uFEFF' + [header, ...rows].map((r) => r.map(esc).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `eshragh-user-evaluations-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `eshragh-all-evaluations-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const renderTypeBadge = (t: ExplorePeerEvaluationRecord['targetType']) => {
+  const renderTypeBadge = (t: UnifiedEvaluableEntity['targetType']) => {
+    if (t === 'user') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-purple-50 px-2.5 py-0.5 text-[11px] font-bold text-purple-700">
+          <Users className="h-3 w-3" />
+          فرد / کنشگر
+        </span>
+      );
+    }
+    if (t === 'activity') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+          <Activity className="h-3 w-3" />
+          فعالیت
+        </span>
+      );
+    }
     if (t === 'product') {
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
@@ -135,35 +352,36 @@ export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> =
         </span>
       );
     }
-    if (t === 'environment') {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-700">
-          <Globe2 className="h-3 w-3" />
-          محیط فعالیت
-        </span>
-      );
-    }
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-        <Activity className="h-3 w-3" />
-        کارت فعالیت
+      <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-700">
+        <Globe2 className="h-3 w-3" />
+        محیط فعالیت
       </span>
     );
   };
 
+  const adminEvaluator = useMemo(
+    () => ({
+      scopeKey: `admin:${reviewerName || 'مدیر سامانه'}`,
+      fullName: reviewerName || 'مدیر سامانه',
+      username: 'admin',
+    }),
+    [reviewerName]
+  );
+
   return (
-    <div className="space-y-4" data-eshragh-section="admin-user-peer-evaluations">
-      {/* Toolbar */}
+    <div className="space-y-4" data-eshragh-section="admin-all-entities-evaluation">
+      {/* Summary & Filters Toolbar */}
       <section className="rounded-[14px] border border-ui-border bg-brand-surface p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <AssessmentIcon className="h-5 w-5 text-brand-primary" />
             <div>
               <h3 className="text-sm font-bold text-brand-primary">
-                ارزیابی‌های ۴ مولفه‌ای ثبت‌شده توسط کاربران در اکسپلور
+                میز جامع ارزیابی همه موارد سامانه (افراد، فعالیت‌ها، محصولات و محیط‌ها)
               </h3>
               <p className="text-xs text-status-gray">
-                تمام ارزیابی‌های ثبت‌شده روی محصولات، محیط‌ها و صفحات جزئیات فعالیت به‌صورت زنده از دیتابیس SQLite
+                مشاهده و ارزیابی ۴ مولفه‌ای همه موجودیت‌های سامانه به‌صورت یکجا؛ هر مورد هم ارزیابی‌های کاربران را نشان می‌دهد و هم از اینجا قابل ارزیابی است.
               </p>
             </div>
           </div>
@@ -171,7 +389,7 @@ export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> =
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onRefresh}
+              onClick={() => void loadSnapshot()}
               disabled={loading}
               className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
             >
@@ -191,24 +409,50 @@ export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> =
           </div>
         </div>
 
+        {/* Type Filter Chips */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'all', label: `همه موارد (${toPersianDigits(counts.all)})` },
+              { id: 'user', label: `افراد (${toPersianDigits(counts.user)})` },
+              { id: 'activity', label: `فعالیت‌ها (${toPersianDigits(counts.activity)})` },
+              { id: 'product', label: `محصولات (${toPersianDigits(counts.product)})` },
+              { id: 'environment', label: `محیط‌ها (${toPersianDigits(counts.environment)})` },
+            ] as const
+          ).map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => setTypeFilter(chip.id)}
+              className={`min-h-[36px] rounded-[10px] border px-3 text-xs font-bold transition-colors ${
+                typeFilter === chip.id
+                  ? 'border-brand-primary bg-brand-primary text-brand-surface'
+                  : 'border-ui-border bg-brand-surface text-brand-text hover:bg-ui-subtle'
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Status Filter + Search */}
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'all', label: `همه (${toPersianDigits(counts.all)})` },
-                { id: 'product', label: `محصولات (${toPersianDigits(counts.product)})` },
-                { id: 'environment', label: `محیط‌ها (${toPersianDigits(counts.environment)})` },
-                { id: 'activity', label: `فعالیت‌ها (${toPersianDigits(counts.activity)})` },
+                { id: 'all', label: 'همه وضعیت‌ها' },
+                { id: 'evaluated', label: `ارزیابی‌شده (${toPersianDigits(counts.evaluated)})` },
+                { id: 'pending', label: `در انتظار ارزیابی (${toPersianDigits(counts.pending)})` },
               ] as const
             ).map((chip) => (
               <button
                 key={chip.id}
                 type="button"
-                onClick={() => setTypeFilter(chip.id)}
-                className={`min-h-[36px] rounded-[10px] border px-3 text-xs font-bold transition-colors ${
-                  typeFilter === chip.id
-                    ? 'border-brand-primary bg-brand-primary text-brand-surface'
-                    : 'border-ui-border bg-brand-surface text-brand-text hover:bg-ui-subtle'
+                onClick={() => setStatusFilter(chip.id)}
+                className={`min-h-[34px] rounded-[9px] border px-2.5 text-[11px] font-bold transition-colors ${
+                  statusFilter === chip.id
+                    ? 'border-brand-tertiary bg-ui-primary-soft text-brand-primary'
+                    : 'border-ui-border bg-brand-surface text-status-gray hover:bg-ui-subtle'
                 }`}
               >
                 {chip.label}
@@ -222,107 +466,125 @@ export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> =
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="جستجو در نام ارزیاب، عنوان یا توضیحات..."
+              placeholder="جستجو در عنوان، فرد، ارزیاب یا توضیحات..."
               className="h-10 w-full rounded-[10px] border border-ui-border-strong bg-brand-surface ps-9 pe-3 text-xs"
             />
           </div>
         </div>
       </section>
 
-      {/* List */}
-      {filtered.length === 0 ? (
+      {/* Cards Grid */}
+      {loading && !snapshot ? (
+        <div className="rounded-[14px] border border-ui-border bg-brand-surface p-8 text-center text-xs text-status-gray">
+          در حال بارگذاری همه موارد قابل ارزیابی از دیتابیس…
+        </div>
+      ) : filtered.length === 0 ? (
         <section className="rounded-[16px] border border-dashed border-ui-border-strong bg-brand-surface p-8 text-center space-y-2">
           <AssessmentIcon className="mx-auto h-8 w-8 text-brand-tertiary" />
           <div className="text-sm font-bold text-brand-primary">
-            هنوز ارزیابی کاربری در این بخش ثبت نشده است
+            موردی با این فیلتر پیدا نشد
           </div>
-          <p className="text-xs text-status-gray">
-            وقتی کاربران در صفحه اکسپلور (تب‌های محصولات، محیط‌ها یا جزئیات فعالیت) ارزیابی ثبت کنند، تمام جزئیات آن بلافاصله اینجا نمایش داده می‌شود.
-          </p>
         </section>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {filtered.map((ev) => {
-            const tier = getTierMeta(ev.totalScore);
+          {filtered.map((item) => {
+            const tier = item.avgScore !== null ? getTierMeta(item.avgScore) : null;
+            const isOpen = openKey === item.key;
             return (
               <article
-                key={ev.id}
+                key={item.key}
                 className="rounded-[14px] border border-ui-border bg-brand-surface p-4 shadow-xs space-y-3"
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-2">
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {renderTypeBadge(ev.targetType)}
-                      <span className="text-[11px] text-status-gray">
-                        {formatDateFa(ev.updatedAt)}
+                      {renderTypeBadge(item.targetType)}
+                      {item.evaluations.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3" />
+                          {toPersianDigits(item.evaluations.length)} ارزیابی ثبت‌شده
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-ui-subtle px-2 py-0.5 text-[10px] font-medium text-status-gray">
+                          <Clock className="h-3 w-3" />
+                          در انتظار ارزیابی
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="text-sm font-bold text-brand-primary">{item.title}</h4>
+                    {item.subtitle && (
+                      <p className="line-clamp-2 text-xs leading-5 text-status-gray">
+                        {item.subtitle}
+                      </p>
+                    )}
+                    <div className="text-[11px] text-brand-text">
+                      مرتبط با: <strong>{item.ownerName}</strong>{' '}
+                      <bdi dir="ltr" className="text-status-gray">
+                        (@{item.ownerUsername})
+                      </bdi>
+                    </div>
+                  </div>
+
+                  {tier && item.avgScore !== null && (
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="text-base font-extrabold text-brand-primary tabular-nums">
+                        {toPersianDigits(item.avgScore)} / ۱۰۰
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${tier.badge}`}
+                      >
+                        {tier.label}
                       </span>
                     </div>
-                    <h4 className="text-sm font-bold text-brand-primary">{ev.targetTitle}</h4>
-                    {ev.ownerUsername && (
-                      <div className="text-[11px] text-status-gray">
-                        صاحب اثر/محیط: <bdi dir="ltr">@{ev.ownerUsername}</bdi>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    <span className="text-base font-extrabold text-brand-primary tabular-nums">
-                      {toPersianDigits(ev.totalScore)} / ۱۰۰
-                    </span>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${tier.badge}`}
-                    >
-                      {tier.label}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 4 Criteria Breakdown */}
-                <div className="grid grid-cols-4 gap-1.5 text-center text-[11px] tabular-nums">
-                  <div className="rounded-[10px] border border-ui-border bg-ui-subtle px-2 py-1.5">
-                    <div className="text-[10px] text-status-gray">کمیت</div>
-                    <div className="font-extrabold text-brand-primary">
-                      {toPersianDigits(ev.scores.quantity)} / ۲۵
-                    </div>
-                  </div>
-                  <div className="rounded-[10px] border border-ui-border bg-ui-subtle px-2 py-1.5">
-                    <div className="text-[10px] text-status-gray">کیفیت</div>
-                    <div className="font-extrabold text-brand-primary">
-                      {toPersianDigits(ev.scores.quality)} / ۲۵
-                    </div>
-                  </div>
-                  <div className="rounded-[10px] border border-ui-border bg-ui-subtle px-2 py-1.5">
-                    <div className="text-[10px] text-status-gray">محتوا</div>
-                    <div className="font-extrabold text-brand-primary">
-                      {toPersianDigits(ev.scores.content)} / ۲۵
-                    </div>
-                  </div>
-                  <div className="rounded-[10px] border border-ui-border bg-ui-subtle px-2 py-1.5">
-                    <div className="text-[10px] text-status-gray">محیط</div>
-                    <div className="font-extrabold text-brand-primary">
-                      {toPersianDigits(ev.scores.environment)} / ۲۵
-                    </div>
-                  </div>
-                </div>
-
-                {/* Evaluator Info + Note */}
-                <div className="rounded-[10px] bg-ui-subtle/70 p-2.5 space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <User className="h-3.5 w-3.5 text-brand-tertiary" />
-                    <span className="text-status-gray">ارزیاب:</span>
-                    <strong className="font-bold text-brand-primary">{ev.evaluatorName}</strong>
-                    {ev.evaluatorUsername && (
-                      <bdi dir="ltr" className="text-[11px] text-status-gray">
-                        (@{ev.evaluatorUsername})
-                      </bdi>
-                    )}
-                  </div>
-                  {ev.note ? (
-                    <p className="text-xs leading-6 text-brand-text">{ev.note}</p>
-                  ) : (
-                    <p className="text-[11px] italic text-status-gray">بدون توضیح متنی</p>
                   )}
                 </div>
+
+                {item.metaBadges.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {item.metaBadges.map((b, idx) => (
+                      <span
+                        key={`${item.key}-b-${idx}`}
+                        className="rounded-md bg-ui-subtle px-2 py-0.5 text-[10px] font-medium text-brand-primary"
+                      >
+                        {b}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <ExploreItemEvaluationTrigger
+                    evaluations={item.evaluations}
+                    evaluatorScopeKey={adminEvaluator.scopeKey}
+                    isOpen={isOpen}
+                    onToggle={() => setOpenKey((prev) => (prev === item.key ? null : item.key))}
+                  />
+                  {item.externalUrl && (
+                    <a
+                      href={item.externalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[10px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>مشاهده لینک</span>
+                    </a>
+                  )}
+                </div>
+
+                <ExploreItemEvaluationAccordion
+                  targetType={item.targetType}
+                  targetId={item.targetId}
+                  targetTitle={item.title}
+                  activityItemId={item.activityItemId}
+                  ownerUsername={item.ownerUsername}
+                  evaluator={adminEvaluator}
+                  evaluations={item.evaluations}
+                  isOpen={isOpen}
+                  onToggle={() => setOpenKey((prev) => (prev === item.key ? null : item.key))}
+                  onEvaluationsUpdated={handleEvaluationsUpdated}
+                  onNotify={onNotify}
+                />
               </article>
             );
           })}

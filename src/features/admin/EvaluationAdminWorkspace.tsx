@@ -45,7 +45,6 @@ import {
 } from '../../lib/skill-evaluation';
 import { getReferenceCatalogValue } from '../../services/catalog.service';
 import {
-  ExplorePeerEvaluationRecord,
   fetchExplorePeerEvaluationsFromDb,
   fetchRenewalNotificationsFromDb,
   saveSkillEvaluationToDb,
@@ -203,22 +202,16 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   onJumpToVerification,
   onNotify,
 }) => {
-  const [workspaceTab, setWorkspaceTab] = useState<'skills' | 'peer_evaluations'>('skills');
-  const [peerEvaluations, setPeerEvaluations] = useState<ExplorePeerEvaluationRecord[]>([]);
-  const [peerEvalsLoading, setPeerEvalsLoading] = useState(false);
-
-  const loadPeerEvaluations = async () => {
-    setPeerEvalsLoading(true);
-    try {
-      const list = await fetchExplorePeerEvaluationsFromDb();
-      setPeerEvaluations(list);
-    } finally {
-      setPeerEvalsLoading(false);
-    }
-  };
+  const [workspaceTab, setWorkspaceTab] = useState<'all_entities' | 'skills'>('all_entities');
+  const [peerSummary, setPeerSummary] = useState({ evaluated: 0, total: 0 });
 
   useEffect(() => {
-    void loadPeerEvaluations();
+    void fetchExplorePeerEvaluationsFromDb().then((list) => {
+      setPeerSummary((prev) => ({
+        evaluated: prev.evaluated || new Set(list.map((e) => `${e.targetType}:${e.targetId}`)).size,
+        total: prev.total,
+      }));
+    });
   }, []);
   const GRADE_NOTE_TEMPLATES = getReferenceCatalogValue<Record<'A' | 'B' | 'C' | 'D', string[]>>(
     'skill_grade_note_templates',
@@ -1377,12 +1370,38 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
 
   return (
     <div data-eshragh-module="EvaluationAdminWorkspace" className="space-y-5">
-      {/* Sub-tabs: Official Stage-2 Skill Grading vs User Peer Evaluations */}
+      {/* Sub-tabs: Unified All-Entities Evaluation Desk vs Official Stage-2 Skill Grading */}
       <div
         role="tablist"
         aria-label="بخش‌های میز ارزیابی"
         className="flex flex-wrap items-center gap-2 rounded-[14px] border border-ui-border bg-brand-surface p-2"
       >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspaceTab === 'all_entities'}
+          onClick={() => setWorkspaceTab('all_entities')}
+          className={`inline-flex min-h-[42px] items-center gap-2 rounded-[10px] px-4 text-xs font-bold transition-colors ${
+            workspaceTab === 'all_entities'
+              ? 'bg-brand-primary text-brand-surface shadow-xs'
+              : 'text-brand-text hover:bg-ui-subtle'
+          }`}
+        >
+          <AssessmentIcon className="h-4 w-4 shrink-0" />
+          <span>همه موارد قابل ارزیابی (افراد، فعالیت‌ها، محصولات، محیط‌ها)</span>
+          {peerSummary.total > 0 && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                workspaceTab === 'all_entities'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-ui-primary-soft text-brand-primary'
+              }`}
+            >
+              {toPersianDigits(peerSummary.total)}
+            </span>
+          )}
+        </button>
+
         <button
           type="button"
           role="tab"
@@ -1395,42 +1414,17 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
           }`}
         >
           <Award className="h-4 w-4 shrink-0" />
-          <span>میز سطح‌بندی مهارت‌ها (الف · ب · ج · د)</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={workspaceTab === 'peer_evaluations'}
-          onClick={() => {
-            setWorkspaceTab('peer_evaluations');
-            void loadPeerEvaluations();
-          }}
-          className={`inline-flex min-h-[42px] items-center gap-2 rounded-[10px] px-4 text-xs font-bold transition-colors ${
-            workspaceTab === 'peer_evaluations'
-              ? 'bg-brand-primary text-brand-surface shadow-xs'
-              : 'text-brand-text hover:bg-ui-subtle'
-          }`}
-        >
-          <AssessmentIcon className="h-4 w-4 shrink-0" />
-          <span>ارزیابی‌های ثبت‌شده کاربران (محصولات، محیط‌ها، فعالیت‌ها)</span>
-          <span
-            className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
-              workspaceTab === 'peer_evaluations'
-                ? 'bg-white/20 text-white'
-                : 'bg-ui-primary-soft text-brand-primary'
-            }`}
-          >
-            {toPersianDigits(peerEvaluations.length)}
-          </span>
+          <span>سطح‌بندی رسمی نقش‌ـ‌مهارت‌ها (الف · ب · ج · د)</span>
         </button>
       </div>
 
-      {workspaceTab === 'peer_evaluations' ? (
+      {workspaceTab === 'all_entities' ? (
         <UserPeerEvaluationsPanel
-          evaluations={peerEvaluations}
-          loading={peerEvalsLoading}
-          onRefresh={() => void loadPeerEvaluations()}
+          reviewerName={reviewerName}
+          onNotify={onNotify}
+          onEvaluatedCountChange={(evaluated, total) =>
+            setPeerSummary({ evaluated, total })
+          }
         />
       ) : (
         <>

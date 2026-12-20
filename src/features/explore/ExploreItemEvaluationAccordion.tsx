@@ -15,7 +15,7 @@ export interface EvaluatorIdentity {
 }
 
 interface ExploreItemEvaluationAccordionProps {
-  targetType: 'product' | 'environment' | 'activity';
+  targetType: 'product' | 'environment' | 'activity' | 'user';
   targetId: string;
   targetTitle: string;
   activityItemId?: string;
@@ -229,6 +229,8 @@ export const ExploreItemEvaluationAccordion: React.FC<
               ? 'محصول'
               : targetType === 'environment'
               ? 'محیط'
+              : targetType === 'user'
+              ? 'فرد / کنشگر'
               : 'فعالیت'}
           </span>
         </div>

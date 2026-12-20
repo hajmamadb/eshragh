@@ -241,7 +241,7 @@ def deploy_to_server(cfg: dict[str, str], files: list[str]) -> None:
     for path in ("/auth", "/build-info.json"):
         url = f"{site_url}{path}"
         last_err: Exception | None = None
-        for attempt in range(4):
+        for attempt in range(8):
             try:
                 with urllib.request.urlopen(url, timeout=15) as resp:
                     body = resp.read()

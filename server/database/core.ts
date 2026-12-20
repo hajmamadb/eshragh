@@ -4453,7 +4453,7 @@ export class EshraghCoreDatabase {
     string,
     Array<{
       id: string;
-      targetType: 'product' | 'environment' | 'activity';
+      targetType: 'product' | 'environment' | 'activity' | 'user';
       targetId: string;
       targetTitle: string;
       activityItemId: string;
@@ -4489,7 +4489,7 @@ export class EshraghCoreDatabase {
       string,
       Array<{
         id: string;
-        targetType: 'product' | 'environment' | 'activity';
+        targetType: 'product' | 'environment' | 'activity' | 'user';
         targetId: string;
         targetTitle: string;
         activityItemId: string;
@@ -4512,12 +4512,14 @@ export class EshraghCoreDatabase {
     > = {};
 
     for (const r of rows) {
-      const targetType: 'product' | 'environment' | 'activity' =
+      const targetType: 'product' | 'environment' | 'activity' | 'user' =
         r.target_type === 'environment'
           ? 'environment'
           : r.target_type === 'activity'
             ? 'activity'
-            : 'product';
+            : r.target_type === 'user'
+              ? 'user'
+              : 'product';
       const targetId = String(r.target_id || '');
       const key = `${targetType}:${targetId}`;
       if (!grouped[key]) grouped[key] = [];
@@ -4549,7 +4551,7 @@ export class EshraghCoreDatabase {
   }
 
   public upsertExplorePeerEvaluation(input: {
-    targetType: 'product' | 'environment' | 'activity';
+    targetType: 'product' | 'environment' | 'activity' | 'user';
     targetId: string;
     targetTitle: string;
     activityItemId?: string;
