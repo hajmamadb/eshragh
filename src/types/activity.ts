@@ -94,6 +94,7 @@ export interface ActivityEnvironmentItem {
   title: string;
   url: string;
   handleOrDomain: string;
+  isPrimary?: boolean;
   metrics?: ChannelMetrics;
   verificationStatus: VerificationStatus;
   verificationCode: string;

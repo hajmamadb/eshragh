@@ -9,3 +9,4 @@ coverage/
 data/*.sqlite*
 data/uploads/
 .deploy.last_commit
+asnadearzyabi/

@@ -28,6 +28,7 @@ import { dispatchBaleNotificationOutbox } from './server/bale/notification-outbo
 import { createCatalogRouter } from './server/catalog/router';
 import { createDirectMessagesRouter } from './server/direct-messages/router';
 import { createFeedbackRouter } from './server/feedback/router';
+import { createEvaluationPolicyRouter } from './server/evaluation-policy/router';
 import { createDiagnosticsRouter } from './server/diagnostics/router';
 import { createPasswordSessionRouter } from './server/auth/router';
 import {
@@ -113,6 +114,7 @@ app.use('/api/bale', createBaleRouter());
 app.use('/api/catalog', createCatalogRouter());
 app.use('/api/direct-messages', createDirectMessagesRouter());
 app.use('/api/feedback', createFeedbackRouter());
+app.use('/api/evaluation-policy', createEvaluationPolicyRouter());
 app.use('/api/gamification', createGamificationRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());
 app.use('/api/role-documents', createRoleDocumentsRouter());

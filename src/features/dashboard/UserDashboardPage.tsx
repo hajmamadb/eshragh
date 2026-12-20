@@ -82,6 +82,7 @@ import {
 } from '../gamification/UserGamificationDashboard';
 import { RoleQaPage } from '../activity-registration/RoleQaPage';
 import { InteractiveQaFocusRequest } from '../activity-registration/InteractiveRoleQaSection';
+import { UserEnvironmentEvaluationsSection } from '../my-page/UserEnvironmentEvaluationsSection';
 
 interface UserDashboardPageProps {
   user: UserProfile | null;
@@ -1889,6 +1890,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           </div>
         )}
       </section>
+
+      <UserEnvironmentEvaluationsSection userId={user?.id} userPhone={user?.phone} />
 
       {/* Modals */}
       {activeVerifyCard && (

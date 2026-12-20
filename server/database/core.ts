@@ -79,6 +79,23 @@ import {
   FeedbackTriggerMethod,
   UnifiedDatabaseOverview,
 } from '../../src/types/feedback';
+import type {
+  AminPaymentRecord,
+  DistributorEnvType,
+  DistributorEnvironmentEvaluationRecord,
+  DistributorEvalConfig,
+  DistributorEvaluationInput,
+  EvaluationPolicyConfig,
+} from '../../src/types/evaluation-policy';
+import {
+  allocateMonthlyStandardHours,
+  computeDistributorEnvironmentScore,
+  computeRollingAverage,
+  computeSkillGradeFromPolicy,
+  computeStandardHours,
+  DEFAULT_DISTRIBUTOR_EVAL_CONFIG,
+  DEFAULT_EVALUATION_POLICY_CONFIG,
+} from '../../src/lib/evaluation-engines';
 
 const VALID_TYPES = new Set<FeedbackReportType>(['bug_fix', 'feature_request']);
 const VALID_STATUSES = new Set<FeedbackReportStatus>([
@@ -699,6 +716,72 @@ export class EshraghCoreDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_explore_peer_evals_target
         ON explore_peer_evaluations(target_type, target_id);
+
+      CREATE TABLE IF NOT EXISTS evaluation_policy_store (
+        policy_key TEXT PRIMARY KEY,
+        version INTEGER NOT NULL DEFAULT 1,
+        payload_json TEXT NOT NULL,
+        updated_by TEXT NOT NULL DEFAULT 'system',
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS distributor_environment_evaluations (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        user_full_name TEXT NOT NULL,
+        user_national_code TEXT NOT NULL DEFAULT '',
+        user_phone TEXT NOT NULL DEFAULT '',
+        activity_card_id TEXT NOT NULL DEFAULT '',
+        activity_title TEXT NOT NULL DEFAULT '',
+        environment_id TEXT NOT NULL,
+        environment_title TEXT NOT NULL,
+        environment_url TEXT NOT NULL DEFAULT '',
+        environment_type TEXT NOT NULL,
+        is_primary INTEGER NOT NULL DEFAULT 1,
+        platform_group_id TEXT NOT NULL DEFAULT '',
+        platform_name TEXT NOT NULL DEFAULT '',
+        topic_group_id TEXT NOT NULL DEFAULT '',
+        topic_name TEXT NOT NULL DEFAULT '',
+        evaluator_name TEXT NOT NULL,
+        evaluated_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'latest',
+        raw_weighted_score REAL NOT NULL DEFAULT 0,
+        platform_bonus_percent REAL NOT NULL DEFAULT 0,
+        topic_bonus_percent REAL NOT NULL DEFAULT 0,
+        final_score INTEGER NOT NULL DEFAULT 0,
+        level_key TEXT NOT NULL DEFAULT 'weak',
+        level_label TEXT NOT NULL DEFAULT '',
+        quality_grade TEXT NOT NULL DEFAULT 'D',
+        qualitative_audience INTEGER NOT NULL DEFAULT 0,
+        strengths_json TEXT NOT NULL DEFAULT '[]',
+        weaknesses_json TEXT NOT NULL DEFAULT '[]',
+        amin_report_count INTEGER NOT NULL DEFAULT 0,
+        amin_days_awarded INTEGER NOT NULL DEFAULT 0,
+        evaluator_note TEXT NOT NULL DEFAULT '',
+        details_json TEXT NOT NULL DEFAULT '{}'
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_dist_eval_user_env_status
+        ON distributor_environment_evaluations(user_id, environment_id, status);
+      CREATE INDEX IF NOT EXISTS idx_dist_eval_status_date
+        ON distributor_environment_evaluations(status, evaluated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS amin_records_ledger (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        role_title TEXT NOT NULL DEFAULT '',
+        period_label TEXT NOT NULL DEFAULT '',
+        standard_hours INTEGER NOT NULL DEFAULT 0,
+        amin_days INTEGER NOT NULL DEFAULT 0,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        paid_amount_rials INTEGER NOT NULL DEFAULT 0,
+        tracking_code TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_amin_ledger_user
+        ON amin_records_ledger(user_id, updated_at DESC);
     `);
     this.db
       .prepare(
@@ -5008,6 +5091,677 @@ export class EshraghCoreDatabase {
         cleanId
       );
     return true;
+  }
+
+  // =========================================================================
+  // Evaluation Policy (Amin 1405 + Distributor Environment) — Super Admin DB
+  // =========================================================================
+
+  public getEvaluationPolicyConfig(): EvaluationPolicyConfig {
+    const row = this.db
+      .prepare('SELECT payload_json, version, updated_by, updated_at FROM evaluation_policy_store WHERE policy_key = ?')
+      .get('amin_1405') as Record<string, unknown> | undefined;
+    if (!row || typeof row.payload_json !== 'string') {
+      return { ...DEFAULT_EVALUATION_POLICY_CONFIG };
+    }
+    try {
+      const parsed = JSON.parse(row.payload_json) as Partial<EvaluationPolicyConfig>;
+      return {
+        ...DEFAULT_EVALUATION_POLICY_CONFIG,
+        ...parsed,
+        version: Number(row.version || parsed.version || 1),
+        updatedBy: String(row.updated_by || parsed.updatedBy || 'system'),
+        updatedAt: String(row.updated_at || parsed.updatedAt || new Date().toISOString()),
+        gradeThresholds: {
+          ...DEFAULT_EVALUATION_POLICY_CONFIG.gradeThresholds,
+          ...(parsed.gradeThresholds || {}),
+        },
+        timeTiers:
+          Array.isArray(parsed.timeTiers) && parsed.timeTiers.length > 0
+            ? parsed.timeTiers
+            : DEFAULT_EVALUATION_POLICY_CONFIG.timeTiers,
+        roleValidityDays: {
+          ...DEFAULT_EVALUATION_POLICY_CONFIG.roleValidityDays,
+          ...(parsed.roleValidityDays || {}),
+        },
+        skillTimeTierMap: {
+          ...DEFAULT_EVALUATION_POLICY_CONFIG.skillTimeTierMap,
+          ...(parsed.skillTimeTierMap || {}),
+        },
+      };
+    } catch {
+      return { ...DEFAULT_EVALUATION_POLICY_CONFIG };
+    }
+  }
+
+  public saveEvaluationPolicyConfig(
+    input: Partial<EvaluationPolicyConfig>,
+    updatedBy: string
+  ): EvaluationPolicyConfig {
+    const current = this.getEvaluationPolicyConfig();
+    const now = new Date().toISOString();
+    const nextVersion = (current.version || 1) + 1;
+    const merged: EvaluationPolicyConfig = {
+      ...current,
+      ...input,
+      version: nextVersion,
+      updatedBy: updatedBy || 'سوپرادمین',
+      updatedAt: now,
+      gradeThresholds: {
+        ...current.gradeThresholds,
+        ...(input.gradeThresholds || {}),
+      },
+      timeTiers:
+        Array.isArray(input.timeTiers) && input.timeTiers.length > 0
+          ? input.timeTiers
+          : current.timeTiers,
+      roleValidityDays: {
+        ...current.roleValidityDays,
+        ...(input.roleValidityDays || {}),
+      },
+      skillTimeTierMap:
+        input.skillTimeTierMap !== undefined
+          ? { ...input.skillTimeTierMap }
+          : current.skillTimeTierMap,
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO evaluation_policy_store (policy_key, version, payload_json, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(policy_key) DO UPDATE SET
+           version = excluded.version,
+           payload_json = excluded.payload_json,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .run('amin_1405', nextVersion, JSON.stringify(merged), merged.updatedBy, now);
+    return merged;
+  }
+
+  public getDistributorEvalConfig(): DistributorEvalConfig {
+    const row = this.db
+      .prepare('SELECT payload_json, version, updated_by, updated_at FROM evaluation_policy_store WHERE policy_key = ?')
+      .get('distributor_env') as Record<string, unknown> | undefined;
+    if (!row || typeof row.payload_json !== 'string') {
+      return { ...DEFAULT_DISTRIBUTOR_EVAL_CONFIG };
+    }
+    try {
+      const parsed = JSON.parse(row.payload_json) as Partial<DistributorEvalConfig>;
+      return {
+        ...DEFAULT_DISTRIBUTOR_EVAL_CONFIG,
+        ...parsed,
+        version: Number(row.version || parsed.version || 1),
+        updatedBy: String(row.updated_by || parsed.updatedBy || 'system'),
+        updatedAt: String(row.updated_at || parsed.updatedAt || new Date().toISOString()),
+        categories:
+          Array.isArray(parsed.categories) && parsed.categories.length > 0
+            ? parsed.categories
+            : DEFAULT_DISTRIBUTOR_EVAL_CONFIG.categories,
+        parameters:
+          Array.isArray(parsed.parameters) && parsed.parameters.length > 0
+            ? parsed.parameters
+            : DEFAULT_DISTRIBUTOR_EVAL_CONFIG.parameters,
+        memberTiers:
+          Array.isArray(parsed.memberTiers) && parsed.memberTiers.length > 0
+            ? parsed.memberTiers
+            : DEFAULT_DISTRIBUTOR_EVAL_CONFIG.memberTiers,
+        viewTiers:
+          Array.isArray(parsed.viewTiers) && parsed.viewTiers.length > 0
+            ? parsed.viewTiers
+            : DEFAULT_DISTRIBUTOR_EVAL_CONFIG.viewTiers,
+        platformMultipliers:
+          Array.isArray(parsed.platformMultipliers) && parsed.platformMultipliers.length > 0
+            ? parsed.platformMultipliers
+            : DEFAULT_DISTRIBUTOR_EVAL_CONFIG.platformMultipliers,
+        topicMultipliers:
+          Array.isArray(parsed.topicMultipliers) && parsed.topicMultipliers.length > 0
+            ? parsed.topicMultipliers
+            : DEFAULT_DISTRIBUTOR_EVAL_CONFIG.topicMultipliers,
+        levelThresholds: {
+          ...DEFAULT_DISTRIBUTOR_EVAL_CONFIG.levelThresholds,
+          ...(parsed.levelThresholds || {}),
+        },
+        aminDaysPerReportByGrade: {
+          ...DEFAULT_DISTRIBUTOR_EVAL_CONFIG.aminDaysPerReportByGrade,
+          ...(parsed.aminDaysPerReportByGrade || {}),
+        },
+      };
+    } catch {
+      return { ...DEFAULT_DISTRIBUTOR_EVAL_CONFIG };
+    }
+  }
+
+  public saveDistributorEvalConfig(
+    input: Partial<DistributorEvalConfig>,
+    updatedBy: string
+  ): DistributorEvalConfig {
+    const current = this.getDistributorEvalConfig();
+    const now = new Date().toISOString();
+    const nextVersion = (current.version || 1) + 1;
+    const merged: DistributorEvalConfig = {
+      ...current,
+      ...input,
+      version: nextVersion,
+      updatedBy: updatedBy || 'سوپرادمین',
+      updatedAt: now,
+      aminDaysPerReportByGrade: {
+        ...current.aminDaysPerReportByGrade,
+        ...(input.aminDaysPerReportByGrade || {}),
+      },
+      levelThresholds: {
+        ...current.levelThresholds,
+        ...(input.levelThresholds || {}),
+      },
+    };
+    this.db
+      .prepare(
+        `INSERT INTO evaluation_policy_store (policy_key, version, payload_json, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(policy_key) DO UPDATE SET
+           version = excluded.version,
+           payload_json = excluded.payload_json,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .run('distributor_env', nextVersion, JSON.stringify(merged), merged.updatedBy, now);
+    return merged;
+  }
+
+  public resetEvaluationPoliciesToDefaults(updatedBy: string): {
+    aminPolicy: EvaluationPolicyConfig;
+    distributorPolicy: DistributorEvalConfig;
+  } {
+    const aminPolicy = this.saveEvaluationPolicyConfig(
+      { ...DEFAULT_EVALUATION_POLICY_CONFIG },
+      updatedBy
+    );
+    const distributorPolicy = this.saveDistributorEvalConfig(
+      { ...DEFAULT_DISTRIBUTOR_EVAL_CONFIG },
+      updatedBy
+    );
+    return { aminPolicy, distributorPolicy };
+  }
+
+  private rowToDistributorEvaluation(
+    row: Record<string, unknown>,
+    stripDetailsForUser = false
+  ): DistributorEnvironmentEvaluationRecord {
+    const safeArr = (raw: unknown): string[] => {
+      if (typeof raw !== 'string') return [];
+      try {
+        const p = JSON.parse(raw);
+        return Array.isArray(p) ? p.map(String) : [];
+      } catch {
+        return [];
+      }
+    };
+    let details: DistributorEnvironmentEvaluationRecord['details'] | undefined = undefined;
+    if (!stripDetailsForUser && typeof row.details_json === 'string' && row.details_json.trim()) {
+      try {
+        details = JSON.parse(row.details_json);
+      } catch {
+        details = undefined;
+      }
+    }
+    return {
+      id: String(row.id || ''),
+      userId: String(row.user_id || ''),
+      userFullName: String(row.user_full_name || ''),
+      userNationalCode: String(row.user_national_code || ''),
+      userPhone: String(row.user_phone || ''),
+      activityCardId: String(row.activity_card_id || ''),
+      activityTitle: String(row.activity_title || ''),
+      environmentId: String(row.environment_id || ''),
+      environmentTitle: String(row.environment_title || ''),
+      environmentUrl: String(row.environment_url || ''),
+      environmentType: String(row.environment_type || 'messenger') as DistributorEnvType,
+      isPrimaryEnvironment: Boolean(row.is_primary),
+      platformGroupId: (String(row.platform_group_id || 'medium') as 'low' | 'medium' | 'high'),
+      platformName: String(row.platform_name || ''),
+      topicGroupId: (String(row.topic_group_id || 'medium') as 'low' | 'medium' | 'high'),
+      topicName: String(row.topic_name || ''),
+      evaluatorName: String(row.evaluator_name || ''),
+      evaluatedAt: String(row.evaluated_at || ''),
+      status: String(row.status || 'latest') === 'archived' ? 'archived' : 'latest',
+      rawWeightedScore: Number(row.raw_weighted_score || 0),
+      platformBonusPercent: Number(row.platform_bonus_percent || 0),
+      topicBonusPercent: Number(row.topic_bonus_percent || 0),
+      finalScore: Number(row.final_score || 0),
+      levelKey: String(row.level_key || 'weak') as DistributorEnvironmentEvaluationRecord['levelKey'],
+      levelLabel: String(row.level_label || ''),
+      qualityGrade: String(row.quality_grade || 'D') as DistributorEnvironmentEvaluationRecord['qualityGrade'],
+      qualitativeAudience: Number(row.qualitative_audience || 0),
+      strengths: safeArr(row.strengths_json),
+      weaknesses: safeArr(row.weaknesses_json),
+      aminReportCount: Number(row.amin_report_count || 0),
+      aminDaysAwarded: Number(row.amin_days_awarded || 0),
+      evaluatorNote: String(row.evaluator_note || ''),
+      details,
+    };
+  }
+
+  public createDistributorEvaluation(
+    input: DistributorEvaluationInput
+  ): DistributorEnvironmentEvaluationRecord {
+    const config = this.getDistributorEvalConfig();
+    const computed = computeDistributorEnvironmentScore(input, config);
+    const now = new Date().toISOString();
+    const id = `deval_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      // Immutable history: archive any previous 'latest' record for this user + environment
+      this.db
+        .prepare(
+          `UPDATE distributor_environment_evaluations
+           SET status = 'archived'
+           WHERE user_id = ? AND environment_id = ? AND status = 'latest'`
+        )
+        .run(input.userId, input.environmentId);
+
+      const detailsPayload = {
+        memberCount: Number(input.memberCount || 0),
+        avgViews: Number(input.avgViews || 0),
+        avgLikes: Number(input.avgLikes || 0),
+        avgComments: Number(input.avgComments || 0),
+        parameterScores: input.parameterScores || {},
+        computation: computed,
+      };
+
+      this.db
+        .prepare(
+          `INSERT INTO distributor_environment_evaluations (
+            id, user_id, user_full_name, user_national_code, user_phone,
+            activity_card_id, activity_title, environment_id, environment_title,
+            environment_url, environment_type, is_primary,
+            platform_group_id, platform_name, topic_group_id, topic_name,
+            evaluator_name, evaluated_at, status,
+            raw_weighted_score, platform_bonus_percent, topic_bonus_percent, final_score,
+            level_key, level_label, quality_grade, qualitative_audience,
+            strengths_json, weaknesses_json, amin_report_count, amin_days_awarded,
+            evaluator_note, details_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'latest', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.userId,
+          input.userFullName,
+          input.userNationalCode || '',
+          input.userPhone || '',
+          input.activityCardId || '',
+          input.activityTitle || '',
+          input.environmentId,
+          input.environmentTitle,
+          input.environmentUrl || '',
+          input.environmentType,
+          input.isPrimaryEnvironment !== false ? 1 : 0,
+          input.platformGroupId || '',
+          input.platformName || '',
+          input.topicGroupId || '',
+          input.topicName || '',
+          input.evaluatorName || 'کارشناس ارزیاب',
+          now,
+          computed.rawWeightedScore,
+          computed.platformBonusPercent,
+          computed.topicBonusPercent,
+          computed.finalScore,
+          computed.levelKey,
+          computed.levelLabel,
+          computed.qualityGrade,
+          computed.qualitativeAudience,
+          JSON.stringify(computed.strengths),
+          JSON.stringify(computed.weaknesses),
+          Math.max(0, Math.round(Number(input.aminReportCount || 0))),
+          computed.aminDaysAwarded,
+          String(input.evaluatorNote || '').trim(),
+          JSON.stringify(detailsPayload)
+        );
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    const inserted = this.db
+      .prepare('SELECT * FROM distributor_environment_evaluations WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return this.rowToDistributorEvaluation(inserted, false);
+  }
+
+  public listDistributorEvaluations(
+    filters?: {
+      userId?: string;
+      userPhone?: string;
+      userName?: string;
+      nationalCode?: string;
+      status?: 'all' | 'latest' | 'archived';
+      envType?: string;
+      topic?: string;
+      envUrl?: string;
+      minScore?: number;
+      maxScore?: number;
+      fromDate?: string;
+      toDate?: string;
+    },
+    stripDetailsForUser = false
+  ): DistributorEnvironmentEvaluationRecord[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (filters?.userId) {
+      clauses.push('user_id = ?');
+      params.push(filters.userId);
+    }
+    if (filters?.userPhone) {
+      clauses.push('user_phone LIKE ?');
+      params.push(`%${filters.userPhone}%`);
+    }
+    if (filters?.userName) {
+      clauses.push('user_full_name LIKE ?');
+      params.push(`%${filters.userName}%`);
+    }
+    if (filters?.nationalCode) {
+      clauses.push('user_national_code LIKE ?');
+      params.push(`%${filters.nationalCode}%`);
+    }
+    if (filters?.status && filters.status !== 'all') {
+      clauses.push('status = ?');
+      params.push(filters.status);
+    }
+    if (filters?.envType && filters.envType !== 'all') {
+      clauses.push('environment_type = ?');
+      params.push(filters.envType);
+    }
+    if (filters?.topic) {
+      clauses.push('(topic_name LIKE ? OR topic_group_id = ?)');
+      params.push(`%${filters.topic}%`, filters.topic);
+    }
+    if (filters?.envUrl) {
+      clauses.push('(environment_url LIKE ? OR environment_title LIKE ?)');
+      params.push(`%${filters.envUrl}%`, `%${filters.envUrl}%`);
+    }
+    if (typeof filters?.minScore === 'number' && !Number.isNaN(filters.minScore)) {
+      clauses.push('final_score >= ?');
+      params.push(filters.minScore);
+    }
+    if (typeof filters?.maxScore === 'number' && !Number.isNaN(filters.maxScore)) {
+      clauses.push('final_score <= ?');
+      params.push(filters.maxScore);
+    }
+    if (filters?.fromDate) {
+      clauses.push('evaluated_at >= ?');
+      params.push(filters.fromDate);
+    }
+    if (filters?.toDate) {
+      clauses.push('evaluated_at <= ?');
+      params.push(filters.toDate.length <= 10 ? `${filters.toDate}T23:59:59.999Z` : filters.toDate);
+    }
+
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM distributor_environment_evaluations ${where} ORDER BY evaluated_at DESC LIMIT 500`
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => this.rowToDistributorEvaluation(r, stripDetailsForUser));
+  }
+
+  public listAminLedger(userId?: string): AminPaymentRecord[] {
+    const rows = (
+      userId
+        ? this.db
+            .prepare('SELECT * FROM amin_records_ledger WHERE user_id = ? ORDER BY updated_at DESC')
+            .all(userId)
+        : this.db
+            .prepare('SELECT * FROM amin_records_ledger ORDER BY updated_at DESC LIMIT 500')
+            .all()
+    ) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id || ''),
+      userId: String(r.user_id || ''),
+      roleTitle: String(r.role_title || ''),
+      periodLabel: String(r.period_label || ''),
+      standardHours: Number(r.standard_hours || 0),
+      aminDays: Number(r.amin_days || 0),
+      syncStatus: String(r.sync_status || 'pending') as AminPaymentRecord['syncStatus'],
+      paidAmountRials: Number(r.paid_amount_rials || 0),
+      trackingCode: String(r.tracking_code || ''),
+      note: String(r.note || ''),
+      updatedAt: String(r.updated_at || ''),
+    }));
+  }
+
+  public upsertAminPayment(record: Partial<AminPaymentRecord> & { userId: string }): AminPaymentRecord {
+    const now = new Date().toISOString();
+    const id = record.id?.trim() || `amin_${record.userId}_${Date.now()}`;
+    this.db
+      .prepare(
+        `INSERT INTO amin_records_ledger (
+          id, user_id, role_title, period_label, standard_hours, amin_days,
+          sync_status, paid_amount_rials, tracking_code, note, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          role_title = excluded.role_title,
+          period_label = excluded.period_label,
+          standard_hours = excluded.standard_hours,
+          amin_days = excluded.amin_days,
+          sync_status = excluded.sync_status,
+          paid_amount_rials = excluded.paid_amount_rials,
+          tracking_code = excluded.tracking_code,
+          note = excluded.note,
+          updated_at = excluded.updated_at`
+      )
+      .run(
+        id,
+        record.userId,
+        record.roleTitle || '',
+        record.periodLabel || '۱۴۰۵',
+        Math.max(0, Math.round(Number(record.standardHours || 0))),
+        Math.max(0, Math.round(Number(record.aminDays || 0))),
+        record.syncStatus || 'pending',
+        Math.max(0, Math.round(Number(record.paidAmountRials || 0))),
+        record.trackingCode || '',
+        record.note || '',
+        now
+      );
+
+    const row = this.db
+      .prepare('SELECT * FROM amin_records_ledger WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return {
+      id: String(row.id || ''),
+      userId: String(row.user_id || ''),
+      roleTitle: String(row.role_title || ''),
+      periodLabel: String(row.period_label || ''),
+      standardHours: Number(row.standard_hours || 0),
+      aminDays: Number(row.amin_days || 0),
+      syncStatus: String(row.sync_status || 'pending') as AminPaymentRecord['syncStatus'],
+      paidAmountRials: Number(row.paid_amount_rials || 0),
+      trackingCode: String(row.tracking_code || ''),
+      note: String(row.note || ''),
+      updatedAt: String(row.updated_at || ''),
+    };
+  }
+
+  public computeAmin1405Summary(targetUserId?: string): {
+    policyVersion: number;
+    generatedAt: string;
+    users: Array<{
+      userId: string;
+      fullName: string;
+      nationalCode: string;
+      phone: string;
+      seminaryStatus: string;
+      approvedEvaluationsCount: number;
+      totalStandardHours: number;
+      monthlyAllocations: ReturnType<typeof allocateMonthlyStandardHours>;
+      rollingAverageHours: number;
+      distributorAminDays: number;
+      roles: Array<{
+        roleTitle: string;
+        skillName: string;
+        grade: string;
+        score: number;
+        tierNumber: number;
+        standardHours: number;
+        validUntil: string;
+        isCurrentlyActive: boolean;
+        activityCardId: string;
+        activityTitle: string;
+        directReportUrl: string;
+      }>;
+      payments: AminPaymentRecord[];
+    }>;
+  } {
+    const policy = this.getEvaluationPolicyConfig();
+    const accountRows = (
+      targetUserId
+        ? this.db
+            .prepare('SELECT * FROM user_accounts_state WHERE user_id = ?')
+            .all(targetUserId)
+        : this.db.prepare('SELECT * FROM user_accounts_state ORDER BY updated_at DESC').all()
+    ) as Array<Record<string, unknown>>;
+
+    const evalRows = this.db
+      .prepare('SELECT * FROM skill_evaluations_store')
+      .all() as Array<Record<string, unknown>>;
+    const distRows = this.listDistributorEvaluations({ status: 'latest' }, false);
+    const ledgerRows = this.listAminLedger(targetUserId);
+
+    const nowMs = Date.now();
+    const users = accountRows.map((acc) => {
+      const userId = String(acc.user_id || '');
+      const phone = String(acc.phone || '');
+      let profile: Record<string, unknown> = {};
+      try {
+        profile = acc.profile_json ? JSON.parse(String(acc.profile_json)) : {};
+      } catch {
+        profile = {};
+      }
+      const fullName =
+        String(profile.fullName || '').trim() ||
+        `${String(profile.firstName || '')} ${String(profile.lastName || '')}`.trim() ||
+        phone ||
+        userId;
+      const nationalCode = String(profile.nationalCode || acc.identifier_value || '').trim();
+      const seminaryStatus = String(
+        profile.seminaryStatus || profile.hawzahStatus || profile.educationLevel || 'ثبت‌شده در سامانه'
+      ).trim();
+
+      const userEvals = evalRows.filter(
+        (ev) =>
+          String(ev.user_id || '') === userId ||
+          (phone && String(ev.user_phone || '').replace(/\D/g, '') === phone.replace(/\D/g, ''))
+      );
+
+      const roles: Array<{
+        roleTitle: string;
+        skillName: string;
+        grade: string;
+        score: number;
+        tierNumber: number;
+        standardHours: number;
+        validUntil: string;
+        isCurrentlyActive: boolean;
+        activityCardId: string;
+        activityTitle: string;
+        directReportUrl: string;
+      }> = [];
+
+      const monthlyScoreMap = new Map<string, number[]>();
+
+      for (const ev of userEvals) {
+        const score = Number(ev.score_percent ?? 0);
+        const computedGrade = computeSkillGradeFromPolicy(score, policy);
+        const grade: 'A' | 'B' | 'C' | 'D' =
+          computedGrade !== 'D'
+            ? computedGrade
+            : (String(ev.grade || 'D') as 'A' | 'B' | 'C' | 'D');
+        const skillName = String(ev.skill_name || '').trim();
+        const roleTitle = skillName || String(ev.activity_title || 'نقش تخصصی');
+        const tierNumber = policy.skillTimeTierMap[skillName] || 3;
+        const stdHours =
+          grade === 'A' || grade === 'B' || grade === 'C'
+            ? computeStandardHours(tierNumber, grade, policy)
+            : 0;
+
+        const validUntil = String(ev.valid_until || '');
+        const isCurrentlyActive =
+          grade !== 'D' &&
+          (!validUntil || new Date(validUntil).getTime() >= nowMs);
+
+        if (stdHours > 0) {
+          const monthKey = String(ev.evaluated_at || new Date().toISOString()).slice(0, 7);
+          const list = monthlyScoreMap.get(monthKey) || [];
+          list.push(stdHours);
+          monthlyScoreMap.set(monthKey, list);
+        }
+
+        const cardId = String(ev.card_id || '');
+        roles.push({
+          roleTitle,
+          skillName,
+          grade,
+          score,
+          tierNumber,
+          standardHours: stdHours,
+          validUntil,
+          isCurrentlyActive,
+          activityCardId: cardId,
+          activityTitle: String(ev.activity_title || ''),
+          directReportUrl: cardId ? `/explore?card=${encodeURIComponent(cardId)}` : '/explore',
+        });
+      }
+
+      const totalStandardHours = roles.reduce((sum, r) => sum + r.standardHours, 0);
+      const monthlyAllocations = allocateMonthlyStandardHours(totalStandardHours, policy);
+      const monthlyRecords = Array.from(monthlyScoreMap.entries()).map(([monthKey, scores]) => ({
+        monthKey,
+        scores,
+      }));
+      const rollingRes = computeRollingAverage(
+        monthlyRecords.length > 0
+          ? monthlyRecords
+          : monthlyAllocations.map((m) => ({
+              monthKey: `m-${String(m.monthIndex).padStart(2, '0')}`,
+              scores: [m.allocatedHours],
+            })),
+        policy.rollingMonthsWindow
+      );
+      const rollingAverageHours = rollingRes.averageScore ?? 0;
+
+      const userDistEvals = distRows.filter(
+        (d) =>
+          d.userId === userId ||
+          (phone && d.userPhone.replace(/\D/g, '') === phone.replace(/\D/g, ''))
+      );
+      const distributorAminDays = userDistEvals.reduce((sum, d) => sum + d.aminDaysAwarded, 0);
+
+      const payments = ledgerRows.filter((p) => p.userId === userId);
+
+      return {
+        userId,
+        fullName,
+        nationalCode,
+        phone,
+        seminaryStatus,
+        approvedEvaluationsCount: roles.filter((r) => r.grade !== 'D').length,
+        totalStandardHours,
+        monthlyAllocations,
+        rollingAverageHours,
+        distributorAminDays,
+        roles,
+        payments,
+      };
+    });
+
+    return {
+      policyVersion: policy.version,
+      generatedAt: new Date().toISOString(),
+      users,
+    };
   }
 
   public getUnifiedDatabaseOverview(): UnifiedDatabaseOverview {
