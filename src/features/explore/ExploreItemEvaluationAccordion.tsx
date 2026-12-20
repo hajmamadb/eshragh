@@ -15,7 +15,7 @@ export interface EvaluatorIdentity {
 }
 
 interface ExploreItemEvaluationAccordionProps {
-  targetType: 'product' | 'environment';
+  targetType: 'product' | 'environment' | 'activity';
   targetId: string;
   targetTitle: string;
   activityItemId?: string;
@@ -224,7 +224,12 @@ export const ExploreItemEvaluationAccordion: React.FC<
         <div className="flex items-center gap-1.5 text-xs font-bold text-brand-primary">
           <AssessmentIcon className="h-4 w-4 text-brand-tertiary" />
           <span>
-            فرم ارزیابی ۴ مولفه‌ای {targetType === 'product' ? 'محصول' : 'محیط'}
+            فرم ارزیابی ۴ مولفه‌ای{' '}
+            {targetType === 'product'
+              ? 'محصول'
+              : targetType === 'environment'
+              ? 'محیط'
+              : 'فعالیت'}
           </span>
         </div>
         <div className="flex items-center gap-1.5">

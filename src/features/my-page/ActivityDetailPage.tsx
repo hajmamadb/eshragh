@@ -47,10 +47,20 @@ import {
 } from '../../lib/skill-evaluation';
 import { getReferenceCatalogList } from '../../services/catalog.service';
 import {
+  ExplorePeerEvaluationRecord,
+  fetchPublicExploreSnapshotFromDb,
   fetchSkillEvaluationsFromDb,
+  getCachedExploreSnapshot,
   getCachedSkillEvaluations,
   respondToSkillRenewalInDb,
 } from '../../services/state-sync.service';
+import { getAuthSession } from '../../services/auth.service';
+import { getAccountScopeKey, readScopedStorage, STORAGE_KEYS } from '../../lib/storage';
+import {
+  EvaluatorIdentity,
+  ExploreItemEvaluationAccordion,
+  ExploreItemEvaluationTrigger,
+} from '../explore/ExploreItemEvaluationAccordion';
 import { SkillEvaluationRecord, SkillEvaluationStore } from '../../types/admin';
 import { detectPlatformFromUrl, normalizeSafeHttpUrl } from '../../lib/validation';
 import {
@@ -90,6 +100,7 @@ interface ActivityDetailPageProps {
   openRenewalFormInitially?: boolean;
   initialRenewalItemId?: string | null;
   ownerUserId?: string;
+  evaluator?: EvaluatorIdentity;
   activityTeamMembers?: Array<{
     id: string;
     fullName: string;
@@ -435,6 +446,7 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   openRenewalFormInitially = false,
   initialRenewalItemId = null,
   ownerUserId,
+  evaluator: evaluatorProp,
   activityTeamMembers = [],
   onBack,
   onUpdateCard,
@@ -902,9 +914,45 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
     setShowEditModal(false);
   };
 
+  const [peerEvalOpen, setPeerEvalOpen] = useState(false);
+  const [activityPeerEvaluations, setActivityPeerEvaluations] = useState<
+    ExplorePeerEvaluationRecord[]
+  >(() => getCachedExploreSnapshot().peerEvaluations[`activity:${card.id}`] || []);
+
+  const resolvedEvaluator = useMemo<EvaluatorIdentity>(() => {
+    if (evaluatorProp) return evaluatorProp;
+    const session = getAuthSession();
+    const u = session.user;
+    const scopeKey = getAccountScopeKey(u);
+    const fullName = u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() || 'کاربر اشراق' : 'کاربر اشراق';
+    const socialMeta = readScopedStorage<{ username?: string }>(
+      STORAGE_KEYS.SOCIAL_PROFILE,
+      {},
+      scopeKey
+    );
+    return {
+      scopeKey,
+      userId: u?.id,
+      fullName,
+      username: socialMeta.username || undefined,
+    };
+  }, [evaluatorProp]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchPublicExploreSnapshotFromDb().then((snap) => {
+      if (active) {
+        setActivityPeerEvaluations(snap.peerEvaluations[`activity:${card.id}`] || []);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [card.id]);
+
   return (
     <div className="motion-enter space-y-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
@@ -914,27 +962,50 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
           <span>{backLabel}</span>
         </button>
 
-        {!readOnly &&
-          (isOwner ? (
-            <button
-              type="button"
-              onClick={handleOpenEditModal}
-              className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
-            >
-              <Edit3 className="h-4 w-4" />
-              <span>ویرایش و اصلاح</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowCollabModal(true)}
-              className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
-            >
-              <Handshake className="h-4 w-4" />
-              <span>{hasSentCollaboration ? 'پیشنهاد مجدد همکاری' : 'پیشنهاد همکاری'}</span>
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <ExploreItemEvaluationTrigger
+            evaluations={activityPeerEvaluations}
+            evaluatorScopeKey={resolvedEvaluator.scopeKey}
+            isOpen={peerEvalOpen}
+            onToggle={() => setPeerEvalOpen((prev) => !prev)}
+          />
+
+          {!readOnly &&
+            (isOwner ? (
+              <button
+                type="button"
+                onClick={handleOpenEditModal}
+                className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
+              >
+                <Edit3 className="h-4 w-4" />
+                <span>ویرایش و اصلاح</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowCollabModal(true)}
+                className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
+              >
+                <Handshake className="h-4 w-4" />
+                <span>{hasSentCollaboration ? 'پیشنهاد مجدد همکاری' : 'پیشنهاد همکاری'}</span>
+              </button>
+            ))}
+        </div>
       </div>
+
+      <ExploreItemEvaluationAccordion
+        targetType="activity"
+        targetId={card.id}
+        targetTitle={card.title}
+        activityItemId={card.id}
+        ownerUsername={ownerUsername}
+        evaluator={resolvedEvaluator}
+        evaluations={activityPeerEvaluations}
+        isOpen={peerEvalOpen}
+        onToggle={() => setPeerEvalOpen((prev) => !prev)}
+        onEvaluationsUpdated={(_key, updatedList) => setActivityPeerEvaluations(updatedList)}
+        onNotify={(type, title, desc) => onNotify?.(type, title, desc)}
+      />
 
       {/* Main Hero Card */}
       <section className="rounded-[16px] border border-ui-border bg-brand-surface p-4 space-y-3">

@@ -701,6 +701,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onUpdateCard={isOwnCard && onChangeActivity ? handleUpdateOwnCard : undefined}
+        onNotify={onNotify}
         onSubmitCollaboration={handleSubmitCollaboration}
       />
     );

@@ -629,7 +629,7 @@ export interface PublicExploreSkillEvaluation {
 
 export interface ExplorePeerEvaluationRecord {
   id: string;
-  targetType: 'product' | 'environment';
+  targetType: 'product' | 'environment' | 'activity';
   targetId: string;
   targetTitle: string;
   activityItemId: string;
@@ -736,7 +736,7 @@ export async function fetchPublicExploreSnapshotFromDb(): Promise<PublicExploreS
 }
 
 export async function submitExplorePeerEvaluation(payload: {
-  targetType: 'product' | 'environment';
+  targetType: 'product' | 'environment' | 'activity';
   targetId: string;
   targetTitle: string;
   activityItemId?: string;

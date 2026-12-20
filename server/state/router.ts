@@ -426,8 +426,12 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         note?: string;
       };
 
-      if (body.targetType !== 'product' && body.targetType !== 'environment') {
-        return res.status(400).json({ error: 'نوع آیتم ارزیابی (محصول یا محیط) معتبر نیست.' });
+      if (
+        body.targetType !== 'product' &&
+        body.targetType !== 'environment' &&
+        body.targetType !== 'activity'
+      ) {
+        return res.status(400).json({ error: 'نوع آیتم ارزیابی (محصول، محیط یا فعالیت) معتبر نیست.' });
       }
       if (!body.targetId || !body.targetTitle) {
         return res.status(400).json({ error: 'شناسه و عنوان آیتم ارزیابی الزامی است.' });

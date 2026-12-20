@@ -166,6 +166,34 @@ export function computeRemainingDays(expiresAt?: string): number | null {
   return Math.max(0, diff);
 }
 
+function normalizePublicProductUrl(raw?: string): string | undefined {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return undefined;
+  const full = /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')
+    ? trimmed
+    : `https://${trimmed}`;
+  return full;
+}
+
+function isOldPrivateDashboardUrl(url?: string): boolean {
+  return Boolean(url && /my\.eshragh\.ir\/dashboard\//i.test(url));
+}
+
+function detectDirectMediaType(url?: string): 'image' | 'video' | 'audio' | null {
+  if (!url) return null;
+  const lower = url.toLowerCase();
+  if (lower.startsWith('data:image/') || /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/.test(lower)) {
+    return 'image';
+  }
+  if (lower.startsWith('data:video/') || /\.(mp4|webm|mov|m4v|ogv)(\?.*)?$/.test(lower)) {
+    return 'video';
+  }
+  if (lower.startsWith('data:audio/') || /\.(mp3|wav|ogg|m4a|aac)(\?.*)?$/.test(lower)) {
+    return 'audio';
+  }
+  return null;
+}
+
 export function extractProductsFromActivities(
   items: ExploreActivityItem[]
 ): DiscoveredProductItem[] {
@@ -174,6 +202,17 @@ export function extractProductsFromActivities(
 
   for (const item of items) {
     const { card } = item;
+    // Find best public work URL on this card (e.g. telewebion, aparat, eitaa, website)
+    const fallbackPublicUrl = (() => {
+      const envUrls = (card.environments || [])
+        .map((e) => normalizePublicProductUrl(e.url))
+        .filter((u): u is string => Boolean(u && !isOldPrivateDashboardUrl(u)));
+      const mediaFirst = envUrls.find((u) =>
+        /telewebion|aparat|youtube|eitaa|bale|instagram|t\.me|rubika/i.test(u)
+      );
+      return mediaFirst || envUrls[0];
+    })();
+
     // 1. Attached media files
     for (const media of card.mediaAttachments || []) {
       const key = `media-${card.id}-${media.id || media.name}`;
@@ -194,6 +233,10 @@ export function extractProductsFromActivities(
           : kind === 'audio'
           ? 'صوت / پادکست'
           : 'سند / نوشتار';
+      const mediaUrl =
+        (media as unknown as { url?: string; fileUrl?: string }).url ||
+        (media as unknown as { url?: string; fileUrl?: string }).fileUrl ||
+        fallbackPublicUrl;
       products.push({
         id: key,
         title: media.name || card.title,
@@ -201,6 +244,7 @@ export function extractProductsFromActivities(
         kind,
         kindLabel,
         sourceLabel: 'پیوست فعالیت',
+        url: normalizePublicProductUrl(mediaUrl),
         previewDataUrl: kind === 'image' ? card.coverImageDataUrl : undefined,
         fileSizeLabel: media.sizeKb ? `${Math.round(media.sizeKb)} KB` : undefined,
         activityItemId: item.id,
@@ -222,16 +266,24 @@ export function extractProductsFromActivities(
       if (seen.has(key)) continue;
       seen.add(key);
       const lower = outputTitle.toLowerCase();
-      const kind: DiscoveredProductItem['kind'] = /پوستر|تصویر|گرافیک|اینفوگرافیک|عکس/.test(lower)
-        ? 'image'
-        : /ویدئو|فیلم|کلیپ|موشن|مستند|تیزر/.test(lower)
-        ? 'video'
-        : /پادکست|صوت|آوا|نریشن/.test(lower)
-        ? 'audio'
-        : 'document';
+      const directMediaFromOutput = /^https?:\/\//i.test(outputTitle)
+        ? normalizePublicProductUrl(outputTitle)
+        : undefined;
+      const directType = detectDirectMediaType(directMediaFromOutput);
+      const kind: DiscoveredProductItem['kind'] =
+        directType ||
+        (/پوستر|تصویر|گرافیک|اینفوگرافیک|عکس/.test(lower)
+          ? 'image'
+          : /ویدئو|فیلم|کلیپ|موشن|مستند|تیزر|انیمیشن/.test(lower)
+          ? 'video'
+          : /پادکست|صوت|آوا|نریشن|شنیداری/.test(lower)
+          ? 'audio'
+          : directMediaFromOutput
+          ? 'link'
+          : 'document');
       products.push({
         id: key,
-        title: outputTitle,
+        title: directMediaFromOutput ? card.title : outputTitle,
         description: card.summary || `خروجی و محصول کشف‌شده از فعالیت «${card.title}»`,
         kind,
         kindLabel:
@@ -243,7 +295,13 @@ export function extractProductsFromActivities(
             ? 'صوت / پادکست'
             : 'محصول و تولید',
         sourceLabel: 'کشف‌شده از فعالیت',
-        previewDataUrl: kind === 'image' ? card.coverImageDataUrl : undefined,
+        url: directMediaFromOutput || fallbackPublicUrl,
+        previewDataUrl:
+          directType === 'image'
+            ? directMediaFromOutput
+            : kind === 'image'
+            ? card.coverImageDataUrl
+            : undefined,
         activityItemId: item.id,
         activityTitle: card.title,
         ownerFullName: item.ownerFullName,
@@ -261,19 +319,30 @@ export function extractProductsFromActivities(
       const key = `verdict-doc-${card.id}-${verdict.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const cleanUrl = verdict.submittedDocumentUrl
-        ? /^https?:\/\//i.test(verdict.submittedDocumentUrl.trim())
-          ? verdict.submittedDocumentUrl.trim()
-          : `https://${verdict.submittedDocumentUrl.trim()}`
-        : undefined;
+      const rawUrl = normalizePublicProductUrl(verdict.submittedDocumentUrl);
+      const bestUrl =
+        rawUrl && !isOldPrivateDashboardUrl(rawUrl)
+          ? rawUrl
+          : fallbackPublicUrl || rawUrl;
+      const directType = detectDirectMediaType(bestUrl);
       products.push({
         id: key,
         title: verdict.submittedDocumentName || `مستند ${verdict.name}`,
         description: verdict.submittedDocumentNote || `مستند ارائه‌شده برای «${verdict.name}»`,
-        kind: cleanUrl ? 'link' : 'document',
-        kindLabel: cleanUrl ? 'لینک اثر / مستند' : 'مستند مهارتی',
+        kind: directType || (bestUrl ? 'link' : 'document'),
+        kindLabel:
+          directType === 'image'
+            ? 'تصویر / پوستر'
+            : directType === 'video'
+            ? 'ویدئو'
+            : directType === 'audio'
+            ? 'صوت / پادکست'
+            : bestUrl
+            ? 'لینک اثر / مستند'
+            : 'مستند مهارتی',
         sourceLabel: 'مستند نقش‌ـ‌مهارت',
-        url: cleanUrl,
+        url: bestUrl,
+        previewDataUrl: directType === 'image' ? bestUrl : undefined,
         activityItemId: item.id,
         activityTitle: card.title,
         ownerFullName: item.ownerFullName,
@@ -290,19 +359,30 @@ export function extractProductsFromActivities(
       const key = `cont-${card.id}-${log.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const cleanUrl = log.link
-        ? /^https?:\/\//i.test(log.link.trim())
-          ? log.link.trim()
-          : `https://${log.link.trim()}`
-        : undefined;
+      const rawUrl = normalizePublicProductUrl(log.link);
+      const bestUrl =
+        rawUrl && !isOldPrivateDashboardUrl(rawUrl)
+          ? rawUrl
+          : fallbackPublicUrl || rawUrl;
+      const directType = detectDirectMediaType(bestUrl);
       products.push({
         id: key,
         title: log.skillName ? `گزارش استمرار ${log.skillName}` : `گزارش فعالیت · ${card.title}`,
         description: log.note,
-        kind: cleanUrl ? 'link' : 'document',
-        kindLabel: cleanUrl ? 'لینک گزارش فعالیت' : 'گزارش استمرار',
+        kind: directType || (bestUrl ? 'link' : 'document'),
+        kindLabel:
+          directType === 'image'
+            ? 'تصویر / پوستر'
+            : directType === 'video'
+            ? 'ویدئو'
+            : directType === 'audio'
+            ? 'صوت / پادکست'
+            : bestUrl
+            ? 'لینک گزارش فعالیت'
+            : 'گزارش استمرار',
         sourceLabel: 'گزارش فعالیت',
-        url: cleanUrl,
+        url: bestUrl,
+        previewDataUrl: directType === 'image' ? bestUrl : undefined,
         activityItemId: item.id,
         activityTitle: card.title,
         ownerFullName: item.ownerFullName,
@@ -891,29 +971,55 @@ export const ExploreProductsTab: React.FC<ExploreProductsTabProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3">
-          {filtered.map((prod) => (
+          {filtered.map((prod) => {
+            const directMediaType = detectDirectMediaType(prod.url);
+            const inlineImageSrc =
+              prod.previewDataUrl || (directMediaType === 'image' ? prod.url : undefined);
+            const inlineVideoSrc = directMediaType === 'video' ? prod.url : undefined;
+            const inlineAudioSrc = directMediaType === 'audio' ? prod.url : undefined;
+
+            return (
             <article
               key={prod.id}
               className="overflow-hidden rounded-[16px] border border-ui-border bg-brand-surface shadow-xs"
             >
-              {prod.previewDataUrl && prod.kind === 'image' && (
+              {inlineImageSrc && (
                 <button
                   type="button"
                   onClick={() =>
                     onOpenLightbox({
-                      src: prod.previewDataUrl!,
+                      src: inlineImageSrc,
                       title: prod.title,
                       subtitle: `اثر ${prod.ownerFullName} · ${prod.activityTitle}`,
                     })
                   }
-                  className="block max-h-52 w-full overflow-hidden bg-ui-subtle"
+                  className="block max-h-56 w-full overflow-hidden bg-ui-subtle"
                 >
                   <img
-                    src={prod.previewDataUrl}
+                    src={inlineImageSrc}
                     alt={prod.title}
-                    className="h-48 w-full object-cover transition-transform duration-200 hover:scale-[1.02]"
+                    loading="lazy"
+                    className="h-52 w-full object-cover transition-transform duration-200 hover:scale-[1.02]"
                   />
                 </button>
+              )}
+
+              {inlineVideoSrc && (
+                <div className="bg-black">
+                  <video
+                    controls
+                    playsInline
+                    preload="metadata"
+                    src={inlineVideoSrc}
+                    className="max-h-60 w-full"
+                  />
+                </div>
+              )}
+
+              {inlineAudioSrc && (
+                <div className="border-b border-ui-border bg-ui-subtle px-3.5 py-2.5">
+                  <audio controls preload="metadata" src={inlineAudioSrc} className="w-full" />
+                </div>
               )}
 
               <div className="space-y-2.5 p-3.5">
@@ -975,12 +1081,27 @@ export const ExploreProductsTab: React.FC<ExploreProductsTabProps> = ({
                     <a
                       href={prod.url}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-brand-primary px-3 text-xs font-bold text-brand-surface"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       <span>مشاهده اثر</span>
                     </a>
+                  ) : inlineImageSrc ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenLightbox({
+                          src: inlineImageSrc,
+                          title: prod.title,
+                          subtitle: `اثر ${prod.ownerFullName} · ${prod.activityTitle}`,
+                        })
+                      }
+                      className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-brand-primary px-3 text-xs font-bold text-brand-surface"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      <span>مشاهده تصویر اثر</span>
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -1035,7 +1156,8 @@ export const ExploreProductsTab: React.FC<ExploreProductsTabProps> = ({
                 />
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
