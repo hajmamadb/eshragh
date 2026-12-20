@@ -39,9 +39,9 @@ export const EXPLORE_TABS_META: ExploreTabMeta[] = [
   },
   {
     id: 'profiles',
-    label: 'پروفایل‌ها',
-    fullLabel: 'پروفایل کاربران',
-    searchPlaceholder: 'جستجو در نام، نام کاربری، استان، تشکل یا مهارت...',
+    label: 'کنشگران',
+    fullLabel: 'کنشگران سامانه اشراق',
+    searchPlaceholder: 'جستجو در نام کنشگر، نام کاربری، استان، تشکل یا مهارت...',
     icon: Users,
   },
   {

@@ -585,7 +585,7 @@ export const ExploreProfilesTab: React.FC<ExploreProfilesTabProps> = ({
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {(
           [
-            { id: 'all', label: 'همه کاربران' },
+            { id: 'all', label: 'همه کنشگران' },
             { id: 'verified', label: 'احراز هویت‌شده' },
             { id: 'graded', label: 'دارای سطح مهارت' },
             { id: 'following', label: 'دنبال‌شده‌ها' },
@@ -608,13 +608,13 @@ export const ExploreProfilesTab: React.FC<ExploreProfilesTabProps> = ({
 
       <div className="text-xs font-medium text-status-gray tabular-nums">
         <strong className="font-bold text-brand-primary">{toPersianDigits(filtered.length)}</strong>{' '}
-        کاربر فعال در سامانه
+        کنشگر فعال در سامانه
       </div>
 
       {filtered.length === 0 ? (
         <div className="rounded-[16px] border border-dashed border-ui-border-strong bg-brand-surface p-6 text-center space-y-2">
           <Users className="mx-auto h-7 w-7 text-brand-tertiary" />
-          <div className="text-sm font-bold text-brand-primary">کاربری با این فیلتر پیدا نشد</div>
+          <div className="text-sm font-bold text-brand-primary">کنشگری با این فیلتر پیدا نشد</div>
         </div>
       ) : (
         <div className="space-y-3">
