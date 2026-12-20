@@ -674,6 +674,31 @@ export class EshraghCoreDatabase {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS explore_peer_evaluations (
+        id TEXT PRIMARY KEY,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        target_title TEXT NOT NULL,
+        activity_item_id TEXT NOT NULL DEFAULT '',
+        owner_username TEXT NOT NULL DEFAULT '',
+        evaluator_scope_key TEXT NOT NULL,
+        evaluator_user_id TEXT NOT NULL DEFAULT '',
+        evaluator_name TEXT NOT NULL,
+        evaluator_username TEXT NOT NULL DEFAULT '',
+        quantity_score INTEGER NOT NULL,
+        quality_score INTEGER NOT NULL,
+        content_score INTEGER NOT NULL,
+        environment_score INTEGER NOT NULL,
+        total_score INTEGER NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(target_type, target_id, evaluator_scope_key)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_explore_peer_evals_target
+        ON explore_peer_evaluations(target_type, target_id);
     `);
     this.db
       .prepare(
@@ -4422,6 +4447,202 @@ export class EshraghCoreDatabase {
     }
 
     return profiles;
+  }
+
+  public listExplorePeerEvaluations(): Record<
+    string,
+    Array<{
+      id: string;
+      targetType: 'product' | 'environment';
+      targetId: string;
+      targetTitle: string;
+      activityItemId: string;
+      ownerUsername: string;
+      evaluatorScopeKey: string;
+      evaluatorUserId: string;
+      evaluatorName: string;
+      evaluatorUsername: string;
+      scores: {
+        quantity: number;
+        quality: number;
+        content: number;
+        environment: number;
+      };
+      totalScore: number;
+      note: string;
+      createdAt: string;
+      updatedAt: string;
+    }>
+  > {
+    const rows = this.db
+      .prepare(
+        `SELECT id, target_type, target_id, target_title, activity_item_id, owner_username,
+                evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
+                quantity_score, quality_score, content_score, environment_score, total_score,
+                note, created_at, updated_at
+         FROM explore_peer_evaluations
+         ORDER BY updated_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const grouped: Record<
+      string,
+      Array<{
+        id: string;
+        targetType: 'product' | 'environment';
+        targetId: string;
+        targetTitle: string;
+        activityItemId: string;
+        ownerUsername: string;
+        evaluatorScopeKey: string;
+        evaluatorUserId: string;
+        evaluatorName: string;
+        evaluatorUsername: string;
+        scores: {
+          quantity: number;
+          quality: number;
+          content: number;
+          environment: number;
+        };
+        totalScore: number;
+        note: string;
+        createdAt: string;
+        updatedAt: string;
+      }>
+    > = {};
+
+    for (const r of rows) {
+      const targetType = r.target_type === 'environment' ? 'environment' : 'product';
+      const targetId = String(r.target_id || '');
+      const key = `${targetType}:${targetId}`;
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push({
+        id: String(r.id || ''),
+        targetType,
+        targetId,
+        targetTitle: String(r.target_title || ''),
+        activityItemId: String(r.activity_item_id || ''),
+        ownerUsername: String(r.owner_username || ''),
+        evaluatorScopeKey: String(r.evaluator_scope_key || ''),
+        evaluatorUserId: String(r.evaluator_user_id || ''),
+        evaluatorName: String(r.evaluator_name || 'کاربر اشراق'),
+        evaluatorUsername: String(r.evaluator_username || ''),
+        scores: {
+          quantity: Number(r.quantity_score || 0),
+          quality: Number(r.quality_score || 0),
+          content: Number(r.content_score || 0),
+          environment: Number(r.environment_score || 0),
+        },
+        totalScore: Number(r.total_score || 0),
+        note: String(r.note || ''),
+        createdAt: String(r.created_at || ''),
+        updatedAt: String(r.updated_at || ''),
+      });
+    }
+
+    return grouped;
+  }
+
+  public upsertExplorePeerEvaluation(input: {
+    targetType: 'product' | 'environment';
+    targetId: string;
+    targetTitle: string;
+    activityItemId?: string;
+    ownerUsername?: string;
+    evaluatorScopeKey: string;
+    evaluatorUserId?: string;
+    evaluatorName: string;
+    evaluatorUsername?: string;
+    scores: {
+      quantity: number;
+      quality: number;
+      content: number;
+      environment: number;
+    };
+    note?: string;
+  }) {
+    const clamp = (n: number) => Math.max(0, Math.min(25, Math.round(Number(n) || 0)));
+    const quantity = clamp(input.scores.quantity);
+    const quality = clamp(input.scores.quality);
+    const content = clamp(input.scores.content);
+    const environment = clamp(input.scores.environment);
+    const totalScore = quantity + quality + content + environment;
+    const now = new Date().toISOString();
+    const id = `pe-${input.targetType}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const existing = this.db
+      .prepare(
+        `SELECT id, created_at FROM explore_peer_evaluations
+         WHERE target_type = ? AND target_id = ? AND evaluator_scope_key = ?`
+      )
+      .get(input.targetType, input.targetId, input.evaluatorScopeKey) as
+      | { id: string; created_at: string }
+      | undefined;
+
+    const recordId = existing?.id || id;
+    const createdAt = existing?.created_at || now;
+
+    this.db
+      .prepare(
+        `INSERT INTO explore_peer_evaluations (
+          id, target_type, target_id, target_title, activity_item_id, owner_username,
+          evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
+          quantity_score, quality_score, content_score, environment_score, total_score,
+          note, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(target_type, target_id, evaluator_scope_key) DO UPDATE SET
+          target_title = excluded.target_title,
+          activity_item_id = excluded.activity_item_id,
+          owner_username = excluded.owner_username,
+          evaluator_user_id = excluded.evaluator_user_id,
+          evaluator_name = excluded.evaluator_name,
+          evaluator_username = excluded.evaluator_username,
+          quantity_score = excluded.quantity_score,
+          quality_score = excluded.quality_score,
+          content_score = excluded.content_score,
+          environment_score = excluded.environment_score,
+          total_score = excluded.total_score,
+          note = excluded.note,
+          updated_at = excluded.updated_at`
+      )
+      .run(
+        recordId,
+        input.targetType,
+        input.targetId,
+        input.targetTitle.trim().slice(0, 240),
+        (input.activityItemId || '').trim().slice(0, 180),
+        (input.ownerUsername || '').trim().slice(0, 120),
+        input.evaluatorScopeKey.trim().slice(0, 120),
+        (input.evaluatorUserId || '').trim().slice(0, 120),
+        input.evaluatorName.trim().slice(0, 120),
+        (input.evaluatorUsername || '').trim().slice(0, 120),
+        quantity,
+        quality,
+        content,
+        environment,
+        totalScore,
+        (input.note || '').trim().slice(0, 1500),
+        createdAt,
+        now
+      );
+
+    return {
+      id: recordId,
+      targetType: input.targetType,
+      targetId: input.targetId,
+      targetTitle: input.targetTitle.trim().slice(0, 240),
+      activityItemId: (input.activityItemId || '').trim(),
+      ownerUsername: (input.ownerUsername || '').trim(),
+      evaluatorScopeKey: input.evaluatorScopeKey.trim(),
+      evaluatorUserId: (input.evaluatorUserId || '').trim(),
+      evaluatorName: input.evaluatorName.trim(),
+      evaluatorUsername: (input.evaluatorUsername || '').trim(),
+      scores: { quantity, quality, content, environment },
+      totalScore,
+      note: (input.note || '').trim().slice(0, 1500),
+      createdAt,
+      updatedAt: now,
+    };
   }
 
   public getExploreSavesByCardId(): Record<string, string[]> {

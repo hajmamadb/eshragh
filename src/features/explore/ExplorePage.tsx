@@ -38,6 +38,7 @@ import {
   writeScopedStorage,
 } from '../../lib/storage';
 import {
+  ExplorePeerEvaluationRecord,
   fetchPublicExploreSnapshotFromDb,
   getCachedExploreSavesByCardId,
   getCachedExploreSnapshot,
@@ -287,6 +288,9 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   const [dbSkillEvaluations, setDbSkillEvaluations] = useState<
     Record<string, PublicExploreSkillEvaluation>
   >(() => getCachedExploreSnapshot().skillEvaluations);
+  const [dbPeerEvaluations, setDbPeerEvaluations] = useState<
+    Record<string, ExplorePeerEvaluationRecord[]>
+  >(() => getCachedExploreSnapshot().peerEvaluations);
   const [savesByCardId, setSavesByCardId] = useState<Record<string, string[]>>(() =>
     getCachedExploreSavesByCardId()
   );
@@ -299,6 +303,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         setDbProfiles(snap.profiles);
         setDbReviewStatuses(snap.reviewStatuses);
         setDbSkillEvaluations(snap.skillEvaluations);
+        setDbPeerEvaluations(snap.peerEvaluations);
         setSavesByCardId(snap.savesByCardId);
       }
     });
@@ -306,6 +311,16 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       active = false;
     };
   }, [accountScopeKey, activity.profileCards.length]);
+
+  const handlePeerEvaluationsUpdated = (
+    targetKey: string,
+    updatedList: ExplorePeerEvaluationRecord[]
+  ) => {
+    setDbPeerEvaluations((prev) => ({
+      ...prev,
+      [targetKey]: updatedList,
+    }));
+  };
 
   useEffect(() => {
     setInteractions(loadInteractionsForAccount(accountScopeKey));
@@ -851,6 +866,20 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         <ExploreProductsTab
           products={discoveredProducts}
           searchQuery={searchQuery}
+          evaluator={{
+            scopeKey: accountScopeKey,
+            userId: user?.id,
+            fullName: currentUserFullName,
+            username:
+              readScopedStorage<{ username?: string }>(
+                STORAGE_KEYS.SOCIAL_PROFILE,
+                {},
+                accountScopeKey
+              ).username || undefined,
+          }}
+          peerEvaluations={dbPeerEvaluations}
+          onPeerEvaluationsUpdated={handlePeerEvaluationsUpdated}
+          onNotify={onNotify}
           onOpenActivity={handleOpenActivityDetail}
           onOpenProfile={handleOpenProfileByUsername}
           onOpenLightbox={(img) => setLightboxImage(img)}
@@ -862,6 +891,20 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         <ExploreEnvironmentsTab
           environments={discoveredEnvironments}
           searchQuery={searchQuery}
+          evaluator={{
+            scopeKey: accountScopeKey,
+            userId: user?.id,
+            fullName: currentUserFullName,
+            username:
+              readScopedStorage<{ username?: string }>(
+                STORAGE_KEYS.SOCIAL_PROFILE,
+                {},
+                accountScopeKey
+              ).username || undefined,
+          }}
+          peerEvaluations={dbPeerEvaluations}
+          onPeerEvaluationsUpdated={handlePeerEvaluationsUpdated}
+          onNotify={onNotify}
           onOpenActivity={handleOpenActivityDetail}
           onOpenProfile={handleOpenProfileByUsername}
           onOpenDirect={onOpenDirectWithUser}

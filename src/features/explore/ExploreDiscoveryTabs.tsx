@@ -25,9 +25,15 @@ import {
 import { ExploreActivityItem } from '../../data/explore-activities';
 import { toPersianDigits } from '../../lib/normalization';
 import {
+  ExplorePeerEvaluationRecord,
   PublicExploreProfileEntry,
   PublicExploreSkillEvaluation,
 } from '../../services/state-sync.service';
+import {
+  EvaluatorIdentity,
+  ExploreItemEvaluationAccordion,
+  ExploreItemEvaluationTrigger,
+} from './ExploreItemEvaluationAccordion';
 import {
   formatPersianMetric,
   renderPlatformIcon,
@@ -777,6 +783,13 @@ export const ExploreProfilesTab: React.FC<ExploreProfilesTabProps> = ({
 interface ExploreProductsTabProps {
   products: DiscoveredProductItem[];
   searchQuery: string;
+  evaluator: EvaluatorIdentity;
+  peerEvaluations: Record<string, ExplorePeerEvaluationRecord[]>;
+  onPeerEvaluationsUpdated: (
+    targetKey: string,
+    updatedList: ExplorePeerEvaluationRecord[]
+  ) => void;
+  onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
   onOpenActivity: (itemId: string) => void;
   onOpenProfile: (username: string) => void;
   onOpenLightbox: (img: { src: string; title: string; subtitle?: string }) => void;
@@ -786,12 +799,17 @@ interface ExploreProductsTabProps {
 export const ExploreProductsTab: React.FC<ExploreProductsTabProps> = ({
   products,
   searchQuery,
+  evaluator,
+  peerEvaluations,
+  onPeerEvaluationsUpdated,
+  onNotify,
   onOpenActivity,
   onOpenProfile,
   onOpenLightbox,
   onOpenDirect,
 }) => {
   const [kindFilter, setKindFilter] = useState<'all' | DiscoveredProductItem['kind']>('all');
+  const [openEvalId, setOpenEvalId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -952,7 +970,7 @@ export const ExploreProductsTab: React.FC<ExploreProductsTabProps> = ({
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {prod.url ? (
                     <a
                       href={prod.url}
@@ -969,9 +987,17 @@ export const ExploreProductsTab: React.FC<ExploreProductsTabProps> = ({
                       onClick={() => onOpenActivity(prod.activityItemId)}
                       className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-brand-primary px-3 text-xs font-bold text-brand-surface"
                     >
-                      <span>مشاهده جزئیات و مستندات</span>
+                      <span>مشاهده جزئیات</span>
                     </button>
                   )}
+                  <ExploreItemEvaluationTrigger
+                    evaluations={peerEvaluations[`product:${prod.id}`] || []}
+                    evaluatorScopeKey={evaluator.scopeKey}
+                    isOpen={openEvalId === prod.id}
+                    onToggle={() =>
+                      setOpenEvalId((prev) => (prev === prod.id ? null : prod.id))
+                    }
+                  />
                   {onOpenDirect && (
                     <button
                       type="button"
@@ -991,6 +1017,22 @@ export const ExploreProductsTab: React.FC<ExploreProductsTabProps> = ({
                     </button>
                   )}
                 </div>
+
+                <ExploreItemEvaluationAccordion
+                  targetType="product"
+                  targetId={prod.id}
+                  targetTitle={prod.title}
+                  activityItemId={prod.activityItemId}
+                  ownerUsername={prod.ownerUsername}
+                  evaluator={evaluator}
+                  evaluations={peerEvaluations[`product:${prod.id}`] || []}
+                  isOpen={openEvalId === prod.id}
+                  onToggle={() =>
+                    setOpenEvalId((prev) => (prev === prod.id ? null : prod.id))
+                  }
+                  onEvaluationsUpdated={onPeerEvaluationsUpdated}
+                  onNotify={onNotify}
+                />
               </div>
             </article>
           ))}
@@ -1006,6 +1048,13 @@ export const ExploreProductsTab: React.FC<ExploreProductsTabProps> = ({
 interface ExploreEnvironmentsTabProps {
   environments: DiscoveredEnvironmentItem[];
   searchQuery: string;
+  evaluator: EvaluatorIdentity;
+  peerEvaluations: Record<string, ExplorePeerEvaluationRecord[]>;
+  onPeerEvaluationsUpdated: (
+    targetKey: string,
+    updatedList: ExplorePeerEvaluationRecord[]
+  ) => void;
+  onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
   onOpenActivity: (itemId: string) => void;
   onOpenProfile: (username: string) => void;
   onOpenDirect?: (peer: DirectPeerTarget) => void;
@@ -1014,12 +1063,17 @@ interface ExploreEnvironmentsTabProps {
 export const ExploreEnvironmentsTab: React.FC<ExploreEnvironmentsTabProps> = ({
   environments,
   searchQuery,
+  evaluator,
+  peerEvaluations,
+  onPeerEvaluationsUpdated,
+  onNotify,
   onOpenActivity,
   onOpenProfile,
   onOpenDirect,
 }) => {
   const [onlyVerified, setOnlyVerified] = useState(true);
   const [platformFilter, setPlatformFilter] = useState<string>('all');
+  const [openEvalId, setOpenEvalId] = useState<string | null>(null);
 
   const availablePlatforms = useMemo(() => {
     const map = new Map<string, string>();
@@ -1205,7 +1259,7 @@ export const ExploreEnvironmentsTab: React.FC<ExploreEnvironmentsTabProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {env.url && (
                   <a
                     href={env.url}
@@ -1217,6 +1271,14 @@ export const ExploreEnvironmentsTab: React.FC<ExploreEnvironmentsTabProps> = ({
                     <span>ورود به محیط</span>
                   </a>
                 )}
+                <ExploreItemEvaluationTrigger
+                  evaluations={peerEvaluations[`environment:${env.id}`] || []}
+                  evaluatorScopeKey={evaluator.scopeKey}
+                  isOpen={openEvalId === env.id}
+                  onToggle={() =>
+                    setOpenEvalId((prev) => (prev === env.id ? null : env.id))
+                  }
+                />
                 {onOpenDirect && (
                   <button
                     type="button"
@@ -1229,13 +1291,29 @@ export const ExploreEnvironmentsTab: React.FC<ExploreEnvironmentsTabProps> = ({
                         isVerified: env.ownerIdentityVerified,
                       })
                     }
-                    className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[10px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
                   >
                     <Handshake className="h-3.5 w-3.5" />
-                    <span>هم‌افزایی رسانه‌ای</span>
+                    <span>هم‌افزایی</span>
                   </button>
                 )}
               </div>
+
+              <ExploreItemEvaluationAccordion
+                targetType="environment"
+                targetId={env.id}
+                targetTitle={env.title}
+                activityItemId={env.activityItemId}
+                ownerUsername={env.ownerUsername}
+                evaluator={evaluator}
+                evaluations={peerEvaluations[`environment:${env.id}`] || []}
+                isOpen={openEvalId === env.id}
+                onToggle={() =>
+                  setOpenEvalId((prev) => (prev === env.id ? null : env.id))
+                }
+                onEvaluationsUpdated={onPeerEvaluationsUpdated}
+                onNotify={onNotify}
+              />
             </article>
           ))}
         </div>

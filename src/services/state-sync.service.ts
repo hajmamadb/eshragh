@@ -627,18 +627,43 @@ export interface PublicExploreSkillEvaluation {
   status?: string;
 }
 
+export interface ExplorePeerEvaluationRecord {
+  id: string;
+  targetType: 'product' | 'environment';
+  targetId: string;
+  targetTitle: string;
+  activityItemId: string;
+  ownerUsername: string;
+  evaluatorScopeKey: string;
+  evaluatorUserId: string;
+  evaluatorName: string;
+  evaluatorUsername: string;
+  scores: {
+    quantity: number;
+    quality: number;
+    content: number;
+    environment: number;
+  };
+  totalScore: number;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PublicExploreSnapshot {
   entries: PublicExploreFeedEntry[];
   profiles: PublicExploreProfileEntry[];
   savesByCardId: Record<string, string[]>;
   reviewStatuses: Record<string, string>;
   skillEvaluations: Record<string, PublicExploreSkillEvaluation>;
+  peerEvaluations: Record<string, ExplorePeerEvaluationRecord[]>;
 }
 
 let cachedExploreSavesByCardId: Record<string, string[]> = {};
 let cachedExploreProfiles: PublicExploreProfileEntry[] = [];
 let cachedExploreReviewStatuses: Record<string, string> = {};
 let cachedExploreSkillEvaluations: Record<string, PublicExploreSkillEvaluation> = {};
+let cachedExplorePeerEvaluations: Record<string, ExplorePeerEvaluationRecord[]> = {};
 
 export function getCachedExploreSavesByCardId(): Record<string, string[]> {
   return cachedExploreSavesByCardId;
@@ -650,6 +675,7 @@ export function getCachedExploreSnapshot(): Omit<PublicExploreSnapshot, 'entries
     savesByCardId: cachedExploreSavesByCardId,
     reviewStatuses: cachedExploreReviewStatuses,
     skillEvaluations: cachedExploreSkillEvaluations,
+    peerEvaluations: cachedExplorePeerEvaluations,
   };
 }
 
@@ -663,6 +689,7 @@ export async function fetchPublicExploreSnapshotFromDb(): Promise<PublicExploreS
         savesByCardId: cachedExploreSavesByCardId,
         reviewStatuses: cachedExploreReviewStatuses,
         skillEvaluations: cachedExploreSkillEvaluations,
+        peerEvaluations: cachedExplorePeerEvaluations,
       };
     }
     const data = (await response.json()) as {
@@ -671,6 +698,7 @@ export async function fetchPublicExploreSnapshotFromDb(): Promise<PublicExploreS
       savesByCardId?: Record<string, string[]>;
       reviewStatuses?: Record<string, string>;
       skillEvaluations?: Record<string, PublicExploreSkillEvaluation>;
+      peerEvaluations?: Record<string, ExplorePeerEvaluationRecord[]>;
     };
     if (data.savesByCardId && typeof data.savesByCardId === 'object') {
       cachedExploreSavesByCardId = data.savesByCardId;
@@ -684,12 +712,16 @@ export async function fetchPublicExploreSnapshotFromDb(): Promise<PublicExploreS
     if (data.skillEvaluations && typeof data.skillEvaluations === 'object') {
       cachedExploreSkillEvaluations = data.skillEvaluations;
     }
+    if (data.peerEvaluations && typeof data.peerEvaluations === 'object') {
+      cachedExplorePeerEvaluations = data.peerEvaluations;
+    }
     return {
       entries: Array.isArray(data.entries) ? data.entries : [],
       profiles: cachedExploreProfiles,
       savesByCardId: cachedExploreSavesByCardId,
       reviewStatuses: cachedExploreReviewStatuses,
       skillEvaluations: cachedExploreSkillEvaluations,
+      peerEvaluations: cachedExplorePeerEvaluations,
     };
   } catch {
     return {
@@ -698,7 +730,61 @@ export async function fetchPublicExploreSnapshotFromDb(): Promise<PublicExploreS
       savesByCardId: cachedExploreSavesByCardId,
       reviewStatuses: cachedExploreReviewStatuses,
       skillEvaluations: cachedExploreSkillEvaluations,
+      peerEvaluations: cachedExplorePeerEvaluations,
     };
+  }
+}
+
+export async function submitExplorePeerEvaluation(payload: {
+  targetType: 'product' | 'environment';
+  targetId: string;
+  targetTitle: string;
+  activityItemId?: string;
+  ownerUsername?: string;
+  evaluatorScopeKey: string;
+  evaluatorUserId?: string;
+  evaluatorName: string;
+  evaluatorUsername?: string;
+  scores: {
+    quantity: number;
+    quality: number;
+    content: number;
+    environment: number;
+  };
+  note: string;
+}): Promise<{
+  ok: boolean;
+  evaluation?: ExplorePeerEvaluationRecord;
+  evaluationsForTarget?: ExplorePeerEvaluationRecord[];
+  error?: string;
+}> {
+  try {
+    const response = await fetch('/api/state/explore-evaluations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      evaluation?: ExplorePeerEvaluationRecord;
+      evaluationsForTarget?: ExplorePeerEvaluationRecord[];
+      error?: string;
+    };
+    if (!response.ok || !data.ok || !data.evaluation) {
+      return { ok: false, error: data.error || 'ثبت ارزیابی انجام نشد.' };
+    }
+    const key = `${payload.targetType}:${payload.targetId}`;
+    cachedExplorePeerEvaluations = {
+      ...cachedExplorePeerEvaluations,
+      [key]: data.evaluationsForTarget || [data.evaluation],
+    };
+    return {
+      ok: true,
+      evaluation: data.evaluation,
+      evaluationsForTarget: data.evaluationsForTarget,
+    };
+  } catch {
+    return { ok: false, error: 'ارتباط با سرور برای ثبت ارزیابی برقرار نشد.' };
   }
 }
 

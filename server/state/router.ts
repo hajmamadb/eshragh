@@ -384,12 +384,14 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         }
       }
       const skillEvaluations = db.getSkillEvaluations();
+      const peerEvaluations = db.listExplorePeerEvaluations();
       return res.json({
         entries,
         profiles,
         savesByCardId,
         reviewStatuses,
         skillEvaluations,
+        peerEvaluations,
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
@@ -398,6 +400,77 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
           error instanceof Error
             ? error.message
             : 'خطا در دریافت فید اکسپلور از دیتابیس.',
+      });
+    }
+  });
+
+  // Record or update a 4-component peer evaluation for a product or environment in Explore
+  router.post('/explore-evaluations', (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        targetType?: string;
+        targetId?: string;
+        targetTitle?: string;
+        activityItemId?: string;
+        ownerUsername?: string;
+        evaluatorScopeKey?: string;
+        evaluatorUserId?: string;
+        evaluatorName?: string;
+        evaluatorUsername?: string;
+        scores?: {
+          quantity?: number;
+          quality?: number;
+          content?: number;
+          environment?: number;
+        };
+        note?: string;
+      };
+
+      if (body.targetType !== 'product' && body.targetType !== 'environment') {
+        return res.status(400).json({ error: 'نوع آیتم ارزیابی (محصول یا محیط) معتبر نیست.' });
+      }
+      if (!body.targetId || !body.targetTitle) {
+        return res.status(400).json({ error: 'شناسه و عنوان آیتم ارزیابی الزامی است.' });
+      }
+      if (!body.evaluatorScopeKey || !body.evaluatorName) {
+        return res.status(400).json({ error: 'مشخصات ارزیاب برای ثبت ارزیابی الزامی است.' });
+      }
+      if (!body.scores || typeof body.scores !== 'object') {
+        return res.status(400).json({ error: 'امتیاز مولفه‌های چهارگانه الزامی است.' });
+      }
+
+      const evaluation = db.upsertExplorePeerEvaluation({
+        targetType: body.targetType,
+        targetId: String(body.targetId),
+        targetTitle: String(body.targetTitle),
+        activityItemId: body.activityItemId,
+        ownerUsername: body.ownerUsername,
+        evaluatorScopeKey: String(body.evaluatorScopeKey),
+        evaluatorUserId: body.evaluatorUserId,
+        evaluatorName: String(body.evaluatorName),
+        evaluatorUsername: body.evaluatorUsername,
+        scores: {
+          quantity: Number(body.scores.quantity ?? 0),
+          quality: Number(body.scores.quality ?? 0),
+          content: Number(body.scores.content ?? 0),
+          environment: Number(body.scores.environment ?? 0),
+        },
+        note: body.note,
+      });
+
+      const allGrouped = db.listExplorePeerEvaluations();
+      const targetKey = `${evaluation.targetType}:${evaluation.targetId}`;
+      return res.json({
+        ok: true,
+        evaluation,
+        evaluationsForTarget: allGrouped[targetKey] || [evaluation],
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در ثبت ارزیابی در دیتابیس.',
       });
     }
   });
