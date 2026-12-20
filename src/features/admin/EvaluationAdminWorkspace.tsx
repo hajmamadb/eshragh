@@ -45,10 +45,14 @@ import {
 } from '../../lib/skill-evaluation';
 import { getReferenceCatalogValue } from '../../services/catalog.service';
 import {
+  ExplorePeerEvaluationRecord,
+  fetchExplorePeerEvaluationsFromDb,
   fetchRenewalNotificationsFromDb,
   saveSkillEvaluationToDb,
   sendSkillRenewalReminderFromAdmin,
 } from '../../services/state-sync.service';
+import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
+import { UserPeerEvaluationsPanel } from './UserPeerEvaluationsPanel';
 import {
   ActivityRenewalNotification,
   AdminVerificationItem,
@@ -199,6 +203,23 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   onJumpToVerification,
   onNotify,
 }) => {
+  const [workspaceTab, setWorkspaceTab] = useState<'skills' | 'peer_evaluations'>('skills');
+  const [peerEvaluations, setPeerEvaluations] = useState<ExplorePeerEvaluationRecord[]>([]);
+  const [peerEvalsLoading, setPeerEvalsLoading] = useState(false);
+
+  const loadPeerEvaluations = async () => {
+    setPeerEvalsLoading(true);
+    try {
+      const list = await fetchExplorePeerEvaluationsFromDb();
+      setPeerEvaluations(list);
+    } finally {
+      setPeerEvalsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadPeerEvaluations();
+  }, []);
   const GRADE_NOTE_TEMPLATES = getReferenceCatalogValue<Record<'A' | 'B' | 'C' | 'D', string[]>>(
     'skill_grade_note_templates',
     FALLBACK_GRADE_NOTE_TEMPLATES
@@ -1356,6 +1377,63 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
 
   return (
     <div data-eshragh-module="EvaluationAdminWorkspace" className="space-y-5">
+      {/* Sub-tabs: Official Stage-2 Skill Grading vs User Peer Evaluations */}
+      <div
+        role="tablist"
+        aria-label="بخش‌های میز ارزیابی"
+        className="flex flex-wrap items-center gap-2 rounded-[14px] border border-ui-border bg-brand-surface p-2"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspaceTab === 'skills'}
+          onClick={() => setWorkspaceTab('skills')}
+          className={`inline-flex min-h-[42px] items-center gap-2 rounded-[10px] px-4 text-xs font-bold transition-colors ${
+            workspaceTab === 'skills'
+              ? 'bg-brand-primary text-brand-surface shadow-xs'
+              : 'text-brand-text hover:bg-ui-subtle'
+          }`}
+        >
+          <Award className="h-4 w-4 shrink-0" />
+          <span>میز سطح‌بندی مهارت‌ها (الف · ب · ج · د)</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspaceTab === 'peer_evaluations'}
+          onClick={() => {
+            setWorkspaceTab('peer_evaluations');
+            void loadPeerEvaluations();
+          }}
+          className={`inline-flex min-h-[42px] items-center gap-2 rounded-[10px] px-4 text-xs font-bold transition-colors ${
+            workspaceTab === 'peer_evaluations'
+              ? 'bg-brand-primary text-brand-surface shadow-xs'
+              : 'text-brand-text hover:bg-ui-subtle'
+          }`}
+        >
+          <AssessmentIcon className="h-4 w-4 shrink-0" />
+          <span>ارزیابی‌های ثبت‌شده کاربران (محصولات، محیط‌ها، فعالیت‌ها)</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+              workspaceTab === 'peer_evaluations'
+                ? 'bg-white/20 text-white'
+                : 'bg-ui-primary-soft text-brand-primary'
+            }`}
+          >
+            {toPersianDigits(peerEvaluations.length)}
+          </span>
+        </button>
+      </div>
+
+      {workspaceTab === 'peer_evaluations' ? (
+        <UserPeerEvaluationsPanel
+          evaluations={peerEvaluations}
+          loading={peerEvalsLoading}
+          onRefresh={() => void loadPeerEvaluations()}
+        />
+      ) : (
+        <>
       {/* 2-Stage Pipeline Banner */}
       <section className="rounded-[14px] border border-brand-primary/20 bg-gradient-to-l from-ui-primary-soft/80 via-brand-surface to-brand-surface p-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="space-y-1">
@@ -1747,6 +1825,8 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
         subtitle={lightboxImage?.subtitle}
         onClose={() => setLightboxImage(null)}
       />
+        </>
+      )}
     </div>
   );
 };

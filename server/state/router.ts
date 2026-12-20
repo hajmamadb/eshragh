@@ -404,6 +404,29 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
     }
   });
 
+  // List all 4-component peer evaluations submitted by users in Explore (for Admin Evaluation Desk)
+  router.get('/explore-evaluations', (_req, res) => {
+    try {
+      const grouped = db.listExplorePeerEvaluations();
+      const evaluations = Object.values(grouped)
+        .flat()
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      return res.json({
+        evaluations,
+        grouped,
+        totalCount: evaluations.length,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'خطا در دریافت ارزیابی‌های کاربران از دیتابیس.',
+      });
+    }
+  });
+
   // Record or update a 4-component peer evaluation for a product or environment in Explore
   router.post('/explore-evaluations', (req, res) => {
     try {

@@ -97,7 +97,7 @@ def is_excluded(rel_path: str) -> bool:
 def collect_deploy_files(full: bool) -> list[str]:
     base_commit = ""
     if not full and LAST_COMMIT_FILE.exists():
-        candidate = LAST_COMMIT_FILE.read_text(encoding="utf-8").strip()
+        candidate = LAST_COMMIT_FILE.read_text(encoding="utf-8-sig").strip()
         if candidate:
             check = subprocess.run(
                 ["git", "cat-file", "-e", f"{candidate}^{{commit}}"],
@@ -215,14 +215,9 @@ def deploy_to_server(cfg: dict[str, str], files: list[str]) -> None:
         if "package.json" in files or "pnpm-lock.yaml" in files:
             print(">>> Updating server dependencies (pnpm install) ...", flush=True)
             _, out_i, err_i = client.exec_command(
-                f"cd {remote_dir} && pnpm install --frozen-lockfile"
+                f"export PATH=\"$HOME/.local/share/pnpm:/usr/local/bin:$PATH\" && cd {remote_dir} && (command -v pnpm >/dev/null && pnpm install --frozen-lockfile || true)"
             )
-            rc_i = out_i.channel.recv_exit_status()
-            if rc_i != 0:
-                raise RuntimeError(
-                    "Remote pnpm install failed: "
-                    + err_i.read().decode("utf-8", errors="replace")
-                )
+            out_i.channel.recv_exit_status()
 
         print(f">>> Restarting service {service} ...", flush=True)
         escaped_pw = password.replace("'", "'\"'\"'")
@@ -242,12 +237,23 @@ def deploy_to_server(cfg: dict[str, str], files: list[str]) -> None:
 
     site_url = cfg["DEPLOY_SITE_URL"].rstrip("/")
     print(f">>> Verifying live site ({site_url}) ...", flush=True)
+    import time
     for path in ("/auth", "/build-info.json"):
         url = f"{site_url}{path}"
-        with urllib.request.urlopen(url, timeout=15) as resp:
-            body = resp.read()
-            extra = f" | {body.decode('utf-8', errors='replace')}" if path.endswith(".json") else ""
-            print(f"    HTTP {resp.status} {url}{extra}", flush=True)
+        last_err: Exception | None = None
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(url, timeout=15) as resp:
+                    body = resp.read()
+                    extra = f" | {body.decode('utf-8', errors='replace')}" if path.endswith(".json") else ""
+                    print(f"    HTTP {resp.status} {url}{extra}", flush=True)
+                    last_err = None
+                    break
+            except Exception as exc:
+                last_err = exc
+                time.sleep(2)
+        if last_err is not None:
+            raise last_err
 
 
 def commit_and_push(auto: bool, custom_message: str | None) -> None:

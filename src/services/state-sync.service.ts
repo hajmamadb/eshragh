@@ -735,6 +735,23 @@ export async function fetchPublicExploreSnapshotFromDb(): Promise<PublicExploreS
   }
 }
 
+export async function fetchExplorePeerEvaluationsFromDb(): Promise<ExplorePeerEvaluationRecord[]> {
+  try {
+    const response = await fetch('/api/state/explore-evaluations', { cache: 'no-store' });
+    if (!response.ok) return [];
+    const data = (await response.json()) as {
+      evaluations?: ExplorePeerEvaluationRecord[];
+      grouped?: Record<string, ExplorePeerEvaluationRecord[]>;
+    };
+    if (data.grouped && typeof data.grouped === 'object') {
+      cachedExplorePeerEvaluations = data.grouped;
+    }
+    return Array.isArray(data.evaluations) ? data.evaluations : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function submitExplorePeerEvaluation(payload: {
   targetType: 'product' | 'environment' | 'activity';
   targetId: string;
