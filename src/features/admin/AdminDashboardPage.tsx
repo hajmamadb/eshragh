@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { EshraghLogo } from '../../components/brand/EshraghLogo';
+import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
 import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
 import {
   buildAdminDossiers,
@@ -583,7 +584,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <span className="flex items-center gap-2 truncate">
-              <Award
+              <AssessmentIcon
                 className={`h-4 w-4 shrink-0 ${
                   adminSection === 'evaluation' ? 'text-brand-gold-light' : 'text-emerald-600'
                 }`}

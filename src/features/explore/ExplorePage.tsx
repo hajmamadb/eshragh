@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { ActivityCardSpecs } from '../../components/activity/ActivityCardSpecs';
 import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPreview';
+import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
 import { EXPERIENCE_OPTIONS, PARTICIPATION_OPTIONS } from '../../data/activity-catalog';
 import {
@@ -1462,9 +1463,9 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                                 : 'text-status-gray hover:bg-ui-subtle hover:text-brand-gold'
                             }`}
                           >
-                            <Star
+                            <AssessmentIcon
                               className={`h-4 w-4 shrink-0 ${
-                                userRating ? 'fill-brand-gold text-brand-gold' : ''
+                                userRating ? 'text-brand-gold' : ''
                               }`}
                             />
                             <span className="text-[10px] font-bold tabular-nums leading-none">
@@ -1585,7 +1586,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           <div className="motion-modal w-full max-w-[418px] max-h-[85dvh] overflow-y-auto rounded-[20px] border border-ui-border bg-brand-surface shadow-2xl">
             <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-ui-border bg-brand-surface px-4 py-3.5">
               <div className="flex items-center gap-2 min-w-0">
-                <Star className="h-5 w-5 shrink-0 text-brand-gold" />
+                <AssessmentIcon className="h-5 w-5 shrink-0 text-brand-gold" />
                 <h3
                   id="explore-evaluate-title"
                   className="text-sm font-bold text-brand-primary truncate"
@@ -1684,7 +1685,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                 type="submit"
                 className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
               >
-                <Star className="h-4 w-4" />
+                <AssessmentIcon className="h-4 w-4" />
                 <span>ثبت ارزیابی</span>
               </button>
             </form>
