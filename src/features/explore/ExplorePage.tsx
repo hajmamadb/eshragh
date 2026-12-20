@@ -584,63 +584,6 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     );
   };
 
-  if (selectedItem) {
-    const isOwnCard = Boolean(selectedItem.isOwnActivity);
-    const handleUpdateOwnCard = (updatedCard: ProfileActivityCard) => {
-      if (!onChangeActivity) return;
-      onChangeActivity({
-        ...activity,
-        profileCards: activity.profileCards.map((c) =>
-          c.id === updatedCard.id ? updatedCard : c
-        ),
-        updatedAt: new Date().toISOString(),
-      });
-      onNotify('success', 'تغییرات کارت فعالیت ذخیره شد');
-    };
-
-    return (
-      <ActivityDetailPage
-        card={selectedItem.card}
-        ownerFullName={selectedItem.ownerFullName}
-        ownerUsername={selectedItem.ownerUsername}
-        hasSentCollaboration={interactions.collaboratedCardIds.includes(selectedItem.card.id)}
-        isOwner={isOwnCard}
-        backLabel={selectedProfileUsername ? 'بازگشت به پروفایل فرد' : 'بازگشت به اکسپلور'}
-        canVerify={false}
-        onBack={() => {
-          setSelectedItemId(null);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onUpdateCard={isOwnCard && onChangeActivity ? handleUpdateOwnCard : undefined}
-        onSubmitCollaboration={handleSubmitCollaboration}
-      />
-    );
-  }
-
-  // Sub-page 2: Public User Profile Page (when clicking profile info inside folder tab)
-  if (selectedProfileUsername && selectedProfileItems.length > 0) {
-    const profilePrimary = selectedProfileItems[0];
-    return (
-      <ExploreUserProfilePage
-        ownerUsername={selectedProfileUsername}
-        items={selectedProfileItems}
-        isFollowing={interactions.followedUsernames.includes(selectedProfileUsername)}
-        onToggleFollow={() =>
-          toggleFollow(selectedProfileUsername, profilePrimary.ownerFullName)
-        }
-        onBack={() => {
-          setSelectedProfileUsername(null);
-          onSelectedProfileChange?.(null);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onSelectActivityCard={(itemId) => handleOpenActivityDetail(itemId)}
-        onOpenGroupProfile={onOpenGroupProfile}
-        onOpenDirectWithUser={onOpenDirectWithUser}
-        onNotify={onNotify}
-      />
-    );
-  }
-
   const discoveredProducts = useMemo(
     () => extractProductsFromActivities(allItems),
     [allItems]
@@ -729,6 +672,63 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     onSelectedProfileChange?.(username);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  if (selectedItem) {
+    const isOwnCard = Boolean(selectedItem.isOwnActivity);
+    const handleUpdateOwnCard = (updatedCard: ProfileActivityCard) => {
+      if (!onChangeActivity) return;
+      onChangeActivity({
+        ...activity,
+        profileCards: activity.profileCards.map((c) =>
+          c.id === updatedCard.id ? updatedCard : c
+        ),
+        updatedAt: new Date().toISOString(),
+      });
+      onNotify('success', 'تغییرات کارت فعالیت ذخیره شد');
+    };
+
+    return (
+      <ActivityDetailPage
+        card={selectedItem.card}
+        ownerFullName={selectedItem.ownerFullName}
+        ownerUsername={selectedItem.ownerUsername}
+        hasSentCollaboration={interactions.collaboratedCardIds.includes(selectedItem.card.id)}
+        isOwner={isOwnCard}
+        backLabel={selectedProfileUsername ? 'بازگشت به پروفایل فرد' : 'بازگشت به اکسپلور'}
+        canVerify={false}
+        onBack={() => {
+          setSelectedItemId(null);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onUpdateCard={isOwnCard && onChangeActivity ? handleUpdateOwnCard : undefined}
+        onSubmitCollaboration={handleSubmitCollaboration}
+      />
+    );
+  }
+
+  // Sub-page 2: Public User Profile Page (when clicking profile info inside folder tab)
+  if (selectedProfileUsername && selectedProfileItems.length > 0) {
+    const profilePrimary = selectedProfileItems[0];
+    return (
+      <ExploreUserProfilePage
+        ownerUsername={selectedProfileUsername}
+        items={selectedProfileItems}
+        isFollowing={interactions.followedUsernames.includes(selectedProfileUsername)}
+        onToggleFollow={() =>
+          toggleFollow(selectedProfileUsername, profilePrimary.ownerFullName)
+        }
+        onBack={() => {
+          setSelectedProfileUsername(null);
+          onSelectedProfileChange?.(null);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onSelectActivityCard={(itemId) => handleOpenActivityDetail(itemId)}
+        onOpenGroupProfile={onOpenGroupProfile}
+        onOpenDirectWithUser={onOpenDirectWithUser}
+        onNotify={onNotify}
+      />
+    );
+  }
 
   return (
     <div className="space-y-4">
