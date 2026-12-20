@@ -732,14 +732,8 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Primary 7 Discovery Tabs + Search Bar */}
+      {/* Search Bar + Primary Discovery Tabs */}
       <section aria-label="جستجو در اکسپلور فعالیت‌ها" className="space-y-2.5">
-        <ExploreTabsBar
-          activeTab={activeTab}
-          counts={tabCounts}
-          onChangeTab={handleChangeTab}
-        />
-
         <div className="relative flex items-center">
           <Search
             className="pointer-events-none absolute start-3.5 h-4 w-4 text-status-gray"
@@ -764,6 +758,12 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
             </button>
           )}
         </div>
+
+        <ExploreTabsBar
+          activeTab={activeTab}
+          counts={tabCounts}
+          onChangeTab={handleChangeTab}
+        />
 
         {activeTab === 'activities' && (
           <>
