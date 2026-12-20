@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  UsersRound,
 } from 'lucide-react';
 import { ExploreActivityItem } from '../../data/explore-activities';
 import { toPersianDigits } from '../../lib/normalization';
@@ -103,6 +104,7 @@ export interface DiscoveredRoleSkillItem {
 
 export interface DiscoveredGroupItem {
   name: string;
+  entityKind: 'group' | 'organization';
   members: Array<{
     username: string;
     fullName: string;
@@ -113,6 +115,13 @@ export interface DiscoveredGroupItem {
   environmentsCount: number;
   topSkills: string[];
   provinces: string[];
+}
+
+const ORGANIZATION_NAME_PATTERN =
+  /(تشکل|کانون|مؤسسه|موسسه|بنیاد|مرکز|انجمن|اتحادیه|سازمان|قرارگاه|حوزه|هیئت|هیات|شبکه|مجمع|نهضت|پژوهشگاه|ستاد|انجمن)/;
+
+export function classifyGroupEntityKind(name: string): 'group' | 'organization' {
+  return ORGANIZATION_NAME_PATTERN.test(name.trim()) ? 'organization' : 'group';
 }
 
 export function formatGradeLabel(grade?: string | null): string | null {
@@ -507,6 +516,7 @@ export function extractGroupsFromExplore(
   return Array.from(map.values())
     .map((g) => ({
       name: g.name,
+      entityKind: classifyGroupEntityKind(g.name),
       members: Array.from(g.membersMap.values()),
       activitiesCount: g.activitiesCount,
       environmentsCount: g.environmentsCount,
@@ -1453,9 +1463,10 @@ export const ExploreRoleSkillsTab: React.FC<ExploreRoleSkillsTabProps> = ({
 };
 
 /* ============================================================================
-   TAB 6: GROUPS & ORGANIZATIONS TAB
+   TAB 6 & 7: GROUPS & ORGANIZATIONS TABS (SEPARATED)
    ============================================================================ */
 interface ExploreGroupsTabProps {
+  kind: 'group' | 'organization';
   groups: DiscoveredGroupItem[];
   searchQuery: string;
   onOpenGroup?: (groupName: string) => void;
@@ -1463,16 +1474,19 @@ interface ExploreGroupsTabProps {
 }
 
 export const ExploreGroupsTab: React.FC<ExploreGroupsTabProps> = ({
+  kind,
   groups,
   searchQuery,
   onOpenGroup,
   onOpenProfile,
 }) => {
+  const isOrg = kind === 'organization';
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return groups;
-    return groups.filter((g) =>
-      [
+    return groups.filter((g) => {
+      if (g.entityKind !== kind) return false;
+      if (!q) return true;
+      return [
         g.name,
         ...g.topSkills,
         ...g.provinces,
@@ -1480,22 +1494,27 @@ export const ExploreGroupsTab: React.FC<ExploreGroupsTabProps> = ({
       ]
         .join(' ')
         .toLowerCase()
-        .includes(q)
-    );
-  }, [groups, searchQuery]);
+        .includes(q);
+    });
+  }, [groups, kind, searchQuery]);
+
+  const HeaderIcon = isOrg ? Building2 : UsersRound;
 
   return (
-    <div className="space-y-3" data-eshragh-section="explore-groups-tab">
+    <div
+      className="space-y-3"
+      data-eshragh-section={isOrg ? 'explore-organizations-tab' : 'explore-groups-tab'}
+    >
       <div className="text-xs font-medium text-status-gray tabular-nums">
         <strong className="font-bold text-brand-primary">{toPersianDigits(filtered.length)}</strong>{' '}
-        گروه و تشکل فعال در شبکه اشراق
+        {isOrg ? 'تشکل و کانون فعال در شبکه اشراق' : 'گروه و تیم رسانه‌ای فعال در شبکه اشراق'}
       </div>
 
       {filtered.length === 0 ? (
         <div className="rounded-[16px] border border-dashed border-ui-border-strong bg-brand-surface p-6 text-center space-y-2">
-          <Building2 className="mx-auto h-7 w-7 text-brand-tertiary" />
+          <HeaderIcon className="mx-auto h-7 w-7 text-brand-tertiary" />
           <div className="text-sm font-bold text-brand-primary">
-            گروه یا تشکلی با این عبارت یافت نشد
+            {isOrg ? 'تشکل یا کانونی با این عبارت یافت نشد' : 'گروه یا تیمی با این عبارت یافت نشد'}
           </div>
         </div>
       ) : (
@@ -1508,7 +1527,7 @@ export const ExploreGroupsTab: React.FC<ExploreGroupsTabProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-ui-primary-soft text-brand-primary">
-                    <Building2 className="h-5 w-5" />
+                    <HeaderIcon className="h-5 w-5" />
                   </span>
                   <div className="min-w-0">
                     <h3 className="truncate text-sm font-bold text-brand-primary">{g.name}</h3>
@@ -1555,7 +1574,7 @@ export const ExploreGroupsTab: React.FC<ExploreGroupsTabProps> = ({
                   onClick={() => onOpenGroup(g.name)}
                   className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[10px] bg-brand-primary px-3 text-xs font-bold text-brand-surface"
                 >
-                  <span>مشاهده صفحه گروه و اعضا</span>
+                  <span>{isOrg ? 'مشاهده صفحه تشکل و اعضا' : 'مشاهده صفحه گروه و اعضا'}</span>
                 </button>
               )}
             </article>

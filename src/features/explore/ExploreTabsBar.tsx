@@ -7,6 +7,7 @@ import {
   Handshake,
   Package,
   Users,
+  UsersRound,
 } from 'lucide-react';
 import { toPersianDigits } from '../../lib/normalization';
 
@@ -17,6 +18,7 @@ export type ExploreTabId =
   | 'environments'
   | 'role-skills'
   | 'groups'
+  | 'organizations'
   | 'synergy';
 
 export interface ExploreTabMeta {
@@ -65,9 +67,16 @@ export const EXPLORE_TABS_META: ExploreTabMeta[] = [
   },
   {
     id: 'groups',
+    label: 'گروه‌ها',
+    fullLabel: 'گروه‌ها و تیم‌های رسانه‌ای',
+    searchPlaceholder: 'جستجو در نام گروه، تیم، حوزه یا اعضای فعال...',
+    icon: UsersRound,
+  },
+  {
+    id: 'organizations',
     label: 'تشکل‌ها',
-    fullLabel: 'گروه‌ها و تشکل‌ها',
-    searchPlaceholder: 'جستجو در نام تشکل، گروه، حوزه یا اعضای فعال...',
+    fullLabel: 'تشکل‌ها، کانون‌ها و مؤسسات',
+    searchPlaceholder: 'جستجو در نام تشکل، کانون، مؤسسه یا اعضای فعال...',
     icon: Building2,
   },
   {

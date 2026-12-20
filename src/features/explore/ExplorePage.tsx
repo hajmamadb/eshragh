@@ -668,7 +668,8 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       products: discoveredProducts.length,
       environments: discoveredEnvironments.filter((e) => e.verified).length || discoveredEnvironments.length,
       'role-skills': discoveredRoleSkills.length,
-      groups: discoveredGroups.length,
+      groups: discoveredGroups.filter((g) => g.entityKind === 'group').length,
+      organizations: discoveredGroups.filter((g) => g.entityKind === 'organization').length,
       synergy: synergyCount,
     }),
     [
@@ -677,7 +678,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       discoveredProducts.length,
       discoveredEnvironments,
       discoveredRoleSkills.length,
-      discoveredGroups.length,
+      discoveredGroups,
       synergyCount,
     ]
   );
@@ -878,6 +879,17 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
 
       {activeTab === 'groups' && (
         <ExploreGroupsTab
+          kind="group"
+          groups={discoveredGroups}
+          searchQuery={searchQuery}
+          onOpenGroup={onOpenGroupProfile}
+          onOpenProfile={handleOpenProfileByUsername}
+        />
+      )}
+
+      {activeTab === 'organizations' && (
+        <ExploreGroupsTab
+          kind="organization"
           groups={discoveredGroups}
           searchQuery={searchQuery}
           onOpenGroup={onOpenGroupProfile}
