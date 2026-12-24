@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
 import { DeveloperInlineTextEditor } from './components/developer/DeveloperInlineTextEditor';
+import { PostActivityWelcomeModal } from './components/feedback/PostActivityWelcomeModal';
 import {
   getPwaState,
   subscribePwaState,
@@ -217,6 +218,7 @@ export default function App() {
   const [pendingActivityDraft, setPendingActivityDraft] = useState<QuickActivityDraft | null>(
     null
   );
+  const [postActivityModalOpen, setPostActivityModalOpen] = useState(false);
   const [selectedGroupName, setSelectedGroupName] = useState<string | null>(
     initialRoute.groupName || null
   );
@@ -940,6 +942,7 @@ export default function App() {
                 const updatedSession = updateUserLifecycleStatus('activity_registered');
                 setSession(updatedSession);
                 setCurrentPage('my-page');
+                setPostActivityModalOpen(true);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onNotify={pushToast}
@@ -958,6 +961,12 @@ export default function App() {
           )}
         </MobileAppShell>
       )}
+
+      {/* Post-Activity Registration Welcome Modal (10s auto-close + click outside / button) */}
+      <PostActivityWelcomeModal
+        open={postActivityModalOpen}
+        onClose={() => setPostActivityModalOpen(false)}
+      />
 
       {/* Global PWA Install Banner & iOS Guide */}
       <PwaInstallPrompt onNotify={pushToast} />

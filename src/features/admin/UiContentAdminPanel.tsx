@@ -281,6 +281,66 @@ export const UiContentAdminPanel: React.FC<UiContentAdminPanelProps> = ({
         </div>
       )}
 
+      {/* Structured Post-Activity Welcome Modal Settings when /my-page is selected */}
+      {activePageKey === '/my-page' && (
+        <div className="space-y-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 text-xs">
+          <div className="font-extrabold text-indigo-900">
+            تنظیمات مودال پیام پس از ثبت کارت فعالیت (انتقال به پروفایل)
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="font-bold text-slate-700">تیتر مودال</span>
+              <input
+                type="text"
+                value={String(content.postActivityModalTitle ?? '')}
+                onChange={(e) =>
+                  setContent((prev) => ({ ...prev, postActivityModalTitle: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-slate-700">متن دکمه بستن</span>
+              <input
+                type="text"
+                value={String(content.postActivityModalButtonLabel ?? '')}
+                onChange={(e) =>
+                  setContent((prev) => ({ ...prev, postActivityModalButtonLabel: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+              />
+            </label>
+            <label className="space-y-1 md:col-span-2">
+              <span className="font-bold text-slate-700">متن پیام مودال</span>
+              <textarea
+                rows={3}
+                value={String(content.postActivityModalBody ?? '')}
+                onChange={(e) =>
+                  setContent((prev) => ({ ...prev, postActivityModalBody: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs leading-6"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-slate-700">زمان بسته‌شدن خودکار (ثانیه)</span>
+              <input
+                type="number"
+                min={3}
+                max={60}
+                value={Number(content.postActivityModalAutoCloseSeconds ?? 10)}
+                onChange={(e) =>
+                  setContent((prev) => ({
+                    ...prev,
+                    postActivityModalAutoCloseSeconds: Math.max(3, Number(e.target.value) || 10),
+                  }))
+                }
+                className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
       {/* Per-Page Inline & Custom Text Overrides */}
       <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

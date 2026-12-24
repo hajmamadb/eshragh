@@ -25,6 +25,11 @@ export const DEFAULT_UI_CONTENT: UiContentConfig = {
   authShahkarFallbackNotice:
     'تطبیق خودکار شاهکار انجام نشد؛ لطفاً مشخصات هویتی خود را کامل کرده و تصویر یکی از مدارک هویتی (صفحه نخست شناسنامه یا کارت ملی) را جهت احراز بارگذاری نمایید.',
   authShahkarDocUploadLabel: 'بارگذاری تصویر مدرک هویتی (صفحه نخست شناسنامه یا کارت ملی) — الزامی',
+  postActivityModalTitle: 'کارت فعالیت شما با موفقیت ثبت شد',
+  postActivityModalBody:
+    'شما وارد پروفایل شدید؛ تا اتمام مراحل احراز مهارت، محیط و... منتظر بمانید.\nاطلاع‌رسانی‌ها از طریق اعلان‌های سامانه و ربات بله به اطلاع شما می‌رسد.',
+  postActivityModalButtonLabel: 'متوجه شدم',
+  postActivityModalAutoCloseSeconds: 10,
   pageOverrides: [],
   updatedBy: 'سیستم',
   updatedAt: '',

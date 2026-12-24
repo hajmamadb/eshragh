@@ -401,6 +401,10 @@ export interface UiContentConfig {
   authRegisterHawzahButtonLabel: string;
   authShahkarFallbackNotice: string;
   authShahkarDocUploadLabel: string;
+  postActivityModalTitle?: string;
+  postActivityModalBody?: string;
+  postActivityModalButtonLabel?: string;
+  postActivityModalAutoCloseSeconds?: number;
   pageOverrides?: PageTextOverrideEntry[];
   updatedBy: string;
   updatedAt: string;
