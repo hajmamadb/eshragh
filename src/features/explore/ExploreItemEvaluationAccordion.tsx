@@ -10,6 +10,7 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  Star,
   Tag,
   Users,
 } from 'lucide-react';
@@ -214,6 +215,8 @@ export const ExploreItemEvaluationAccordion: React.FC<
 
   // Form states
   const [scores, setScores] = useState({ quantity: 18, quality: 18, content: 18, environment: 18 });
+  const [publicStars, setPublicStars] = useState<number>(4);
+  const [hoverStars, setHoverStars] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [selectedRoleTag, setSelectedRoleTag] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -273,6 +276,15 @@ export const ExploreItemEvaluationAccordion: React.FC<
   const handleSubmitReview = async (e: React.FormEvent, box: 'evaluator' | 'public') => {
     e.preventDefault();
     setSubmitting(true);
+    const effectiveScores =
+      box === 'public'
+        ? {
+            quantity: publicStars * 5,
+            quality: publicStars * 5,
+            content: publicStars * 5,
+            environment: publicStars * 5,
+          }
+        : scores;
     const result = await submitExplorePeerEvaluation({
       targetType,
       targetId,
@@ -285,7 +297,7 @@ export const ExploreItemEvaluationAccordion: React.FC<
       evaluatorUsername: evaluator.username,
       reviewBox: box,
       roleTag: box === 'evaluator' ? selectedRoleTag : undefined,
-      scores,
+      scores: effectiveScores,
       note,
     });
     setSubmitting(false);
@@ -650,15 +662,33 @@ export const ExploreItemEvaluationAccordion: React.FC<
                       )}
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span
-                        className={`rounded-lg px-2 py-0.5 text-xs font-black tabular-nums ${
-                          rev.vetoed
-                            ? 'bg-rose-100 text-rose-700 line-through'
-                            : 'bg-slate-100 text-slate-800'
-                        }`}
-                      >
-                        {toPersianDigits(rev.totalScore)} / ۱۰۰
-                      </span>
+                      {(() => {
+                        const starsCount = Math.max(1, Math.min(5, Math.round((rev.totalScore || 0) / 20)));
+                        return (
+                          <span
+                            title={`${toPersianDigits(starsCount)} از ۵ ستاره (${toPersianDigits(rev.totalScore)}/۱۰۰)`}
+                            className={`inline-flex items-center gap-0.5 rounded-lg px-2 py-0.5 text-xs font-black tabular-nums ${
+                              rev.vetoed
+                                ? 'bg-rose-100 text-rose-700 line-through opacity-60'
+                                : 'bg-amber-50 border border-amber-200 text-amber-600'
+                            }`}
+                          >
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <Star
+                                key={s}
+                                className={`h-3 w-3 ${
+                                  s <= starsCount
+                                    ? 'fill-amber-400 text-amber-500'
+                                    : 'text-slate-300'
+                                }`}
+                              />
+                            ))}
+                            <span className="ms-1 text-[10px] text-slate-700">
+                              {toPersianDigits(starsCount)}/۵
+                            </span>
+                          </span>
+                        );
+                      })()}
                       {isGradeA && (
                         <button
                           type="button"
@@ -711,27 +741,38 @@ export const ExploreItemEvaluationAccordion: React.FC<
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {CRITERIA_META.map((item) => (
-                <div key={item.key} className="rounded-lg border border-slate-200 p-2 space-y-1">
-                  <div className="flex justify-between text-[11px]">
-                    <span className="font-bold text-slate-800">{item.label}</span>
-                    <span className="font-extrabold text-slate-700">
-                      {toPersianDigits(scores[item.key])}/۲۵
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={25}
-                    value={scores[item.key]}
-                    onChange={(e) =>
-                      setScores((p) => ({ ...p, [item.key]: Number(e.target.value) }))
-                    }
-                    className="w-full accent-slate-800 cursor-pointer"
-                  />
-                </div>
-              ))}
+            {/* 1 to 5 Star Rating Picker for Public Users */}
+            <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-800">
+                امتیاز ستاره‌ای شما (۱ تا ۵ ستاره):
+              </div>
+              <div className="flex items-center gap-1" dir="ltr">
+                {[1, 2, 3, 4, 5].map((starVal) => {
+                  const active = (hoverStars ?? publicStars) >= starVal;
+                  return (
+                    <button
+                      key={starVal}
+                      type="button"
+                      onMouseEnter={() => setHoverStars(starVal)}
+                      onMouseLeave={() => setHoverStars(null)}
+                      onClick={() => setPublicStars(starVal)}
+                      aria-label={`${toPersianDigits(starVal)} ستاره`}
+                      className="p-1 transition-transform hover:scale-110 cursor-pointer"
+                    >
+                      <Star
+                        className={`h-6 w-6 transition-colors ${
+                          active
+                            ? 'fill-amber-400 text-amber-500'
+                            : 'text-slate-300 hover:text-amber-300'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+                <span className="ms-2 rounded-lg bg-white border border-amber-200 px-2 py-0.5 text-xs font-extrabold text-amber-800" dir="rtl">
+                  {toPersianDigits(publicStars)} از ۵ ستاره ({toPersianDigits(publicStars * 20)}/۱۰۰)
+                </span>
+              </div>
             </div>
 
             <textarea
@@ -748,7 +789,7 @@ export const ExploreItemEvaluationAccordion: React.FC<
               className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-              <span>ثبت نظر و امتیاز عمومی ({toPersianDigits(formTotal)}/۱۰۰)</span>
+              <span>ثبت نظر و امتیاز عمومی ({toPersianDigits(publicStars)} ستاره)</span>
             </button>
           </form>
         </div>
