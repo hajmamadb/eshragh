@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
+import { AdminTableSkeleton } from '../../components/feedback/PageSkeletons';
 import {
   AdminUserDirectoryEntry,
   AdminUsersDirectoryResponse,
@@ -383,10 +384,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
 
       {/* Users List Content */}
       {loading ? (
-        <div className="flex items-center justify-center gap-2 rounded-[16px] border border-ui-border bg-brand-surface py-16 text-xs font-bold text-brand-primary">
-          <Loader2 className="h-5 w-5 animate-spin" />
-          <span>در حال خواندن لیست کاربران از دیتابیس SQLite...</span>
-        </div>
+        <AdminTableSkeleton label="در حال بارگذاری لیست کاربران" rows={6} />
       ) : filteredUsers.length === 0 ? (
         <div className="rounded-[16px] border border-dashed border-ui-border-strong bg-brand-surface p-10 text-center space-y-2">
           <Users className="mx-auto h-8 w-8 text-status-gray" />
@@ -399,19 +397,31 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
           </p>
         </div>
       ) : (
-        <section className="overflow-hidden rounded-[16px] border border-ui-border bg-brand-surface">
-          {/* Desktop Table */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-start text-xs">
-              <thead className="border-b border-ui-border bg-ui-subtle/80 text-[11px] font-bold text-status-gray">
+        <section className="min-w-0 max-w-full overflow-hidden rounded-[16px] border border-ui-border bg-brand-surface">
+          {/* Controlled RTL Scroll Hint on Medium Desktop */}
+          <div className="hidden lg:flex xl:hidden items-center justify-between border-b border-ui-border bg-ui-subtle/50 px-4 py-2 text-[11px] font-medium text-status-gray">
+            <span>برای مشاهده همه ستون‌ها و عملیات، جدول را به چپ پیمایش کنید.</span>
+            <span aria-hidden="true">← پیمایش افقی</span>
+          </div>
+
+          {/* Desktop Table (lg+) with controlled RTL scroll wrapper */}
+          <div
+            dir="rtl"
+            role="region"
+            tabIndex={0}
+            aria-label="جدول لیست کاربران"
+            className="hidden lg:block w-full max-w-full overflow-x-auto admin-table-scroll"
+          >
+            <table className="w-full min-w-[900px] border-collapse text-start text-[13px] leading-6">
+              <thead className="border-b border-ui-border bg-ui-subtle/80 text-xs font-bold text-status-gray">
                 <tr>
-                  <th className="px-4 py-3 text-start">کاربر و شناسه</th>
-                  <th className="px-4 py-3 text-start">تماس و کد ملی</th>
-                  <th className="px-4 py-3 text-start">استان و تحصیلات</th>
-                  <th className="px-4 py-3 text-start">فعالیت‌ها و نقش‌ها</th>
-                  <th className="px-4 py-3 text-start">احراز هویت</th>
-                  <th className="px-4 py-3 text-start">آخرین فعالیت</th>
-                  <th className="px-4 py-3 text-end">عملیات</th>
+                  <th className="px-3.5 py-3.5 text-start whitespace-nowrap">کاربر و شناسه</th>
+                  <th className="px-3.5 py-3.5 text-start whitespace-nowrap">تماس و کد ملی</th>
+                  <th className="px-3.5 py-3.5 text-start whitespace-nowrap">استان و تحصیلات</th>
+                  <th className="px-3.5 py-3.5 text-start whitespace-nowrap">فعالیت‌ها و نقش‌ها</th>
+                  <th className="px-3.5 py-3.5 text-start whitespace-nowrap">احراز هویت</th>
+                  <th className="px-3.5 py-3.5 text-start whitespace-nowrap">آخرین فعالیت</th>
+                  <th className="px-3.5 py-3.5 text-end whitespace-nowrap">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-ui-border">
@@ -420,7 +430,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                     key={u.scopeKey}
                     className="hover:bg-ui-subtle/50 transition-colors"
                   >
-                    <td className="px-4 py-3">
+                    <td className="px-3.5 py-3.5 align-middle">
                       <div className="flex items-center gap-2.5">
                         {u.avatarDataUrl ? (
                           <img
@@ -434,34 +444,34 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                           </div>
                         )}
                         <div className="min-w-0">
-                          <div className="font-bold text-brand-primary truncate">
+                          <div className="font-bold text-brand-primary truncate max-w-[165px]">
                             {u.fullName}
                           </div>
-                          <div className="text-[11px] text-status-gray">
+                          <div className="text-xs text-status-gray">
                             <bdi dir="ltr">@{u.username}</bdi>
                           </div>
                         </div>
                       </div>
                     </td>
 
-                    <td className="px-4 py-3 tabular-nums">
+                    <td className="px-3.5 py-3.5 align-middle tabular-nums whitespace-nowrap">
                       <div className="font-bold text-brand-text">
                         <bdi dir="ltr">{u.phone ? formatPhoneDisplay(u.phone) : '—'}</bdi>
                       </div>
-                      <div className="text-[11px] text-status-gray">
+                      <div className="text-xs text-status-gray">
                         شناسه: {u.identifierValue ? toPersianDigits(u.identifierValue) : 'ثبت نشده'}
                       </div>
                     </td>
 
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-brand-text">{u.province}</div>
-                      <div className="text-[11px] text-status-gray truncate max-w-[180px]">
+                    <td className="px-3.5 py-3.5 align-middle">
+                      <div className="font-medium text-brand-text whitespace-nowrap">{u.province}</div>
+                      <div className="text-xs text-status-gray truncate max-w-[175px]">
                         {u.educationSummary}
                       </div>
                     </td>
 
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-2 font-bold text-brand-primary tabular-nums">
+                    <td className="px-3.5 py-3.5 align-middle">
+                      <div className="flex items-center gap-2 font-bold text-brand-primary tabular-nums whitespace-nowrap">
                         <span>{toPersianDigits(u.activitiesCount)} فعالیت</span>
                         <span className="text-status-gray font-normal">·</span>
                         <span>{toPersianDigits(u.environmentsCount)} محیط</span>
@@ -471,45 +481,46 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                           {u.roles.slice(0, 2).map((r) => (
                             <span
                               key={r}
-                              className="rounded-[6px] bg-ui-primary-soft px-1.5 py-0.5 text-[10px] font-bold text-brand-primary"
+                              className="rounded-[6px] bg-ui-primary-soft px-2 py-0.5 text-[11px] font-bold text-brand-primary"
                             >
                               {r}
                             </span>
                           ))}
                           {u.roles.length > 2 && (
-                            <span className="text-[10px] text-status-gray">
+                            <span className="text-[11px] text-status-gray">
                               +{toPersianDigits(u.roles.length - 2)}
                             </span>
                           )}
                         </div>
                       ) : (
-                        <div className="text-[10px] text-status-gray">بدون نقش ثبت‌شده</div>
+                        <div className="text-[11px] text-status-gray">بدون نقش ثبت‌شده</div>
                       )}
                     </td>
 
-                    <td className="px-4 py-3">
+                    <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
                       {u.identityVerified ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-ui-green-soft px-2.5 py-1 text-[11px] font-bold text-status-green">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-ui-green-soft px-2.5 py-1 text-xs font-bold text-status-green">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           <span>تأییدشده</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-ui-subtle px-2.5 py-1 text-[11px] font-medium text-status-gray">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-ui-subtle px-2.5 py-1 text-xs font-medium text-status-gray">
                           <span>در انتظار</span>
                         </span>
                       )}
                     </td>
 
-                    <td className="px-4 py-3 text-[11px] text-status-gray tabular-nums whitespace-nowrap">
+                    <td className="px-3.5 py-3.5 align-middle text-xs text-status-gray tabular-nums whitespace-nowrap">
                       {formatDateTimeFa(u.updatedAt)}
                     </td>
 
-                    <td className="px-4 py-3">
+                    <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => setSelectedUser(u)}
-                          className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-ui-border-strong bg-brand-surface px-2.5 text-[11px] font-bold text-brand-primary hover:bg-ui-primary-soft"
+                          aria-label={`مشاهده جزئیات ${u.fullName}`}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft"
                         >
                           <Eye className="h-3.5 w-3.5" />
                           <span>جزئیات</span>
@@ -520,7 +531,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                           disabled={deletingScope === u.scopeKey}
                           aria-label={`حذف ${u.fullName}`}
                           title="حذف حساب از دیتابیس"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 disabled:opacity-50"
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 disabled:opacity-50"
                         >
                           {deletingScope === u.scopeKey ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -536,8 +547,8 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
             </table>
           </div>
 
-          {/* Mobile Cards */}
-          <div className="divide-y divide-ui-border md:hidden">
+          {/* Mobile & Tablet Cards (< lg) */}
+          <div className="divide-y divide-ui-border lg:hidden">
             {filteredUsers.map((u) => (
               <div key={u.scopeKey} className="p-3.5 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">

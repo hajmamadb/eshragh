@@ -118,6 +118,35 @@
     font-feature-settings: normal;
   }
 
+  .admin-table-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--color-primary) 35%, transparent)
+      color-mix(in srgb, var(--color-background) 85%, var(--color-surface));
+    scrollbar-gutter: stable;
+  }
+
+  .admin-table-scroll::-webkit-scrollbar {
+    height: 9px;
+    width: 9px;
+  }
+
+  .admin-table-scroll::-webkit-scrollbar-track {
+    background: color-mix(in srgb, var(--color-background) 85%, var(--color-surface));
+    border-radius: 9999px;
+  }
+
+  .admin-table-scroll::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--color-primary) 34%, transparent);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  .admin-table-scroll::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--color-primary) 55%, transparent);
+    background-clip: content-box;
+  }
+
   body {
     font-family: var(--font-primary);
     background-color: var(--color-background);

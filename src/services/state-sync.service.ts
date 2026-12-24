@@ -82,13 +82,45 @@ let customRoleBankTimer: number | null = null;
 let syncInitialized = false;
 let cachedSkillEvaluations: SkillEvaluationStore = {};
 
+export type DatabaseSyncUiState = 'idle' | 'syncing' | 'synced' | 'error';
+
+export interface DatabaseSyncStatusEventDetail {
+  state: DatabaseSyncUiState;
+  errorMessage?: string;
+}
+
 export function hasPendingDatabaseSync(): boolean {
   return pendingAccountPatches.size > 0 || pendingAdminReviews !== null ||
     pendingCustomRoleBank !== undefined || adminReviewsSending || customRoleBankSending;
 }
 
-function notifySyncStatus(): void {
-  window.dispatchEvent(new CustomEvent('eshragh:sync-status', { detail: hasPendingDatabaseSync() }));
+function notifySyncStatus(
+  explicitState?: DatabaseSyncUiState,
+  errorMessage?: string
+): void {
+  const pending = hasPendingDatabaseSync();
+  window.dispatchEvent(new CustomEvent('eshragh:sync-status', { detail: pending }));
+  const state: DatabaseSyncUiState =
+    explicitState ?? (pending ? 'syncing' : 'synced');
+  window.dispatchEvent(
+    new CustomEvent<DatabaseSyncStatusEventDetail>('eshragh:sync-state', {
+      detail: { state, errorMessage },
+    })
+  );
+}
+
+export function retryPendingDatabaseSync(): void {
+  if (typeof window === 'undefined') return;
+  for (const scopeKey of Array.from(pendingAccountPatches.keys())) {
+    flushAccountScope(scopeKey, false);
+  }
+  if (pendingAdminReviews !== null && !adminReviewsSending) {
+    flushAdminReviews();
+  }
+  if (pendingCustomRoleBank !== undefined && !customRoleBankSending) {
+    flushCustomRoleBank();
+  }
+  notifySyncStatus(hasPendingDatabaseSync() ? 'syncing' : 'synced');
 }
 
 export function getCachedSkillEvaluations(): SkillEvaluationStore {
@@ -134,13 +166,17 @@ function flushAccountScope(scopeKey: string, keepalive = false): void {
     }
     pendingAccountPatches.delete(scopeKey);
     window.localStorage.removeItem(queuePrefix + scopeKey);
-    notifySyncStatus();
+    notifySyncStatus(hasPendingDatabaseSync() ? 'syncing' : 'synced');
   }).catch(error => {
     sending.delete(scopeKey);
     const conflict = error instanceof HttpStatusError && error.status === 409;
-    window.dispatchEvent(new CustomEvent('db-error', { detail: conflict
+    const errMsg = conflict
       ? 'تغییر همزمان اطلاعات حساب شناسایی شد. نسخه جدید دریافت و تغییر شما دوباره اعمال می‌شود.'
-      : 'ارسال تغییرات به سرور انجام نشد. تغییرات در صف مانده‌اند.' }));
+      : 'ارسال تغییرات به سرور انجام نشد. تغییرات در صف مانده‌اند.';
+    window.dispatchEvent(new CustomEvent('db-error', { detail: errMsg }));
+    if (!conflict) {
+      notifySyncStatus('error', errMsg);
+    }
     if (conflict) {
       void fetch(`/api/state/account/${encodeURIComponent(scopeKey)}`, { cache: 'no-store' })
         .then(response => response.ok ? response.json() as Promise<{ accountRevision?: number; state?: Record<string, unknown> & { updatedAt?: string; accountRevision?: number } | null }> : null)

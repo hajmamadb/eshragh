@@ -5,6 +5,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
+import { AppRouteSkeleton } from './components/feedback/PageSkeletons';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
 import { DeveloperInlineTextEditor } from './components/developer/DeveloperInlineTextEditor';
 import { PostActivityWelcomeModal } from './components/feedback/PostActivityWelcomeModal';
@@ -65,10 +66,13 @@ import { fetchRoleSkillsCatalog } from './services/role-skills.service';
 import { hydrateReferenceCatalogsFromDb } from './services/catalog.service';
 import { reportDiagnosticEvent } from './lib/diagnostics';
 import {
+  DatabaseSyncStatusEventDetail,
+  DatabaseSyncUiState,
   hydrateAccountStateFromDb,
   hydrateGlobalStateFromDb,
   hasPendingDatabaseSync,
   initDatabaseStateSync,
+  retryPendingDatabaseSync,
 } from './services/state-sync.service';
 import { ActivityRecord, QuickActivityDraft } from './types/activity';
 import { AuthSession, UserProfile } from './types/user';
@@ -154,12 +158,47 @@ function hasRegisteredActivity(activity: ActivityRecord): boolean {
 }
 
 export default function App() {
-  const [syncPending, setSyncPending] = useState(hasPendingDatabaseSync);
+  const [syncUiState, setSyncUiState] = useState<DatabaseSyncUiState>(() =>
+    hasPendingDatabaseSync() ? 'syncing' : 'idle'
+  );
+  const [syncErrorMessage, setSyncErrorMessage] = useState<string>('');
   useEffect(() => {
-    const update = () => setSyncPending(hasPendingDatabaseSync());
-    window.addEventListener('eshragh:sync-status', update);
-    update();
-    return () => window.removeEventListener('eshragh:sync-status', update);
+    let hideSuccessTimer: number | null = null;
+    const clearHideTimer = () => {
+      if (hideSuccessTimer !== null) {
+        window.clearTimeout(hideSuccessTimer);
+        hideSuccessTimer = null;
+      }
+    };
+    const onSyncState = (event: Event) => {
+      const detail = (event as CustomEvent<DatabaseSyncStatusEventDetail>).detail;
+      if (!detail) return;
+      clearHideTimer();
+      setSyncUiState(detail.state);
+      if (detail.state === 'error') {
+        setSyncErrorMessage(detail.errorMessage || 'خطا در همگام‌سازی با سرور');
+      } else {
+        setSyncErrorMessage('');
+      }
+      if (detail.state === 'synced') {
+        hideSuccessTimer = window.setTimeout(() => {
+          setSyncUiState((prev) => (prev === 'synced' ? 'idle' : prev));
+        }, 2400);
+      }
+    };
+    const onLegacySyncStatus = () => {
+      if (hasPendingDatabaseSync()) {
+        clearHideTimer();
+        setSyncUiState((prev) => (prev === 'error' ? 'error' : 'syncing'));
+      }
+    };
+    window.addEventListener('eshragh:sync-state', onSyncState);
+    window.addEventListener('eshragh:sync-status', onLegacySyncStatus);
+    return () => {
+      clearHideTimer();
+      window.removeEventListener('eshragh:sync-state', onSyncState);
+      window.removeEventListener('eshragh:sync-status', onLegacySyncStatus);
+    };
   }, []);
   const [session, setSession] = useState<AuthSession>(() => getAuthSession());
   const accountScopeKey = getAccountScopeKey(session.user);
@@ -810,11 +849,57 @@ export default function App() {
   const currentPageMeta = getPageMetaForContext(currentPage, adminSection);
 
   return (
-    <Suspense fallback={<div dir="rtl" role="status" className="p-6">در حال بارگذاری…</div>}>
+    <Suspense fallback={<AppRouteSkeleton />}>
     <div data-eshragh-page={currentPageMeta.pageKey}>
-      {syncPending && (
-        <div dir="rtl" role="status" className="fixed top-2 start-2 z-[210] rounded-lg bg-amber-100 px-3 py-1 text-xs text-amber-950 shadow">
-          تغییرات در انتظار ثبت در سرور
+      {syncUiState !== 'idle' && (
+        <div
+          dir="rtl"
+          role="status"
+          aria-live={syncUiState === 'error' ? 'assertive' : 'polite'}
+          data-feedback-ignore="true"
+          className="pointer-events-none fixed bottom-20 sm:bottom-5 end-4 z-[210] max-w-[calc(100vw-2rem)]"
+        >
+          <div
+            className={`pointer-events-auto inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-md backdrop-blur-md transition-opacity ${
+              syncUiState === 'error'
+                ? 'border-rose-300 bg-rose-50/95 text-rose-900'
+                : syncUiState === 'synced'
+                ? 'border-emerald-300 bg-emerald-50/95 text-emerald-900'
+                : 'border-ui-border-strong bg-brand-surface/95 text-brand-primary'
+            }`}
+          >
+            {syncUiState === 'syncing' && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-brand-primary/30 border-t-brand-primary"
+                />
+                <span>در حال همگام‌سازی…</span>
+              </>
+            )}
+            {syncUiState === 'synced' && (
+              <>
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-emerald-600" />
+                <span>همگام‌سازی موفق</span>
+              </>
+            )}
+            {syncUiState === 'error' && (
+              <>
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-rose-600" />
+                <span className="truncate max-w-[200px]" title={syncErrorMessage}>
+                  خطا در همگام‌سازی
+                </span>
+                <button
+                  type="button"
+                  onClick={() => retryPendingDatabaseSync()}
+                  aria-label="تلاش مجدد همگام‌سازی"
+                  className="rounded-full bg-rose-700 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                >
+                  تلاش مجدد
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
       {currentPage === 'admin' ? (

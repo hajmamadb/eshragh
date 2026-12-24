@@ -22,6 +22,7 @@ import { ActivityCardSpecs } from '../../components/activity/ActivityCardSpecs';
 import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPreview';
 import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
 import { ImageLightboxModal } from '../../components/media/ImageLightboxModal';
+import { ExploreFeedSkeleton } from '../../components/feedback/PageSkeletons';
 import { EXPERIENCE_OPTIONS, PARTICIPATION_OPTIONS } from '../../data/activity-catalog';
 import {
   EXPLORE_FILTERS,
@@ -294,19 +295,24 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   const [savesByCardId, setSavesByCardId] = useState<Record<string, string[]>>(() =>
     getCachedExploreSavesByCardId()
   );
+  const [isLoadingExplore, setIsLoadingExplore] = useState<boolean>(true);
 
   useEffect(() => {
     let active = true;
-    void fetchPublicExploreSnapshotFromDb().then((snap) => {
-      if (active) {
-        setDbCommunityEntries(snap.entries);
-        setDbProfiles(snap.profiles);
-        setDbReviewStatuses(snap.reviewStatuses);
-        setDbSkillEvaluations(snap.skillEvaluations);
-        setDbPeerEvaluations(snap.peerEvaluations);
-        setSavesByCardId(snap.savesByCardId);
-      }
-    });
+    void fetchPublicExploreSnapshotFromDb()
+      .then((snap) => {
+        if (active) {
+          setDbCommunityEntries(snap.entries);
+          setDbProfiles(snap.profiles);
+          setDbReviewStatuses(snap.reviewStatuses);
+          setDbSkillEvaluations(snap.skillEvaluations);
+          setDbPeerEvaluations(snap.peerEvaluations);
+          setSavesByCardId(snap.savesByCardId);
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingExplore(false);
+      });
     return () => {
       active = false;
     };
@@ -982,7 +988,9 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       )}
 
       {/* Tab 1: Ongoing Activities Feed / Grid */}
-      {activeTab === 'activities' && (filteredItems.length === 0 ? (
+      {activeTab === 'activities' && (isLoadingExplore && filteredItems.length === 0 ? (
+        <ExploreFeedSkeleton />
+      ) : filteredItems.length === 0 ? (
         <section className="rounded-[16px] border border-dashed border-ui-border-strong bg-brand-surface p-6 text-center space-y-2.5">
           <Search className="mx-auto h-7 w-7 text-brand-tertiary" />
           <div className="text-sm font-bold text-brand-primary">

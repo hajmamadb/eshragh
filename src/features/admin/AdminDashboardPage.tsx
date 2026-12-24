@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { EshraghLogo } from '../../components/brand/EshraghLogo';
+import { AdminTableSkeleton } from '../../components/feedback/PageSkeletons';
 import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
 import { formatPhoneDisplay, toPersianDigits } from '../../lib/normalization';
 import {
@@ -153,23 +154,28 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
     initialRoleSkillEntryId || null
   );
   const [newFeedbackCount, setNewFeedbackCount] = useState<number>(0);
+  const [loadingDossiers, setLoadingDossiers] = useState<boolean>(true);
 
   const reloadDbDossiers = () => {
-    void fetchAdminDossiersFromDb().then((res) => {
-      if (!res) return;
-      setDbUsers(res.users || []);
-      if (res.adminReviews && Object.keys(res.adminReviews).length > 0) {
-        setReviewStore((prev) => {
-          const merged: AdminReviewStore = { ...res.adminReviews };
-          for (const [k, v] of Object.entries(prev)) {
-            if (!merged[k] || Date.parse(v.updatedAt || '') > Date.parse(merged[k].updatedAt || '')) {
-              merged[k] = v;
+    void fetchAdminDossiersFromDb()
+      .then((res) => {
+        if (!res) return;
+        setDbUsers(res.users || []);
+        if (res.adminReviews && Object.keys(res.adminReviews).length > 0) {
+          setReviewStore((prev) => {
+            const merged: AdminReviewStore = { ...res.adminReviews };
+            for (const [k, v] of Object.entries(prev)) {
+              if (!merged[k] || Date.parse(v.updatedAt || '') > Date.parse(merged[k].updatedAt || '')) {
+                merged[k] = v;
+              }
             }
-          }
-          return merged;
-        });
-      }
-    });
+            return merged;
+          });
+        }
+      })
+      .finally(() => {
+        setLoadingDossiers(false);
+      });
     void fetchSkillEvaluationsFromDb().then((evals) => {
       setEvaluationStore(evals || {});
     });
@@ -904,7 +910,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
     <div
       data-eshragh-page={`admin-${adminSection}`}
       data-eshragh-module="AdminDashboardPage"
-      className="min-h-dvh w-full bg-brand-bg text-brand-text flex flex-col lg:flex-row"
+      className="min-h-dvh w-full max-w-full overflow-x-clip bg-brand-bg text-brand-text flex flex-col lg:flex-row"
     >
       {/* Desktop / Laptop Persistent Right Sidebar (lg+) */}
       <aside
@@ -990,14 +996,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
         {/* Main Scrollable Content Area */}
         <main
           data-eshragh-section={`admin-section-${adminSection}`}
-          className="flex-1 p-4 sm:p-5 lg:p-6 space-y-5"
+          className="min-w-0 w-full max-w-full flex-1 p-4 sm:p-5 lg:p-6 space-y-5"
         >
           <Suspense
-            fallback={
-              <div className="rounded-2xl border border-ui-border bg-brand-surface p-8 text-center text-xs font-semibold text-status-gray">
-                در حال بارگذاری بخش مدیریت...
-              </div>
-            }
+            fallback={<AdminTableSkeleton label="در حال بارگذاری بخش مدیریت" rows={6} />}
           >
           {adminSection === 'evaluation' ? (
             <EvaluationAdminWorkspace
@@ -1328,8 +1330,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             </section>
           )}
 
-          {/* Empty State */}
-          {filteredItems.length === 0 ? (
+          {/* Loading / Empty State */}
+          {loadingDossiers && dbUsers.length === 0 ? (
+            <AdminTableSkeleton label="در حال بارگذاری لیست احراز هویت و نقش‌ها" rows={6} />
+          ) : filteredItems.length === 0 ? (
             <section className="rounded-[12px] border border-ui-border bg-brand-surface p-10 text-center space-y-3">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[12px] bg-ui-subtle text-status-gray">
                 <Filter className="h-5 w-5" />
@@ -1355,10 +1359,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                =============================================================== */
             <section
               aria-label="جدول ردیف‌های احراز"
-              className="rounded-[12px] border border-ui-border bg-brand-surface overflow-hidden"
+              className="min-w-0 max-w-full rounded-[12px] border border-ui-border bg-brand-surface overflow-hidden"
             >
-              {/* Mobile Card Stack (< md) */}
-              <div className="divide-y divide-ui-border md:hidden">
+              {/* Mobile & Tablet Card Stack (< lg) */}
+              <div className="divide-y divide-ui-border lg:hidden">
                 {filteredItems.map((item) => {
                   const stageMeta = ADMIN_STAGE_CONFIG[item.stage];
                   const StageIcon = stageMeta.icon;
@@ -1456,12 +1460,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 })}
               </div>
 
-              {/* Tablet / Laptop / Widescreen High-Density Table (md+) */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full border-collapse text-start">
+              {/* Controlled RTL Scroll Hint on Medium Desktop (lg only) */}
+              <div className="hidden lg:flex xl:hidden items-center justify-between border-b border-ui-border bg-ui-subtle/50 px-4 py-2 text-[11px] font-medium text-status-gray">
+                <span>برای مشاهده همه ستون‌ها و وضعیت سریع، جدول را به چپ پیمایش کنید.</span>
+                <span aria-hidden="true">← پیمایش افقی</span>
+              </div>
+
+              {/* Laptop / Widescreen Semantic Table (lg+) with Controlled RTL Scroll Wrapper */}
+              <div
+                dir="rtl"
+                role="region"
+                tabIndex={0}
+                aria-label="جدول احراز هویت، مالکیت و نقش‌ها"
+                className="hidden lg:block w-full max-w-full overflow-x-auto admin-table-scroll"
+              >
+                <table className="w-full min-w-[960px] border-collapse text-start text-[13px] leading-6">
                   <thead>
-                    <tr className="border-b border-ui-border bg-ui-subtle/70 text-[11px] font-bold text-status-gray">
-                      <th className="w-11 px-3 py-3 text-center">
+                    <tr className="border-b border-ui-border bg-ui-subtle/75 text-xs font-bold text-status-gray">
+                      <th className="w-11 px-3.5 py-3.5 text-center">
                         <button
                           type="button"
                           onClick={toggleSelectAllFiltered}
@@ -1475,15 +1491,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                           )}
                         </button>
                       </th>
-                      <th className="px-3 py-3 text-start whitespace-nowrap">کاربر فعال</th>
-                      <th className="px-3 py-3 text-start whitespace-nowrap">مرحله</th>
-                      <th className="px-3 py-3 text-start">مورد احراز و شواهد</th>
-                      <th className="px-3 py-3 text-start whitespace-nowrap">وضعیت فعلی</th>
-                      <th className="px-3 py-3 text-start whitespace-nowrap">تعیین وضعیت سریع</th>
-                      <th className="px-3 py-3 text-start whitespace-nowrap">یادداشت و بررسی</th>
+                      <th className="px-3.5 py-3.5 text-start whitespace-nowrap">کاربر فعال</th>
+                      <th className="px-3.5 py-3.5 text-start whitespace-nowrap">مرحله</th>
+                      <th className="px-3.5 py-3.5 text-start">مورد احراز و شواهد</th>
+                      <th className="px-3.5 py-3.5 text-start whitespace-nowrap">وضعیت فعلی</th>
+                      <th className="px-3.5 py-3.5 text-start whitespace-nowrap">تعیین وضعیت سریع</th>
+                      <th className="px-3.5 py-3.5 text-start whitespace-nowrap">یادداشت و بررسی</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-ui-border text-xs">
+                  <tbody className="divide-y divide-ui-border text-[13px] leading-6">
                     {filteredItems.map((item) => {
                       const stageMeta = ADMIN_STAGE_CONFIG[item.stage];
                       const StageIcon = stageMeta.icon;
@@ -1501,7 +1517,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                           }`}
                         >
                           <td
-                            className="px-3 py-3 text-center align-middle"
+                            className="px-3.5 py-3.5 text-center align-middle"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
@@ -1518,16 +1534,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                             </button>
                           </td>
 
-                          <td className="px-3 py-3 align-middle whitespace-nowrap">
-                            <div className="flex items-center gap-2">
-                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-ui-primary-soft text-[11px] font-bold text-brand-primary">
+                          <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
+                            <div className="flex items-center gap-2.5">
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-ui-primary-soft text-xs font-bold text-brand-primary">
                                 {item.userInitials}
                               </span>
                               <div className="min-w-0">
-                                <div className="font-bold text-brand-primary truncate max-w-[155px]">
+                                <div className="font-bold text-brand-primary truncate max-w-[160px]">
                                   {item.userFullName}
                                 </div>
-                                <div className="text-[11px] text-status-gray tabular-nums">
+                                <div className="text-xs text-status-gray tabular-nums">
                                   {item.userProvince} ·{' '}
                                   <bdi dir="ltr">{formatPhoneDisplay(item.userPhone)}</bdi>
                                 </div>
@@ -1535,18 +1551,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                             </div>
                           </td>
 
-                          <td className="px-3 py-3 align-middle whitespace-nowrap">
+                          <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5 font-medium text-brand-text">
-                              <StageIcon className="h-3.5 w-3.5 text-brand-tertiary shrink-0" />
+                              <StageIcon className="h-4 w-4 text-brand-tertiary shrink-0" />
                               <span>{stageMeta.shortLabel}</span>
                             </span>
                           </td>
 
-                          <td className="px-3 py-3 align-middle max-w-[320px]">
+                          <td className="px-3.5 py-3.5 align-middle max-w-[300px]">
                             <div className="font-bold text-brand-primary truncate">
                               {item.title}
                             </div>
-                            <div className="flex items-center gap-1.5 text-[11px] text-status-gray truncate">
+                            <div className="flex items-center gap-1.5 text-xs text-status-gray truncate">
                               <span className="truncate">{item.subtitle}</span>
                               {item.evidence.url && (
                                 <a
@@ -1562,7 +1578,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                               )}
                             </div>
                             {/* Linked Evidence & Document Summary Pills */}
-                            <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] tabular-nums">
                               {item.evidence.relatedCard && (
                                 <span className="inline-flex items-center rounded-[5px] bg-ui-primary-soft px-1.5 py-0.5 font-bold text-brand-primary">
                                   متصل به فعالیت
@@ -1590,12 +1606,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                             </div>
                           </td>
 
-                          <td className="px-3 py-3 align-middle whitespace-nowrap">
+                          <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
                             <AdminStatusDisplay status={item.status} compact />
                           </td>
 
                           <td
-                            className="px-3 py-3 align-middle whitespace-nowrap"
+                            className="px-3.5 py-3.5 align-middle whitespace-nowrap"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <AdminQuickStatusButtons
@@ -1606,20 +1622,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                           </td>
 
                           <td
-                            className="px-3 py-3 align-middle"
+                            className="px-3.5 py-3.5 align-middle whitespace-nowrap"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
                               type="button"
                               onClick={() => handleInspectRow(item.id)}
-                              className="inline-flex h-9 max-w-[215px] items-center gap-1.5 rounded-[8px] border border-brand-primary/25 bg-ui-primary-soft/50 px-2.5 text-[11px] font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors"
+                              aria-label={`مستندات و بررسی ${item.title}`}
+                              className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-brand-primary/25 bg-ui-primary-soft/50 px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors"
                             >
                               <MessageSquareText
                                 className="h-3.5 w-3.5 shrink-0 text-brand-tertiary"
                               />
-                              <span className="truncate">
-                                مستندات و بررسی
-                              </span>
+                              <span>مستندات و بررسی</span>
                             </button>
                           </td>
                         </tr>
