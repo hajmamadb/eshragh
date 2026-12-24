@@ -3724,14 +3724,15 @@ export class EshraghCoreDatabase {
   }
 
   public getBaleChatIdForPhone(phone: string): string | null {
-    const clean = String(phone || '').replace(/\D/g, '');
-    if (!clean) return null;
+    const normalized = normalizePhone(String(phone || ''));
+    const digits = normalized.replace(/\D/g, '');
+    if (!digits) return null;
     try {
       const row = this.db
         .prepare(
-          'SELECT chat_id FROM bale_chat_links WHERE REPLACE(phone, "+", "") LIKE ? ORDER BY linked_at DESC LIMIT 1'
+          'SELECT chat_id FROM bale_chat_links WHERE phone = ? OR phone LIKE ? ORDER BY linked_at DESC LIMIT 1'
         )
-        .get(`%${clean.slice(-10)}`) as Record<string, unknown> | undefined;
+        .get(normalized, `%${digits.slice(-10)}`) as Record<string, unknown> | undefined;
       return row?.chat_id ? String(row.chat_id) : null;
     } catch {
       return null;
