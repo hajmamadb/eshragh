@@ -658,21 +658,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => {
-              setAdminSection('gamification');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'gamification'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <Trophy className="h-4 w-4 shrink-0 text-brand-gold-light" />
-            <span>مدیریت گیمیفیکیشن</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
               openRoleSkillsTable();
               setMobileSidebarOpen(false);
             }}
@@ -692,58 +677,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               setMobileSidebarOpen(false);
             }}
             className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'core-settings'
+              adminSection === 'core-settings' ||
+              adminSection === 'ai-models' ||
+              adminSection === 'tsms' ||
+              adminSection === 'bale' ||
+              adminSection === 'gamification'
                 ? 'bg-indigo-700 text-white shadow-xs'
                 : 'text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100'
             }`}
           >
             <SlidersHorizontal className="h-4 w-4 shrink-0" />
             <span>تنظیمات اساسی</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('ai-models');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'ai-models'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <Bot className="h-4 w-4 shrink-0 text-brand-tertiary" />
-            <span>مدل‌های هوش مصنوعی</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('tsms');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'tsms'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <MessageSquareText className="h-4 w-4 shrink-0 text-brand-tertiary" />
-            <span>تنظیمات پیامک TSMS</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('bale');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'bale'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <Bot className="h-4 w-4 shrink-0 text-brand-tertiary" />
-            <span>تنظیمات ربات بله</span>
           </button>
           <button
             type="button"
@@ -1040,7 +984,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           ) : adminSection === 'activity-cards' ? (
             <ActivityCardsAdminWorkspace />
           ) : adminSection === 'gamification' ? (
-            <GamificationAdminWorkspace onNotify={onNotify} />
+            <EvaluationPolicyAdminWorkspace
+              reviewerName={reviewerName}
+              initialInnerTab="gamification"
+              onNotify={onNotify}
+            />
           ) : adminSection === 'role-skills' ? (
             selectedRoleSkillEntryId ? (
               <RoleSkillIdentityPage
@@ -1060,11 +1008,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               onNotify={onNotify}
             />
           ) : adminSection === 'ai-models' ? (
-            <AiModelsAdminWorkspace onNotify={onNotify} />
+            <EvaluationPolicyAdminWorkspace
+              reviewerName={reviewerName}
+              initialInnerTab="ai_models"
+              onNotify={onNotify}
+            />
           ) : adminSection === 'tsms' ? (
-            <TsmsAdminWorkspace onNotify={onNotify} />
+            <EvaluationPolicyAdminWorkspace
+              reviewerName={reviewerName}
+              initialInnerTab="tsms"
+              onNotify={onNotify}
+            />
           ) : adminSection === 'bale' ? (
-            <BaleAdminWorkspace onNotify={onNotify} />
+            <EvaluationPolicyAdminWorkspace
+              reviewerName={reviewerName}
+              initialInnerTab="bale"
+              onNotify={onNotify}
+            />
           ) : adminSection === 'feedback' ? (
             <FeedbackAdminWorkspace
               onNotify={onNotify}

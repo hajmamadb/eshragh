@@ -30,21 +30,30 @@ import type {
 import { ExpiryNotificationsAdminPanel } from './ExpiryNotificationsAdminPanel';
 import { PeerReviewConfigAdminPanel } from './PeerReviewConfigAdminPanel';
 import { UiContentAdminPanel } from './UiContentAdminPanel';
+import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
+import { TsmsAdminWorkspace } from './TsmsAdminWorkspace';
+import { BaleAdminWorkspace } from './BaleAdminWorkspace';
+import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 
-interface EvaluationPolicyAdminWorkspaceProps {
-  reviewerName: string;
-  onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
-  onPoliciesSaved?: (amin: EvaluationPolicyConfig, dist: DistributorEvalConfig) => void;
-}
-
-type PolicyInnerTab =
+export type CoreSettingsInnerTab =
+  | 'ui_content'
+  | 'ai_models'
+  | 'tsms'
+  | 'bale'
+  | 'gamification'
   | 'amin_rules'
   | 'skill_tiers'
   | 'dist_rubric'
   | 'dist_bonuses'
   | 'expiry_notifications'
-  | 'peer_review_weights'
-  | 'ui_content';
+  | 'peer_review_weights';
+
+interface EvaluationPolicyAdminWorkspaceProps {
+  reviewerName: string;
+  initialInnerTab?: CoreSettingsInnerTab;
+  onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
+  onPoliciesSaved?: (amin: EvaluationPolicyConfig, dist: DistributorEvalConfig) => void;
+}
 
 const ENV_TYPE_LABELS: Record<DistributorEnvType, string> = {
   website: 'سایت و وبلاگ',
@@ -57,10 +66,17 @@ const ENV_TYPES: DistributorEnvType[] = ['website', 'messenger', 'social', 'soft
 
 export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorkspaceProps> = ({
   reviewerName,
+  initialInnerTab,
   onNotify,
   onPoliciesSaved,
 }) => {
-  const [innerTab, setInnerTab] = useState<PolicyInnerTab>('ui_content');
+  const [innerTab, setInnerTab] = useState<CoreSettingsInnerTab>(initialInnerTab || 'ui_content');
+
+  useEffect(() => {
+    if (initialInnerTab) {
+      setInnerTab(initialInnerTab);
+    }
+  }, [initialInnerTab]);
   const [aminPolicy, setAminPolicy] = useState<EvaluationPolicyConfig>(
     DEFAULT_EVALUATION_POLICY_CONFIG
   );
@@ -230,13 +246,17 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
         {(
           [
             ['ui_content', 'ویرایش متون، دکمه‌ها و لوگو (دولوپر)'],
+            ['ai_models', 'مدل‌های هوش مصنوعی'],
+            ['tsms', 'تنظیمات پیامک TSMS'],
+            ['bale', 'تنظیمات ربات بله'],
+            ['gamification', 'مدیریت گیمیفیکیشن'],
             ['amin_rules', 'آستانه‌ها، رده‌های زمانی (۱۰×۳) و قوانین امین'],
             ['skill_tiers', 'نگاشت گرایش/مهارت به رده زمانی'],
             ['dist_rubric', 'وزن‌ها و پارامترهای ارزیابی محیط توزیع‌گری'],
             ['dist_bonuses', 'پله‌های آمار، ضرایب پلتفرم/موضوع و امین توزیع‌گری'],
             ['expiry_notifications', 'اطلاع‌رسانی انقضا (۱۰-۷-۳-۱-۰ روز) و صف تمدیدها'],
             ['peer_review_weights', 'ضرایب ارزیابان، امتیازدهی و نشان تخصصی'],
-          ] as Array<[PolicyInnerTab, string]>
+          ] as Array<[CoreSettingsInnerTab, string]>
         ).map(([key, label]) => (
           <button
             key={key}
@@ -1122,6 +1142,18 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
       {innerTab === 'ui_content' && (
         <UiContentAdminPanel reviewerName={reviewerName} onNotify={onNotify} />
       )}
+
+      {/* TAB 8: AI MODELS */}
+      {innerTab === 'ai_models' && <AiModelsAdminWorkspace onNotify={onNotify} />}
+
+      {/* TAB 9: TSMS SMS SETTINGS */}
+      {innerTab === 'tsms' && <TsmsAdminWorkspace onNotify={onNotify} />}
+
+      {/* TAB 10: BALE BOT SETTINGS */}
+      {innerTab === 'bale' && <BaleAdminWorkspace onNotify={onNotify} />}
+
+      {/* TAB 11: GAMIFICATION MANAGEMENT */}
+      {innerTab === 'gamification' && <GamificationAdminWorkspace onNotify={onNotify} />}
     </div>
   );
 };
