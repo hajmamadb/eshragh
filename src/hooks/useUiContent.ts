@@ -25,6 +25,7 @@ export const DEFAULT_UI_CONTENT: UiContentConfig = {
   authShahkarFallbackNotice:
     'تطبیق خودکار شاهکار انجام نشد؛ لطفاً مشخصات هویتی خود را کامل کرده و تصویر یکی از مدارک هویتی (صفحه نخست شناسنامه یا کارت ملی) را جهت احراز بارگذاری نمایید.',
   authShahkarDocUploadLabel: 'بارگذاری تصویر مدرک هویتی (صفحه نخست شناسنامه یا کارت ملی) — الزامی',
+  pageOverrides: [],
   updatedBy: 'سیستم',
   updatedAt: '',
 };

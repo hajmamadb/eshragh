@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
+import { DeveloperInlineTextEditor } from './components/developer/DeveloperInlineTextEditor';
 import {
   getPwaState,
   subscribePwaState,
@@ -960,6 +961,13 @@ export default function App() {
 
       {/* Global Right-Click & 7-Second Touch-Hold Feedback / Bug Report System */}
       <GlobalFeedbackOverlay
+        pageMeta={currentPageMeta}
+        currentUser={session.user}
+        onNotify={pushToast}
+      />
+
+      {/* Developer-Only Live Inline Text Editor + Global DB Text Overrides Applier */}
+      <DeveloperInlineTextEditor
         pageMeta={currentPageMeta}
         currentUser={session.user}
         onNotify={pushToast}

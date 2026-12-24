@@ -9,7 +9,6 @@ import {
 import { ChannelMetricsDetectorModal } from './ChannelMetricsDetectorModal';
 import { LinkActivityIntroSection } from './LinkActivityIntroSection';
 import { ProfileActivityCardsSection } from './ProfileActivityCardsSection';
-import { SmartSkillDossierPanel } from './SmartSkillDossierPanel';
 
 interface ActivityRegistrationPageProps {
   activity: ActivityRecord;
@@ -136,11 +135,6 @@ export const ActivityRegistrationPage: React.FC<ActivityRegistrationPageProps> =
 
   return (
     <div className="space-y-4">
-      {/* Smart 301-Skill Dossier Classification & Verification */}
-      <SmartSkillDossierPanel
-        onNotify={onNotify}
-      />
-
       {/* Link-Based Activity Intro & AI Card Preview */}
       <LinkActivityIntroSection
         initialDraft={initialDraft}

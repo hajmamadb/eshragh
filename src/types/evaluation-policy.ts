@@ -368,6 +368,17 @@ export interface UserPeerStandingSummary {
   canCreateSpecialistActivity: boolean;
 }
 
+export interface PageTextOverrideEntry {
+  id: string;
+  pageKey: string; // e.g. '/activity', '/dashboard', '/explore', '/my-page', '/auth', '/admin', '*'
+  pageTitle: string;
+  elementType: 'heading' | 'button' | 'paragraph' | 'label' | 'other';
+  originalText: string;
+  customText: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 export interface UiContentConfig {
   brandLogoUrl: string;
   brandTitleImageUrl: string;
@@ -390,6 +401,7 @@ export interface UiContentConfig {
   authRegisterHawzahButtonLabel: string;
   authShahkarFallbackNotice: string;
   authShahkarDocUploadLabel: string;
+  pageOverrides?: PageTextOverrideEntry[];
   updatedBy: string;
   updatedAt: string;
 }
