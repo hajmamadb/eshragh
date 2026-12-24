@@ -405,6 +405,9 @@ export interface UiContentConfig {
   postActivityModalBody?: string;
   postActivityModalButtonLabel?: string;
   postActivityModalAutoCloseSeconds?: number;
+  queueMinutesPerReview?: number;
+  queueWorkHoursPerDay?: number;
+  queueVerifiersCount?: number;
   pageOverrides?: PageTextOverrideEntry[];
   updatedBy: string;
   updatedAt: string;

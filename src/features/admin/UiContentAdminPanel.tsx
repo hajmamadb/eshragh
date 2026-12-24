@@ -337,6 +337,54 @@ export const UiContentAdminPanel: React.FC<UiContentAdminPanelProps> = ({
                 className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
               />
             </label>
+            <label className="space-y-1">
+              <span className="font-bold text-slate-700">زمان پیش‌فرض هر احراز (دقیقه)</span>
+              <input
+                type="number"
+                min={1}
+                max={240}
+                value={Number(content.queueMinutesPerReview ?? 20)}
+                onChange={(e) =>
+                  setContent((prev) => ({
+                    ...prev,
+                    queueMinutesPerReview: Math.max(1, Number(e.target.value) || 20),
+                  }))
+                }
+                className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-slate-700">ساعت کاری روزانه کارشناس</span>
+              <input
+                type="number"
+                min={1}
+                max={24}
+                value={Number(content.queueWorkHoursPerDay ?? 5)}
+                onChange={(e) =>
+                  setContent((prev) => ({
+                    ...prev,
+                    queueWorkHoursPerDay: Math.max(1, Number(e.target.value) || 5),
+                  }))
+                }
+                className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-bold text-slate-700">تعداد کارشناسان احراز</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={Number(content.queueVerifiersCount ?? 2)}
+                onChange={(e) =>
+                  setContent((prev) => ({
+                    ...prev,
+                    queueVerifiersCount: Math.max(1, Number(e.target.value) || 2),
+                  }))
+                }
+                className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+              />
+            </label>
           </div>
         </div>
       )}

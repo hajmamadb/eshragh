@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getCoreDatabase } from '../database/core';
+import { openDatabase } from '../database/unified';
 import { runExpiryReminderScan } from './expiry-dispatcher';
 import type {
   AminPaymentRecord,
@@ -408,6 +409,62 @@ export function createEvaluationPolicyRouter(): Router {
       res.status(400).json({
         ok: false,
         error: error instanceof Error ? error.message : 'خطا در ذخیره ماتریس مجوزهای نقش‌ها',
+      });
+    }
+  });
+
+  // GET /api/evaluation-policy/verification-queue-status — Live queue position & estimated wait days
+  router.get('/verification-queue-status', (_req: Request, res: Response) => {
+    try {
+      const uiContent = db.getUiContentConfig();
+      const minutesPerReview = Math.max(1, Number(uiContent.queueMinutesPerReview ?? 20));
+      const workHoursPerDay = Math.max(1, Number(uiContent.queueWorkHoursPerDay ?? 5));
+      const verifiersCount = Math.max(1, Number(uiContent.queueVerifiersCount ?? 2));
+
+      const sqlite = openDatabase();
+      const accountRows = sqlite
+        .prepare('SELECT activity_json FROM user_accounts_state')
+        .all() as Array<{ activity_json?: string }>;
+
+      let totalActivities = 0;
+      for (const r of accountRows) {
+        try {
+          const parsed = JSON.parse(r.activity_json || '{}') as { profileCards?: unknown[] };
+          if (Array.isArray(parsed.profileCards)) {
+            totalActivities += parsed.profileCards.length;
+          }
+        } catch {
+          // ignore malformed row
+        }
+      }
+
+      const pendingRow = sqlite
+        .prepare("SELECT COUNT(*) as cnt FROM admin_reviews_store WHERE status IN ('pending', 'needs_info')")
+        .get() as { cnt?: number } | undefined;
+      const pendingItems = Number(pendingRow?.cnt || 0);
+
+      // Ensure realistic >= 1 values when user has just submitted their card
+      const safeTotal = Math.max(1, totalActivities);
+      const queuePosition = Math.max(1, Math.min(safeTotal, pendingItems > 0 ? pendingItems : safeTotal));
+      const dailyCapacityMinutes = workHoursPerDay * 60 * verifiersCount;
+      const estimatedDays = Math.max(
+        1,
+        Math.ceil((queuePosition * minutesPerReview) / Math.max(1, dailyCapacityMinutes))
+      );
+
+      res.json({
+        ok: true,
+        queuePosition,
+        totalActivities: safeTotal,
+        estimatedDays,
+        minutesPerReview,
+        workHoursPerDay,
+        verifiersCount,
+      });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در محاسبه نوبت صف بررسی و احراز',
       });
     }
   });
