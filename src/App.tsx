@@ -785,6 +785,8 @@ export default function App() {
         : 'اکسپلور فعالیت‌ها'
       : currentPage === 'direct'
       ? 'پیام‌های دایرکت'
+      : currentPage === 'workspace'
+      ? 'میزکار'
       : currentPage === 'dashboard'
       ? 'داشبورد کاربری'
       : currentPage === 'role-qa'
@@ -912,9 +914,10 @@ export default function App() {
             />
           )}
 
-          {currentPage === 'dashboard' && (
+          {(currentPage === 'dashboard' || currentPage === 'workspace') && (
             <UserDashboardPage
-              key={accountScopeKey}
+              key={`${accountScopeKey}-${currentPage}`}
+              mode={currentPage === 'workspace' ? 'workspace' : 'dashboard'}
               user={session.user}
               activity={activity}
               onChangeActivity={handleChangeActivity}

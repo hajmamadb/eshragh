@@ -85,6 +85,7 @@ import { InteractiveQaFocusRequest } from '../activity-registration/InteractiveR
 import { UserEnvironmentEvaluationsSection } from '../my-page/UserEnvironmentEvaluationsSection';
 
 interface UserDashboardPageProps {
+  mode?: 'dashboard' | 'workspace';
   user: UserProfile | null;
   activity: ActivityRecord;
   onChangeActivity: (next: ActivityRecord) => void;
@@ -186,6 +187,7 @@ function computeGrowthSummary(
 }
 
 export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
+  mode = 'dashboard',
   user,
   activity,
   onChangeActivity,
@@ -689,9 +691,12 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         'غیرحوزوی'
     : 'ثبت نشده';
 
+  const isWorkspaceMode = mode === 'workspace';
+
   return (
     <div className="space-y-4">
       {/* Dashboard overview, role verification tool, and gamification hub */}
+      {!isWorkspaceMode && (
       <div className="grid grid-cols-3 gap-1.5 rounded-[12px] border border-ui-border bg-brand-surface p-1 shadow-xs">
         <button
           type="button"
@@ -733,6 +738,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           <span>مسیر رشد</span>
         </button>
       </div>
+      )}
 
       {dashboardView === 'role-qa' ? (
         <RoleQaPage
@@ -775,6 +781,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           getStatus={synced.getStatus}
         />
       ) : (
+        <>
+      {!isWorkspaceMode && (
         <>
       {/* First-Step Onboarding Activity Card: Visible until the user registers their first activity */}
       {activeProfileCards.length === 0 && (
@@ -1337,7 +1345,11 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           </div>
         )}
       </section>
+        </>
+      )}
 
+      {isWorkspaceMode && (
+        <>
       {/* =====================================================================
           SECTION 3: نقش و تخصص و مهارت‌های دریافت‌شده
          ===================================================================== */}
@@ -1890,8 +1902,12 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           </div>
         )}
       </section>
+        </>
+      )}
 
-      <UserEnvironmentEvaluationsSection userId={user?.id} userPhone={user?.phone} />
+      {!isWorkspaceMode && (
+        <UserEnvironmentEvaluationsSection userId={user?.id} userPhone={user?.phone} />
+      )}
 
       {/* Modals */}
       {activeVerifyCard && (

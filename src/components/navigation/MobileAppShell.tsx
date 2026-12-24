@@ -8,7 +8,7 @@ import { EshraghLogo } from '../brand/EshraghLogo';
 import { SmartFooterMenu } from './SmartFooterMenu';
 import { NotificationCenter } from './NotificationCenter';
 
-export type MobileNavTab = 'my-page' | 'explore' | 'direct' | 'dashboard' | 'activity';
+export type MobileNavTab = 'my-page' | 'explore' | 'workspace' | 'direct' | 'dashboard' | 'activity';
 
 interface MobileAppShellProps {
   activeTab: MobileNavTab;

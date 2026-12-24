@@ -3,6 +3,7 @@ export type AppPageKey =
   | 'security-setup'
   | 'profile-completion'
   | 'dashboard'
+  | 'workspace'
   | 'my-page'
   | 'explore'
   | 'activity'
@@ -64,6 +65,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     code: 'DASH',
     routePath: '/dashboard',
     titleFa: 'داشبورد کاربری',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
+  {
+    pageKey: 'workspace',
+    code: 'WRKS',
+    routePath: '/workspace',
+    titleFa: 'میزکار',
     moduleGroup: 'portal',
     requiresAuth: true,
   },
@@ -289,6 +298,9 @@ export function parseAppLocation(loc: {
   if (cleanPath === '/dashboard') {
     return { page: 'dashboard' };
   }
+  if (cleanPath === '/workspace') {
+    return { page: 'workspace' };
+  }
   if (cleanPath === '/my-page') {
     return { page: 'my-page' };
   }
@@ -342,6 +354,8 @@ export function buildAppRouteUrl(params: {
       return '/profile-completion';
     case 'dashboard':
       return '/dashboard';
+    case 'workspace':
+      return '/workspace';
     case 'my-page':
       return '/my-page';
     case 'explore':

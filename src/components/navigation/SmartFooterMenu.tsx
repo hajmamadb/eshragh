@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  Briefcase,
   LayoutDashboard,
-  MessageCircle,
   PlusCircle,
   Search,
   UserCircle2,
@@ -25,7 +25,7 @@ interface NavTabItem {
 const NAV_TABS: NavTabItem[] = [
   { id: 'my-page', label: 'صفحه من', icon: UserCircle2 },
   { id: 'explore', label: 'اکسپلور', icon: Search },
-  { id: 'direct', label: 'دایرکت', icon: MessageCircle },
+  { id: 'workspace', label: 'میزکار', icon: Briefcase },
   { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
   { id: 'activity', label: 'ثبت فعالیت', icon: PlusCircle },
 ];

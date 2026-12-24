@@ -15,6 +15,7 @@ interface UiContentAdminPanelProps {
 const KNOWN_PAGES: Array<{ key: string; title: string }> = [
   { key: '/auth', title: 'ورود و ثبت‌نام' },
   { key: '/dashboard', title: 'داشبورد کاربری' },
+  { key: '/workspace', title: 'میزکار' },
   { key: '/activity', title: 'ثبت فعالیت' },
   { key: '/explore', title: 'اکسپلور فعالیت‌ها' },
   { key: '/my-page', title: 'صفحه من' },
