@@ -1423,7 +1423,9 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
         </section>
       )}
 
-      {/* Role, Specialty, Tendency, Skills & Content Topics */}
+      {/* Role, Specialty, Tendency, Skills & Content Topics + Experience & Execution Details (Owner-only) */}
+      {isOwner && !readOnly && (
+        <>
       <details className="group space-y-3 rounded-[16px] border border-ui-border bg-brand-surface p-4">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-ui-border pb-2.5 [&::-webkit-details-marker]:hidden">
           <div className="flex items-center gap-1.5 text-sm font-bold text-brand-primary">
@@ -1589,6 +1591,8 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
           </dl>
         </div>
       </details>
+        </>
+      )}
 
       {/* Environments & Per-Link Metrics */}
       {card.environments.length > 0 && (
