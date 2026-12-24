@@ -430,6 +430,41 @@ export const MyPage: React.FC<MyPageProps> = ({
     return () => window.removeEventListener('eshragh:evaluations-updated', onUpdated);
   }, [user?.id, user?.phone]);
 
+  // Deep-link support from expiry reminder notifications (?renewalCard=...&renewalItem=...)
+  useEffect(() => {
+    if (typeof window === 'undefined' || activity.profileCards.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const renewalCardParam = params.get('renewalCard')?.trim() || '';
+    const renewalItemParam = params.get('renewalItem')?.trim() || '';
+    if (!renewalCardParam && !renewalItemParam) return;
+
+    const targetCard =
+      (renewalCardParam && activity.profileCards.find((c) => c.id === renewalCardParam)) ||
+      (renewalItemParam &&
+        activity.profileCards.find((c) => {
+          const ev = skillEvaluations[renewalItemParam];
+          return ev && ev.cardId === c.id;
+        })) ||
+      activity.profileCards[0];
+
+    if (targetCard) {
+      setSelectedCardId(targetCard.id);
+      setOpenRenewalFormOnCard(true);
+      if (renewalItemParam) {
+        setInitialRenewalItemId(renewalItemParam);
+      }
+      // Clean URL parameters so refreshing doesn't loop
+      params.delete('renewalCard');
+      params.delete('renewalItem');
+      const nextQs = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}`
+      );
+    }
+  }, [activity.profileCards, skillEvaluations]);
+
   const resolvedRoleSkills = useMemo(() => {
     const reviewStore = syncedVerification.reviewStore;
     return resolveUserRoleSkills(

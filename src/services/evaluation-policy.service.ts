@@ -4,7 +4,9 @@ import type {
   DistributorEvalConfig,
   DistributorEvaluationInput,
   EvaluationPolicyConfig,
+  ExpiryNotificationSettings,
   MonthlyHourAllocation,
+  RenewalSubmissionRecord,
 } from '../types/evaluation-policy';
 
 export interface EvaluationPolicyBundle {
@@ -186,4 +188,88 @@ export async function upsertAminPaymentStatus(
     throw new Error(data.error || 'خطا در ذخیره وضعیت پرداخت امین');
   }
   return data.item;
+}
+
+export async function fetchExpiryNotificationSettings(): Promise<ExpiryNotificationSettings> {
+  const res = await fetch('/api/evaluation-policy/expiry-settings', { cache: 'no-store' });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در دریافت تنظیمات اطلاع‌رسانی انقضا');
+  }
+  return data.settings;
+}
+
+export async function saveExpiryNotificationSettings(
+  settings: Partial<ExpiryNotificationSettings>,
+  updatedBy: string
+): Promise<ExpiryNotificationSettings> {
+  const res = await fetch('/api/evaluation-policy/expiry-settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ settings, updatedBy }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در ذخیره تنظیمات اطلاع‌رسانی انقضا');
+  }
+  return data.settings;
+}
+
+export async function triggerExpiryReminderScanNow(forceItemId?: string): Promise<{
+  scannedCount: number;
+  dispatchedCount: number;
+  channelsEnabled: string[];
+}> {
+  const res = await fetch('/api/evaluation-policy/expiry-reminders/run-now', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ forceItemId }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در اجرای ارسال یادآوری‌ها');
+  }
+  return {
+    scannedCount: Number(data.scannedCount || 0),
+    dispatchedCount: Number(data.dispatchedCount || 0),
+    channelsEnabled: Array.isArray(data.channelsEnabled) ? data.channelsEnabled : [],
+  };
+}
+
+export async function fetchRenewalSubmissions(
+  reviewStatus?: string
+): Promise<RenewalSubmissionRecord[]> {
+  const qs = reviewStatus ? `?reviewStatus=${encodeURIComponent(reviewStatus)}` : '';
+  const res = await fetch(`/api/evaluation-policy/renewal-submissions${qs}`, {
+    cache: 'no-store',
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در دریافت درخواست‌های تمدید');
+  }
+  return data.items || [];
+}
+
+export async function reviewRenewalSubmission(
+  id: string,
+  payload: {
+    decision: 'approved' | 'rejected';
+    newValidityDays?: number;
+    adminNote?: string;
+    reviewerName?: string;
+  }
+): Promise<RenewalSubmissionRecord> {
+  const res = await fetch(
+    `/api/evaluation-policy/renewal-submissions/${encodeURIComponent(id)}/review`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در ثبت نتیجه بررسی درخواست تمدید');
+  }
+  return data.submission;
 }

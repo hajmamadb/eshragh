@@ -1,10 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { getCoreDatabase } from '../database/core';
+import { runExpiryReminderScan } from './expiry-dispatcher';
 import type {
   AminPaymentRecord,
   DistributorEvalConfig,
   DistributorEvaluationInput,
   EvaluationPolicyConfig,
+  ExpiryNotificationSettings,
 } from '../../src/types/evaluation-policy';
 
 export function createEvaluationPolicyRouter(): Router {
@@ -169,6 +171,93 @@ export function createEvaluationPolicyRouter(): Router {
       res.status(400).json({
         ok: false,
         error: error instanceof Error ? error.message : 'خطا در ثبت وضعیت پرداخت امین',
+      });
+    }
+  });
+
+  // GET /api/evaluation-policy/expiry-settings — Super Admin expiry reminder config
+  router.get('/expiry-settings', (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, settings: db.getExpiryNotificationSettings() });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در خواندن تنظیمات اطلاع‌رسانی انقضا',
+      });
+    }
+  });
+
+  // PUT /api/evaluation-policy/expiry-settings — Super Admin updates channels & milestones
+  router.put('/expiry-settings', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        settings?: Partial<ExpiryNotificationSettings>;
+        updatedBy?: string;
+      };
+      const payload = body.settings ?? (req.body as Partial<ExpiryNotificationSettings>);
+      const saved = db.saveExpiryNotificationSettings(payload, String(body.updatedBy || 'سوپرادمین'));
+      res.json({ ok: true, settings: saved });
+    } catch (error) {
+      res.status(400).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات اطلاع‌رسانی انقضا',
+      });
+    }
+  });
+
+  // POST /api/evaluation-policy/expiry-reminders/run-now — Trigger multi-stage scan now
+  router.post('/expiry-reminders/run-now', async (req: Request, res: Response) => {
+    try {
+      const forceItemId = req.body?.forceItemId ? String(req.body.forceItemId).trim() : undefined;
+      const summary = await runExpiryReminderScan({ forceItemId });
+      res.json({ ok: true, ...summary });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در اجرای ارسال یادآوری‌های انقضا',
+      });
+    }
+  });
+
+  // GET /api/evaluation-policy/renewal-submissions — List user status declarations
+  router.get('/renewal-submissions', (req: Request, res: Response) => {
+    try {
+      const reviewStatus = req.query.reviewStatus ? String(req.query.reviewStatus) : undefined;
+      const items = db.listRenewalSubmissions(reviewStatus);
+      res.json({ ok: true, items, total: items.length });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در دریافت درخواست‌های تمدید',
+      });
+    }
+  });
+
+  // POST /api/evaluation-policy/renewal-submissions/:id/review — Admin approves/rejects renewal
+  router.post('/renewal-submissions/:id/review', (req: Request, res: Response) => {
+    try {
+      const id = decodeURIComponent(req.params.id || '').trim();
+      const body = (req.body || {}) as {
+        decision?: 'approved' | 'rejected';
+        newValidityDays?: number;
+        adminNote?: string;
+        reviewerName?: string;
+      };
+      if (!id || (body.decision !== 'approved' && body.decision !== 'rejected')) {
+        res.status(400).json({ ok: false, error: 'تصمیم معتبر (تأیید یا رد) الزامی است.' });
+        return;
+      }
+      const result = db.reviewRenewalSubmission(id, {
+        decision: body.decision,
+        newValidityDays: body.newValidityDays,
+        adminNote: body.adminNote,
+        reviewerName: body.reviewerName,
+      });
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      res.status(400).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در بررسی درخواست تمدید',
       });
     }
   });

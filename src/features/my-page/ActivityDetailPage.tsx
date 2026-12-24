@@ -40,6 +40,11 @@ import {
   PARTICIPATION_OPTIONS,
 } from '../../data/activity-catalog';
 import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
+import { fetchExpiryNotificationSettings } from '../../services/evaluation-policy.service';
+import type {
+  ExpiryNotificationSettings,
+  RenewalStatusChoice,
+} from '../../types/evaluation-policy';
 import {
   computeEvaluationLifecycle,
   findEvaluationsForCard,
@@ -606,99 +611,115 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
     return false;
   }, [card.lifecycleStatus, passingCardEvaluations]);
 
-  const handleConfirmStillActive = async (e: React.FormEvent) => {
+  const [renewalStatusChoice, setRenewalStatusChoice] = useState<RenewalStatusChoice>('renew');
+  const [expirySettings, setExpirySettings] = useState<ExpiryNotificationSettings | null>(null);
+
+  useEffect(() => {
+    void fetchExpiryNotificationSettings()
+      .then((s) => setExpirySettings(s))
+      .catch(() => {});
+  }, []);
+
+  const handleSubmitStatusChoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeRenewalTarget || isSubmittingRenewal) return;
     const cleanNote = continuationNote.trim();
-    if (!cleanNote) {
+    if (renewalStatusChoice === 'renew' && !cleanNote) {
       onNotify?.(
         'error',
-        'لطفاً توضیحات ادامه فعالیت را وارد کنید',
-        'شرح کوتاهی از استمرار فعالیت یا تولیدات جدید خود بنویسید.'
+        'لطفاً توضیحات و مستندات تمدید فعالیت را وارد کنید',
+        'برای احراز مجدد و تمدید نقش‌ـ‌مهارت، شرح کوتاهی از استمرار فعالیت یا آثار جدید بنویسید.'
       );
       return;
     }
 
+    const extraLinks = continuationLink
+      .split(/[\n،,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
     setIsSubmittingRenewal(true);
     try {
       const res = await respondToSkillRenewalInDb(activeRenewalTarget.itemId, {
-        response: 'yes',
-        continuationNote: cleanNote,
-        continuationLink: continuationLink.trim() || undefined,
+        response: renewalStatusChoice,
+        continuationNote: cleanNote || undefined,
+        continuationLink: extraLinks[0] || undefined,
+        evidenceLinks: extraLinks,
         actorName: ownerFullName,
       });
       if (!res) {
-        onNotify?.('error', 'خطا در ثبت استمرار فعالیت', 'لطفاً دوباره تلاش کنید.');
+        onNotify?.('error', 'خطا در ثبت وضعیت فعالیت', 'لطفاً دوباره تلاش کنید.');
         return;
       }
       const now = new Date().toISOString();
-      const updatedCard: ProfileActivityCard = {
-        ...card,
-        lifecycleStatus: 'active',
-        closedAt: undefined,
-        lastRenewedAt: now,
-        renewalCount: (card.renewalCount || 0) + 1,
-        continuationLogs: [
-          {
-            id: `cont-${Date.now()}`,
-            note: cleanNote,
-            link: continuationLink.trim() || undefined,
-            skillName: activeRenewalTarget.skillName,
-            createdAt: now,
-          },
-          ...(card.continuationLogs || []),
-        ].slice(0, 20),
-        updatedAt: now,
-      };
-      onUpdateCard?.(updatedCard);
+      if (renewalStatusChoice === 'completed') {
+        const updatedCard: ProfileActivityCard = {
+          ...card,
+          lifecycleStatus: 'stagnant_closed',
+          closedAt: now,
+          continuationLogs: cleanNote
+            ? [
+                {
+                  id: `cont-${Date.now()}`,
+                  note: `گزارش پایان کار: ${cleanNote}`,
+                  link: extraLinks[0] || undefined,
+                  skillName: activeRenewalTarget.skillName,
+                  createdAt: now,
+                },
+                ...(card.continuationLogs || []),
+              ].slice(0, 20)
+            : card.continuationLogs,
+          updatedAt: now,
+        };
+        onUpdateCard?.(updatedCard);
+        onNotify?.(
+          'info',
+          'اتمام فعالیت و گزارش پایان کار ثبت شد',
+          `فعالیت «${card.title}» با موفقیت بسته شد.`
+        );
+      } else if (renewalStatusChoice === 'unsure') {
+        onNotify?.(
+          'info',
+          'وضعیت «مطمئن نیستم» ثبت شد',
+          'کارت فعالیت شما فعلاً بسته نمی‌شود و کارشناس سامانه برای راهنمایی پیگیری خواهد کرد.'
+        );
+      } else {
+        const updatedCard: ProfileActivityCard = {
+          ...card,
+          continuationLogs: [
+            {
+              id: `cont-${Date.now()}`,
+              note: `درخواست تمدید و احراز مجدد: ${cleanNote}`,
+              link: extraLinks[0] || undefined,
+              skillName: activeRenewalTarget.skillName,
+              createdAt: now,
+            },
+            ...(card.continuationLogs || []),
+          ].slice(0, 20),
+          updatedAt: now,
+        };
+        onUpdateCard?.(updatedCard);
+        onNotify?.(
+          'success',
+          'درخواست تمدید و مستندات جدید ثبت شد',
+          'مستندات شما وارد فرآیند احراز و ارزیابی شد؛ پس از تأیید، مدت اعتبار جدید اعمال می‌گردد.'
+        );
+      }
+
       setEvaluations(getCachedSkillEvaluations());
       setContinuationNote('');
       setContinuationLink('');
       setShowContinuationForm(false);
       onRenewalCompleted?.();
-      onNotify?.(
-        'success',
-        'استمرار فعالیت شما ثبت و اعتبار تمدید شد',
-        `کارت فعالیت «${card.title}» برای ${toPersianDigits(
-          res.evaluation.validityDays
-        )} روز دیگر فعال است.`
-      );
     } finally {
       setIsSubmittingRenewal(false);
     }
   };
 
+  const handleConfirmStillActive = handleSubmitStatusChoice;
   const handleDeclineAndCloseCard = async () => {
-    if (!activeRenewalTarget || isSubmittingRenewal) return;
-    setIsSubmittingRenewal(true);
-    try {
-      const res = await respondToSkillRenewalInDb(activeRenewalTarget.itemId, {
-        response: 'no',
-        actorName: ownerFullName,
-      });
-      if (!res) {
-        onNotify?.('error', 'خطا در ثبت وضعیت راکد', 'لطفاً دوباره تلاش کنید.');
-        return;
-      }
-      const now = new Date().toISOString();
-      const updatedCard: ProfileActivityCard = {
-        ...card,
-        lifecycleStatus: 'stagnant_closed',
-        closedAt: now,
-        updatedAt: now,
-      };
-      onUpdateCard?.(updatedCard);
-      setEvaluations(getCachedSkillEvaluations());
-      setShowContinuationForm(false);
-      onRenewalCompleted?.();
-      onNotify?.(
-        'info',
-        'کارت فعالیت راکد و بسته شد',
-        `بر اساس اعلام شما، فعالیت «${card.title}» در وضعیت راکد قرار گرفت.`
-      );
-    } finally {
-      setIsSubmittingRenewal(false);
-    }
+    setRenewalStatusChoice('completed');
+    setShowContinuationForm(true);
   };
   const [showCollabModal, setShowCollabModal] = useState(false);
   const [selectedCollabTypes, setSelectedCollabTypes] = useState<string[]>([
@@ -1191,56 +1212,103 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
             })}
           </div>
 
-          <div className="flex items-center gap-1.5 text-[10.5px] text-status-gray">
-            <Bell className="h-3.5 w-3.5 shrink-0 text-brand-tertiary" />
+          <div className="flex items-start gap-1.5 text-[10.5px] text-status-gray leading-5">
+            <Bell className="h-3.5 w-3.5 shrink-0 text-brand-tertiary mt-0.5" />
             <span>
-              کانال‌های اطلاع‌رسانی اعتبار و یادآوری: اعلان درون‌برنامه‌ای، پیامک و ربات شبکه‌های
-              اجتماعی
+              زمان‌بندی یادآوری پایان اعتبار:{' '}
+              <strong className="text-brand-text">
+                {(expirySettings?.milestoneDays || [10, 7, 3, 1, 0])
+                  .map((d) => (d === 0 ? 'روز انقضا' : `${toPersianDigits(d)} روز قبل`))
+                  .join('، ')}
+              </strong>{' '}
+              از طریق:{' '}
+              <strong className="text-brand-text">
+                {[
+                  (expirySettings?.channels.inApp ?? true) && 'اعلان درون‌برنامه‌ای',
+                  (expirySettings?.channels.bale ?? true) && 'ربات بله',
+                  (expirySettings?.channels.internalTicket ?? true) && 'تیکت داخلی سامانه',
+                  expirySettings?.channels.sms && 'پیامک',
+                ]
+                  .filter(Boolean)
+                  .join('، ') || 'اعلان درون‌برنامه‌ای'}
+              </strong>
             </span>
           </div>
 
-          {/* Owner Interactive Yes / No Prompt + Continuation Form */}
+          {/* Owner Interactive 3-Option Status Declaration (Renew / Completed / Unsure) */}
           {isOwner && !readOnly && activeRenewalTarget && (
             <div className="rounded-[12px] border border-brand-primary/20 bg-white p-3 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="space-y-2">
                 <div className="text-xs font-extrabold text-brand-primary">
-                  آیا این فعالیت توسط شما هنوز در حال انجام است؟
+                  اعلام وضعیت ادامه یا پایان این فعالیت و نقش‌ـ‌مهارت:
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     disabled={isSubmittingRenewal}
-                    onClick={() => setShowContinuationForm(true)}
-                    className={`inline-flex h-9 items-center gap-1 rounded-[9px] px-3 text-xs font-bold transition-colors ${
-                      showContinuationForm
-                        ? 'bg-emerald-600 text-white'
+                    onClick={() => {
+                      setRenewalStatusChoice('renew');
+                      setShowContinuationForm(true);
+                    }}
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1 rounded-[9px] px-3 text-xs font-bold transition-colors ${
+                      showContinuationForm && renewalStatusChoice === 'renew'
+                        ? 'bg-emerald-600 text-white shadow-xs'
                         : 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                     }`}
                   >
                     <Check className="h-3.5 w-3.5" />
-                    <span>بله، ادامه دارد</span>
+                    <span>تمدید فعالیت</span>
                   </button>
+
                   {!isCardStagnantClosed && (
                     <button
                       type="button"
                       disabled={isSubmittingRenewal}
-                      onClick={() => void handleDeclineAndCloseCard()}
-                      className="inline-flex h-9 items-center gap-1 rounded-[9px] border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors"
+                      onClick={() => {
+                        setRenewalStatusChoice('completed');
+                        setShowContinuationForm(true);
+                      }}
+                      className={`inline-flex min-h-[38px] items-center justify-center gap-1 rounded-[9px] px-3 text-xs font-bold transition-colors ${
+                        showContinuationForm && renewalStatusChoice === 'completed'
+                          ? 'bg-rose-600 text-white shadow-xs'
+                          : 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                      }`}
                     >
                       <X className="h-3.5 w-3.5" />
-                      <span>خیر (راکد شود)</span>
+                      <span>اتمام این فعالیت</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    disabled={isSubmittingRenewal}
+                    onClick={() => {
+                      setRenewalStatusChoice('unsure');
+                      setShowContinuationForm(true);
+                    }}
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1 rounded-[9px] px-3 text-xs font-bold transition-colors ${
+                      showContinuationForm && renewalStatusChoice === 'unsure'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    }`}
+                  >
+                    <AlertCircle className="h-3.5 w-3.5" />
+                    <span>مطمئن نیستم</span>
+                  </button>
                 </div>
               </div>
 
               {showContinuationForm && (
                 <form
-                  onSubmit={handleConfirmStillActive}
+                  onSubmit={handleSubmitStatusChoice}
                   className="space-y-2.5 border-t border-ui-border pt-3"
                 >
                   <div className="text-xs font-bold text-brand-primary">
-                    فرم ادامه فعالیت و تمدید اعتبار
+                    {renewalStatusChoice === 'renew'
+                      ? 'فرم تمدید فعالیت و ارسال مستندات جدید برای احراز و ارزیابی'
+                      : renewalStatusChoice === 'completed'
+                      ? 'فرم اتمام فعالیت و ثبت گزارش پایان کار (اختیاری)'
+                      : 'اعلام وضعیت «مطمئن نیستم» و ارسال یادداشت برای پیگیری کارشناس'}
                   </div>
 
                   {passingCardEvaluations.length > 1 && (
@@ -1261,28 +1329,52 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
                     rows={3}
                     value={continuationNote}
                     onChange={(e) => setContinuationNote(e.target.value)}
-                    placeholder="توضیحات ادامه فعالیت (گزارش کوتاه از استمرار فعالیت، آثار جدید، برنامه‌ها یا خروجی‌های اخیر) را بنویسید..."
+                    placeholder={
+                      renewalStatusChoice === 'renew'
+                        ? 'توضیحات و مستندات جدید استمرار فعالیت (آثار جدید، گزارش پیشرفت، آمار یا خروجی‌های تازه) را برای احراز بنویسید...'
+                        : renewalStatusChoice === 'completed'
+                        ? 'گزارش کوتاه پایان کار (دستاوردهای نهایی یا دلیل اتمام فعالیت — اختیاری)...'
+                        : 'اگر سوال یا ابهامی درباره ادامه این فعالیت دارید بنویسید (اختیاری)...'
+                    }
                     className="w-full rounded-[10px] border border-ui-border-strong bg-brand-surface p-2.5 text-xs leading-6 text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:outline-none"
                   />
 
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={continuationLink}
-                    onChange={(e) => setContinuationLink(e.target.value)}
-                    placeholder="https://... (لینک جدید یا نمونه‌کار تازه — اختیاری)"
-                    className="h-10 w-full rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:outline-none"
-                  />
+                  {renewalStatusChoice !== 'unsure' && (
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={continuationLink}
+                      onChange={(e) => setContinuationLink(e.target.value)}
+                      placeholder={
+                        renewalStatusChoice === 'renew'
+                          ? 'https://... (لینک مستندات یا نمونه‌کار جدید برای احراز — می‌توانید چند لینک را با ویرگول جدا کنید)'
+                          : 'https://... (لینک خروجی یا گزارش نهایی — اختیاری)'
+                      }
+                      className="h-10 w-full rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:outline-none"
+                    />
+                  )}
 
                   <div className="flex items-center gap-2">
                     <button
                       type="submit"
                       disabled={isSubmittingRenewal}
-                      className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                      className={`flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-[10px] px-4 text-xs font-extrabold text-white disabled:opacity-50 transition-colors ${
+                        renewalStatusChoice === 'renew'
+                          ? 'bg-emerald-600 hover:bg-emerald-700'
+                          : renewalStatusChoice === 'completed'
+                          ? 'bg-rose-600 hover:bg-rose-700'
+                          : 'bg-amber-600 hover:bg-amber-700'
+                      }`}
                     >
                       <CheckCircle2 className="h-4 w-4" />
                       <span>
-                        {isSubmittingRenewal ? 'در حال ثبت...' : 'این فعالیت هنوز ادامه دارد'}
+                        {isSubmittingRenewal
+                          ? 'در حال ثبت...'
+                          : renewalStatusChoice === 'renew'
+                          ? 'ثبت درخواست تمدید و ارسال برای احراز'
+                          : renewalStatusChoice === 'completed'
+                          ? 'ثبت اتمام فعالیت و گزارش پایان کار'
+                          : 'ثبت وضعیت مطمئن نیستم'}
                       </span>
                     </button>
                     <button

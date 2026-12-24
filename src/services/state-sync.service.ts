@@ -983,9 +983,10 @@ export async function sendSkillRenewalReminderFromAdmin(
 export async function respondToSkillRenewalInDb(
   itemId: string,
   payload: {
-    response: 'yes' | 'no';
+    response: 'yes' | 'no' | 'completed' | 'renew' | 'unsure';
     continuationNote?: string;
     continuationLink?: string;
+    evidenceLinks?: string[];
     actorName?: string;
   }
 ): Promise<{

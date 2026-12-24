@@ -86,6 +86,9 @@ import type {
   DistributorEvalConfig,
   DistributorEvaluationInput,
   EvaluationPolicyConfig,
+  ExpiryNotificationSettings,
+  RenewalStatusChoice,
+  RenewalSubmissionRecord,
 } from '../../src/types/evaluation-policy';
 import {
   allocateMonthlyStandardHours,
@@ -782,6 +785,40 @@ export class EshraghCoreDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_amin_ledger_user
         ON amin_records_ledger(user_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS expiry_reminder_dispatches (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        milestone_days INTEGER NOT NULL,
+        cycle_key TEXT NOT NULL,
+        channels_json TEXT NOT NULL DEFAULT '[]',
+        delivery_results_json TEXT NOT NULL DEFAULT '{}',
+        sent_at TEXT NOT NULL,
+        UNIQUE(item_id, milestone_days, cycle_key)
+      );
+
+      CREATE TABLE IF NOT EXISTS renewal_submissions (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        card_id TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL DEFAULT '',
+        user_phone TEXT NOT NULL DEFAULT '',
+        actor_name TEXT NOT NULL DEFAULT '',
+        skill_name TEXT NOT NULL DEFAULT '',
+        activity_title TEXT NOT NULL DEFAULT '',
+        status_choice TEXT NOT NULL CHECK (status_choice IN ('completed', 'renew', 'unsure')),
+        note TEXT NOT NULL DEFAULT '',
+        evidence_links_json TEXT NOT NULL DEFAULT '[]',
+        review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending', 'approved', 'rejected')),
+        admin_note TEXT NOT NULL DEFAULT '',
+        new_validity_days INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        reviewed_at TEXT NOT NULL DEFAULT '',
+        reviewed_by TEXT NOT NULL DEFAULT ''
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_renewal_submissions_status
+        ON renewal_submissions(review_status, created_at DESC);
     `);
     this.db
       .prepare(
@@ -3022,12 +3059,17 @@ export class EshraghCoreDatabase {
   public respondToSkillRenewal(
     itemId: string,
     payload: {
-      response: 'yes' | 'no';
+      response: 'yes' | 'no' | 'completed' | 'renew' | 'unsure';
       continuationNote?: string;
       continuationLink?: string;
+      evidenceLinks?: string[];
       actorName?: string;
     }
-  ): { evaluation: Record<string, unknown>; notification: Record<string, unknown> } {
+  ): {
+    evaluation: Record<string, unknown>;
+    notification: Record<string, unknown>;
+    submission?: RenewalSubmissionRecord;
+  } {
     const cleanId = String(itemId || '').trim();
     const row = this.db
       .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
@@ -3056,23 +3098,75 @@ export class EshraghCoreDatabase {
     const skillName = String(row.skill_name || 'مهارت');
     const activityTitle = String(row.activity_title || 'کارت فعالیت');
     const actorName = String(payload.actorName || 'صاحب فعالیت').trim().slice(0, 100);
-    const continuationNote = String(payload.continuationNote || '').trim().slice(0, 1500);
+    const continuationNote = String(payload.continuationNote || '').trim().slice(0, 2000);
     const continuationLink = String(payload.continuationLink || '').trim().slice(0, 500);
+    const linksArray = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(payload.evidenceLinks) ? payload.evidenceLinks : []),
+          ...(continuationLink ? [continuationLink] : []),
+        ]
+          .map((l) => String(l || '').trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 10);
 
     const prevHistory =
       this.safeJsonParse<Array<Record<string, unknown>>>(row.history_json) || [];
 
+    const normalizedChoice: RenewalStatusChoice =
+      payload.response === 'no' || payload.response === 'completed'
+        ? 'completed'
+        : payload.response === 'unsure'
+        ? 'unsure'
+        : 'renew';
+
+    const submissionId = `rsub_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
     this.db.exec('BEGIN IMMEDIATE');
     let notification: Record<string, unknown>;
     try {
-      if (payload.response === 'no') {
+      // Record the structured user declaration in renewal_submissions
+      const initialReviewStatus = normalizedChoice === 'completed' ? 'approved' : 'pending';
+      this.db
+        .prepare(
+          `INSERT INTO renewal_submissions (
+            id, item_id, card_id, user_id, user_phone, actor_name,
+            skill_name, activity_title, status_choice, note, evidence_links_json,
+            review_status, admin_note, new_validity_days, created_at, reviewed_at, reviewed_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          submissionId,
+          cleanId,
+          cardId,
+          userId,
+          userPhone,
+          actorName,
+          skillName,
+          activityTitle,
+          normalizedChoice,
+          continuationNote,
+          JSON.stringify(linksArray),
+          initialReviewStatus,
+          normalizedChoice === 'completed' ? 'ثبت اتمام فعالیت توسط کاربر' : '',
+          0,
+          nowIso,
+          normalizedChoice === 'completed' ? nowIso : '',
+          normalizedChoice === 'completed' ? actorName : ''
+        );
+
+      if (normalizedChoice === 'completed') {
+        const finalReportText = continuationNote
+          ? `اعلام اتمام فعالیت توسط کاربر — گزارش پایان کار: ${continuationNote}`
+          : `اعلام اتمام فعالیت توسط کاربر — کارت فعالیت «${activityTitle}» بسته شد.`;
         const nextHistory = [
           {
             id: `evh-${crypto.randomUUID().slice(0, 10)}`,
             fromGrade: grade,
             toGrade: grade,
             scorePercent,
-            note: `اعلام پایان فعالیت توسط کاربر — کارت فعالیت «${activityTitle}» راکد و بسته شد.`,
+            note: finalReportText,
             evaluatedBy: actorName,
             createdAt: nowIso,
           },
@@ -3083,13 +3177,14 @@ export class EshraghCoreDatabase {
           .prepare(
             `UPDATE skill_evaluations_store
              SET lifecycle_status = 'stagnant_closed',
-                 reminder_response = 'no',
+                 reminder_response = 'completed',
+                 continuation_note = ?,
                  closed_at = ?,
                  history_json = ?,
                  updated_at = ?
              WHERE item_id = ?`
           )
-          .run(nowIso, JSON.stringify(nextHistory), nowIso, cleanId);
+          .run(continuationNote, nowIso, JSON.stringify(nextHistory), nowIso, cleanId);
 
         this.db
           .prepare(
@@ -3118,7 +3213,7 @@ export class EshraghCoreDatabase {
           activityTitle,
           grade,
           notificationType: 'activity_closed',
-          messageFa: `بر اساس اعلام شما، کارت فعالیت «${activityTitle}» (مهارت ${skillName}) در وضعیت راکد قرار گرفت و بسته شد.`,
+          messageFa: `اتمام فعالیت «${activityTitle}» (نقش‌ـ‌مهارت ${skillName}) و گزارش پایان کار شما ثبت شد.`,
           validityDays,
           remainingDays: 0,
           requiresAction: false,
@@ -3127,29 +3222,22 @@ export class EshraghCoreDatabase {
         this.logAudit(
           'skill_evaluation',
           cleanId,
-          'activity_stagnant_closed',
+          'activity_completed',
           actorName,
-          `راکد و بسته‌شدن کارت فعالیت «${activityTitle}» با پاسخ «خیر» کاربر`,
-          { userId, userPhone, cardId }
+          finalReportText,
+          { userId, userPhone, cardId, submissionId }
         );
-      } else {
-        const nextValidUntil = new Date(
-          nowMs + Math.max(1, validityDays) * 86_400_000
-        ).toISOString();
-        const nextReminderAt = new Date(
-          nowMs + Math.max(1, validityDays - reminderDaysBefore) * 86_400_000
-        ).toISOString();
-        const nextRenewalCount = Number(row.renewal_count || 0) + 1;
-        const finalNote =
-          continuationNote || 'کاربر استمرار و فعال‌بودن این کارت فعالیت را تأیید کرد.';
-
+      } else if (normalizedChoice === 'unsure') {
+        const unsureText = continuationNote
+          ? `کاربر گزینه «مطمئن نیستم» را انتخاب کرد: ${continuationNote}`
+          : `کاربر درباره ادامه یا اتمام «${activityTitle}» گزینه «مطمئن نیستم» را اعلام کرد (نیازمند پیگیری).`;
         const nextHistory = [
           {
             id: `evh-${crypto.randomUUID().slice(0, 10)}`,
             fromGrade: grade,
             toGrade: grade,
             scorePercent,
-            note: `تمدید استمرار فعالیت (نوبت ${nextRenewalCount}) برای ${validityDays} روز دیگر: ${finalNote}`,
+            note: unsureText,
             evaluatedBy: actorName,
             createdAt: nowIso,
           },
@@ -3159,20 +3247,91 @@ export class EshraghCoreDatabase {
         this.db
           .prepare(
             `UPDATE skill_evaluations_store
-             SET lifecycle_status = 'active',
+             SET reminder_response = 'unsure',
+                 continuation_note = ?,
+                 history_json = ?,
+                 updated_at = ?
+             WHERE item_id = ?`
+          )
+          .run(continuationNote, JSON.stringify(nextHistory), nowIso, cleanId);
+
+        this.db
+          .prepare(
+            `UPDATE activity_renewal_notifications
+             SET action_status = 'confirmed_yes', responded_at = ?
+             WHERE item_id = ? AND action_status = 'pending'`
+          )
+          .run(nowIso, cleanId);
+
+        notification = this.createRenewalNotificationRow({
+          itemId: cleanId,
+          cardId,
+          userId,
+          userPhone,
+          skillName,
+          activityTitle,
+          grade,
+          notificationType: 'pre_expiry_reminder',
+          messageFa: `وضعیت «مطمئن نیستم» برای «${skillName}» ثبت شد. کارت فعالیت شما فعلاً بسته نمی‌شود و کارشناس پیگیری خواهد کرد.`,
+          validityDays,
+          remainingDays: Math.max(1, reminderDaysBefore),
+          requiresAction: false,
+        });
+
+        this.logAudit(
+          'skill_evaluation',
+          cleanId,
+          'renewal_unsure',
+          actorName,
+          unsureText,
+          { userId, userPhone, cardId, submissionId }
+        );
+      } else {
+        // 'renew' or legacy 'yes': submit new evidence to verification/evaluation queue
+        const finalNote =
+          continuationNote || 'درخواست تمدید فعالیت و بررسی مستندات جدید توسط کاربر ثبت شد.';
+        const isExplicitNewRenew = payload.response === 'renew';
+
+        const nextValidUntil = isExplicitNewRenew
+          ? String(row.valid_until || new Date(nowMs + Math.max(1, validityDays) * 86_400_000).toISOString())
+          : new Date(nowMs + Math.max(1, validityDays) * 86_400_000).toISOString();
+        const nextReminderAt = isExplicitNewRenew
+          ? String(row.reminder_at || new Date(nowMs + Math.max(1, validityDays - reminderDaysBefore) * 86_400_000).toISOString())
+          : new Date(nowMs + Math.max(1, validityDays - reminderDaysBefore) * 86_400_000).toISOString();
+        const nextRenewalCount = Number(row.renewal_count || 0) + (isExplicitNewRenew ? 0 : 1);
+
+        const nextHistory = [
+          {
+            id: `evh-${crypto.randomUUID().slice(0, 10)}`,
+            fromGrade: grade,
+            toGrade: grade,
+            scorePercent,
+            note: isExplicitNewRenew
+              ? `درخواست تمدید فعالیت ثبت و به صف احراز و ارزیابی ارسال شد: ${finalNote}${linksArray.length ? ` (${linksArray.join(' , ')})` : ''}`
+              : finalNote,
+            evaluatedBy: actorName,
+            createdAt: nowIso,
+          },
+          ...prevHistory,
+        ];
+
+        this.db
+          .prepare(
+            `UPDATE skill_evaluations_store
+             SET lifecycle_status = ?,
+                 reminder_response = ?,
                  valid_until = ?,
                  reminder_at = ?,
-                 reminder_sent_at = '',
-                 reminder_response = 'yes',
                  renewal_count = ?,
                  last_renewed_at = ?,
                  continuation_note = ?,
-                 closed_at = '',
                  history_json = ?,
                  updated_at = ?
              WHERE item_id = ?`
           )
           .run(
+            isExplicitNewRenew ? 'expiring_soon' : 'renewed',
+            isExplicitNewRenew ? 'renew_pending' : 'yes',
             nextValidUntil,
             nextReminderAt,
             nextRenewalCount,
@@ -3183,6 +3342,26 @@ export class EshraghCoreDatabase {
             cleanId
           );
 
+        // Also queue in admin_reviews_store so it surfaces in Verification/Evaluation workflow
+        if (isExplicitNewRenew) {
+          this.db
+            .prepare(
+              `INSERT INTO admin_reviews_store (item_id, status, latest_note, notes_history_json, updated_by, updated_at)
+               VALUES (?, 'pending', ?, '[]', ?, ?)
+               ON CONFLICT(item_id) DO UPDATE SET
+                 status = 'pending',
+                 latest_note = excluded.latest_note,
+                 updated_by = excluded.updated_by,
+                 updated_at = excluded.updated_at`
+            )
+            .run(
+              cleanId,
+              `درخواست تمدید با مستندات جدید: ${finalNote.slice(0, 300)}`,
+              actorName,
+              nowIso
+            );
+        }
+
         this.db
           .prepare(
             `UPDATE activity_renewal_notifications
@@ -3190,18 +3369,6 @@ export class EshraghCoreDatabase {
              WHERE item_id = ? AND action_status = 'pending'`
           )
           .run(nowIso, cleanId);
-
-        this.syncCardLifecycleInUserAccounts({
-          userId,
-          userPhone,
-          cardId,
-          activityTitle,
-          skillName,
-          lifecycleStatus: 'active',
-          continuationNote: finalNote,
-          continuationLink,
-          now: nowIso,
-        });
 
         notification = this.createRenewalNotificationRow({
           itemId: cleanId,
@@ -3212,7 +3379,9 @@ export class EshraghCoreDatabase {
           activityTitle,
           grade,
           notificationType: 'renewal_confirmed',
-          messageFa: `استمرار فعالیت «${activityTitle}» (مهارت ${skillName}) با موفقیت ثبت شد و اعتبار آن برای ${validityDays} روز دیگر تمدید گردید.`,
+          messageFa: isExplicitNewRenew
+            ? `درخواست تمدید و مستندات جدید شما برای «${skillName}» ثبت شد و به فرآیند احراز و ارزیابی ارجاع گردید. پس از تأیید، اعتبار جدید اعمال خواهد شد.`
+            : `استمرار فعالیت «${activityTitle}» تأیید شد و اعتبار آن برای ${validityDays} روز تمدید گردید.`,
           validityDays,
           remainingDays: validityDays,
           requiresAction: false,
@@ -3221,13 +3390,12 @@ export class EshraghCoreDatabase {
         this.logAudit(
           'skill_evaluation',
           cleanId,
-          'activity_renewed',
+          isExplicitNewRenew ? 'renewal_submitted_for_review' : 'activity_renewed',
           actorName,
-          `تأیید استمرار و تمدید ${validityDays} روزه کارت فعالیت «${activityTitle}»`,
-          { userId, userPhone, cardId, continuationNote: finalNote, renewalCount: nextRenewalCount }
+          finalNote,
+          { userId, userPhone, cardId, submissionId, linksArray }
         );
       }
-
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -3237,10 +3405,378 @@ export class EshraghCoreDatabase {
     const updatedRow = this.db
       .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
       .get(cleanId) as Record<string, unknown>;
+    const subRow = this.db
+      .prepare('SELECT * FROM renewal_submissions WHERE id = ?')
+      .get(submissionId) as Record<string, unknown> | undefined;
     return {
       evaluation: this.mapSkillEvaluationRow(updatedRow),
       notification,
+      submission: subRow ? this.rowToRenewalSubmission(subRow) : undefined,
     };
+  }
+
+  public getDefaultExpiryNotificationSettings(): ExpiryNotificationSettings {
+    return {
+      enabled: true,
+      milestoneDays: [10, 7, 3, 1, 0],
+      channels: {
+        inApp: true,
+        bale: true,
+        sms: false,
+        internalTicket: true,
+      },
+      baseActionUrl: 'https://masalname.ir/my-page',
+      messageTemplate:
+        'یادآوری اعتبار نقش‌ـ‌مهارت «{skillName}» در فعالیت «{activityTitle}»: {remainingText}. لطفاً از طریق لینک زیر وضعیت فعالیت خود (تمدید با مستندات جدید، اتمام یا مطمئن نیستم) را اعلام کنید:\n{actionUrl}',
+      updatedBy: 'سیستم',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public getExpiryNotificationSettings(): ExpiryNotificationSettings {
+    const defaults = this.getDefaultExpiryNotificationSettings();
+    const row = this.db
+      .prepare('SELECT payload_json, updated_by, updated_at FROM evaluation_policy_store WHERE policy_key = ?')
+      .get('expiry_notifications') as Record<string, unknown> | undefined;
+    if (!row || typeof row.payload_json !== 'string') return defaults;
+    try {
+      const parsed = JSON.parse(row.payload_json) as Partial<ExpiryNotificationSettings>;
+      return {
+        ...defaults,
+        ...parsed,
+        milestoneDays:
+          Array.isArray(parsed.milestoneDays) && parsed.milestoneDays.length > 0
+            ? Array.from(new Set(parsed.milestoneDays.map((n) => Math.max(0, Math.round(Number(n)))))).sort((a, b) => b - a)
+            : defaults.milestoneDays,
+        channels: {
+          ...defaults.channels,
+          ...(parsed.channels || {}),
+        },
+        updatedBy: String(row.updated_by || parsed.updatedBy || defaults.updatedBy),
+        updatedAt: String(row.updated_at || parsed.updatedAt || defaults.updatedAt),
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveExpiryNotificationSettings(
+    input: Partial<ExpiryNotificationSettings>,
+    updatedBy: string
+  ): ExpiryNotificationSettings {
+    const current = this.getExpiryNotificationSettings();
+    const now = new Date().toISOString();
+    const merged: ExpiryNotificationSettings = {
+      ...current,
+      ...input,
+      milestoneDays:
+        Array.isArray(input.milestoneDays) && input.milestoneDays.length > 0
+          ? Array.from(new Set(input.milestoneDays.map((n) => Math.max(0, Math.round(Number(n)))))).sort((a, b) => b - a)
+          : current.milestoneDays,
+      channels: {
+        ...current.channels,
+        ...(input.channels || {}),
+      },
+      updatedBy: updatedBy || 'سوپرادمین',
+      updatedAt: now,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO evaluation_policy_store (policy_key, version, payload_json, updated_by, updated_at)
+         VALUES ('expiry_notifications', 1, ?, ?, ?)
+         ON CONFLICT(policy_key) DO UPDATE SET
+           version = evaluation_policy_store.version + 1,
+           payload_json = excluded.payload_json,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .run(JSON.stringify(merged), merged.updatedBy, now);
+    return merged;
+  }
+
+  private rowToRenewalSubmission(row: Record<string, unknown>): RenewalSubmissionRecord {
+    let links: string[] = [];
+    try {
+      const p = JSON.parse(String(row.evidence_links_json || '[]'));
+      if (Array.isArray(p)) links = p.map(String);
+    } catch {
+      links = [];
+    }
+    return {
+      id: String(row.id || ''),
+      itemId: String(row.item_id || ''),
+      cardId: String(row.card_id || ''),
+      userId: String(row.user_id || ''),
+      userPhone: String(row.user_phone || ''),
+      actorName: String(row.actor_name || ''),
+      skillName: String(row.skill_name || ''),
+      activityTitle: String(row.activity_title || ''),
+      statusChoice: String(row.status_choice || 'renew') as RenewalStatusChoice,
+      note: String(row.note || ''),
+      evidenceLinks: links,
+      reviewStatus: String(row.review_status || 'pending') as RenewalSubmissionRecord['reviewStatus'],
+      adminNote: String(row.admin_note || ''),
+      newValidityDays: Number(row.new_validity_days || 0),
+      createdAt: String(row.created_at || ''),
+      reviewedAt: String(row.reviewed_at || ''),
+      reviewedBy: String(row.reviewed_by || ''),
+    };
+  }
+
+  public listRenewalSubmissions(reviewStatus?: string): RenewalSubmissionRecord[] {
+    const rows = (
+      reviewStatus && reviewStatus !== 'all'
+        ? this.db
+            .prepare(
+              'SELECT * FROM renewal_submissions WHERE review_status = ? ORDER BY created_at DESC LIMIT 200'
+            )
+            .all(reviewStatus)
+        : this.db
+            .prepare('SELECT * FROM renewal_submissions ORDER BY created_at DESC LIMIT 200')
+            .all()
+    ) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.rowToRenewalSubmission(r));
+  }
+
+  public reviewRenewalSubmission(
+    submissionId: string,
+    payload: {
+      decision: 'approved' | 'rejected';
+      newValidityDays?: number;
+      adminNote?: string;
+      reviewerName?: string;
+    }
+  ): { submission: RenewalSubmissionRecord; evaluation?: Record<string, unknown> } {
+    const subRow = this.db
+      .prepare('SELECT * FROM renewal_submissions WHERE id = ?')
+      .get(submissionId) as Record<string, unknown> | undefined;
+    if (!subRow) {
+      throw new Error('درخواست تمدید مورد نظر یافت نشد.');
+    }
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const reviewer = String(payload.reviewerName || 'مدیر سامانه').trim();
+    const adminNote = String(payload.adminNote || '').trim();
+    const itemId = String(subRow.item_id || '');
+    const evalRow = this.db
+      .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
+      .get(itemId) as Record<string, unknown> | undefined;
+
+    const appliedDays =
+      payload.decision === 'approved'
+        ? Math.max(
+            1,
+            Number(payload.newValidityDays || 0) ||
+              Number(evalRow?.validity_days || 0) ||
+              90
+          )
+        : 0;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `UPDATE renewal_submissions
+           SET review_status = ?, admin_note = ?, new_validity_days = ?, reviewed_at = ?, reviewed_by = ?
+           WHERE id = ?`
+        )
+        .run(payload.decision, adminNote, appliedDays, nowIso, reviewer, submissionId);
+
+      if (evalRow && payload.decision === 'approved') {
+        const nextValidUntil = new Date(nowMs + appliedDays * 86_400_000).toISOString();
+        const reminderBefore = Math.min(appliedDays, Number(evalRow.reminder_days_before || 10));
+        const nextReminderAt = new Date(
+          nowMs + Math.max(1, appliedDays - reminderBefore) * 86_400_000
+        ).toISOString();
+        const nextRenewalCount = Number(evalRow.renewal_count || 0) + 1;
+        const prevHistory =
+          this.safeJsonParse<Array<Record<string, unknown>>>(evalRow.history_json) || [];
+        const nextHistory = [
+          {
+            id: `evh-${crypto.randomUUID().slice(0, 10)}`,
+            fromGrade: String(evalRow.grade || 'B'),
+            toGrade: String(evalRow.grade || 'B'),
+            scorePercent: evalRow.score_percent ?? null,
+            note: `تأیید احراز تمدید و اعمال اعتبار جدید (${appliedDays} روز)${adminNote ? ` — ${adminNote}` : ''}`,
+            evaluatedBy: reviewer,
+            createdAt: nowIso,
+          },
+          ...prevHistory,
+        ];
+
+        this.db
+          .prepare(
+            `UPDATE skill_evaluations_store
+             SET lifecycle_status = 'renewed',
+                 reminder_response = 'yes',
+                 validity_days = ?,
+                 valid_until = ?,
+                 reminder_at = ?,
+                 renewal_count = ?,
+                 last_renewed_at = ?,
+                 history_json = ?,
+                 updated_at = ?
+             WHERE item_id = ?`
+          )
+          .run(
+            appliedDays,
+            nextValidUntil,
+            nextReminderAt,
+            nextRenewalCount,
+            nowIso,
+            JSON.stringify(nextHistory),
+            nowIso,
+            itemId
+          );
+
+        this.db
+          .prepare(
+            `UPDATE admin_reviews_store SET status = 'verified', latest_note = ?, updated_by = ?, updated_at = ? WHERE item_id = ?`
+          )
+          .run(
+            `تمدید اعتبار برای ${appliedDays} روز تأیید شد.${adminNote ? ` ${adminNote}` : ''}`,
+            reviewer,
+            nowIso,
+            itemId
+          );
+
+        this.createRenewalNotificationRow({
+          itemId,
+          cardId: String(evalRow.card_id || ''),
+          userId: String(evalRow.user_id || ''),
+          userPhone: String(evalRow.user_phone || ''),
+          skillName: String(evalRow.skill_name || ''),
+          activityTitle: String(evalRow.activity_title || ''),
+          grade: String(evalRow.grade || 'B'),
+          notificationType: 'renewal_confirmed',
+          messageFa: `درخواست تمدید شما برای «${String(evalRow.skill_name || '')}» تأیید شد و اعتبار جدید به مدت ${appliedDays} روز اعمال گردید.`,
+          validityDays: appliedDays,
+          remainingDays: appliedDays,
+          requiresAction: false,
+        });
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    const updatedSub = this.db
+      .prepare('SELECT * FROM renewal_submissions WHERE id = ?')
+      .get(submissionId) as Record<string, unknown>;
+    const updatedEval = this.db
+      .prepare('SELECT * FROM skill_evaluations_store WHERE item_id = ?')
+      .get(itemId) as Record<string, unknown> | undefined;
+
+    return {
+      submission: this.rowToRenewalSubmission(updatedSub),
+      evaluation: updatedEval ? this.mapSkillEvaluationRow(updatedEval) : undefined,
+    };
+  }
+
+  public hasExpiryMilestoneDispatched(
+    itemId: string,
+    milestoneDays: number,
+    cycleKey: string
+  ): boolean {
+    const row = this.db
+      .prepare(
+        'SELECT id FROM expiry_reminder_dispatches WHERE item_id = ? AND milestone_days = ? AND cycle_key = ?'
+      )
+      .get(itemId, milestoneDays, cycleKey);
+    return Boolean(row);
+  }
+
+  public recordExpiryMilestoneDispatch(params: {
+    itemId: string;
+    milestoneDays: number;
+    cycleKey: string;
+    channels: string[];
+    deliveryResults: Record<string, string>;
+  }): void {
+    const id = `exd_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO expiry_reminder_dispatches (
+          id, item_id, milestone_days, cycle_key, channels_json, delivery_results_json, sent_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        params.itemId,
+        params.milestoneDays,
+        params.cycleKey,
+        JSON.stringify(params.channels),
+        JSON.stringify(params.deliveryResults),
+        new Date().toISOString()
+      );
+  }
+
+  public listActiveEvaluationsForExpiryScan(): Array<Record<string, unknown>> {
+    return this.db
+      .prepare(
+        `SELECT * FROM skill_evaluations_store
+         WHERE grade IN ('A', 'B', 'C')
+           AND lifecycle_status NOT IN ('stagnant_closed')
+           AND valid_until <> ''`
+      )
+      .all() as Array<Record<string, unknown>>;
+  }
+
+  public getBaleChatIdForPhone(phone: string): string | null {
+    const clean = String(phone || '').replace(/\D/g, '');
+    if (!clean) return null;
+    try {
+      const row = this.db
+        .prepare(
+          'SELECT chat_id FROM bale_user_links WHERE REPLACE(phone, "+", "") LIKE ? ORDER BY updated_at DESC LIMIT 1'
+        )
+        .get(`%${clean.slice(-10)}`) as Record<string, unknown> | undefined;
+      return row?.chat_id ? String(row.chat_id) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public createExpiryNotificationRecord(params: {
+    itemId: string;
+    cardId: string;
+    userId: string;
+    userPhone: string;
+    skillName: string;
+    activityTitle: string;
+    grade: string;
+    messageFa: string;
+    validityDays: number;
+    remainingDays: number;
+    channels: string[];
+  }): Record<string, unknown> {
+    const id = `rn-${crypto.randomUUID().slice(0, 10)}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO activity_renewal_notifications (
+          id, item_id, card_id, user_id, user_phone, skill_name, activity_title,
+          grade, notification_type, channels_json, message_fa, validity_days,
+          remaining_days, requires_action, action_status, created_at, responded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pre_expiry_reminder', ?, ?, ?, ?, 1, 'pending', ?, '')`
+      )
+      .run(
+        id,
+        params.itemId,
+        params.cardId,
+        params.userId,
+        params.userPhone,
+        params.skillName,
+        params.activityTitle,
+        params.grade,
+        JSON.stringify(params.channels),
+        params.messageFa,
+        params.validityDays,
+        params.remainingDays,
+        now
+      );
+    return { id, createdAt: now };
   }
 
   public listRenewalNotifications(filter?: {

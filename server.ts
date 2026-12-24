@@ -29,6 +29,7 @@ import { createCatalogRouter } from './server/catalog/router';
 import { createDirectMessagesRouter } from './server/direct-messages/router';
 import { createFeedbackRouter } from './server/feedback/router';
 import { createEvaluationPolicyRouter } from './server/evaluation-policy/router';
+import { runExpiryReminderScan } from './server/evaluation-policy/expiry-dispatcher';
 import { createDiagnosticsRouter } from './server/diagnostics/router';
 import { createPasswordSessionRouter } from './server/auth/router';
 import {
@@ -4429,6 +4430,19 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
     dispatchNotifications();
     const notificationTimer = setInterval(dispatchNotifications, 5_000);
     notificationTimer.unref();
+
+    // Periodic multi-stage validity expiry reminder scanner (10, 7, 3, 1, 0 days)
+    const runExpiryCheck = () => {
+      void runExpiryReminderScan().catch((error) => {
+        console.error(
+          'Expiry reminder scan failed.',
+          error instanceof Error ? error.message : 'Unknown error'
+        );
+      });
+    };
+    setTimeout(runExpiryCheck, 15_000).unref();
+    const expiryTimer = setInterval(runExpiryCheck, 30 * 60 * 1000);
+    expiryTimer.unref();
   });
 }
 

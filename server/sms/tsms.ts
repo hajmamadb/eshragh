@@ -116,6 +116,13 @@ export function updateTsmsSettings(
   };
 }
 
+export async function sendPlainNotificationSms(
+  phone: string,
+  message: string
+): Promise<SmsDelivery> {
+  return sendTextSms(phone, message);
+}
+
 async function sendTextSms(phone: string, message: string): Promise<SmsDelivery> {
   const account = credentials();
   if (!account) {

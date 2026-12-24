@@ -262,25 +262,28 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
     }
   });
 
-  // User: respond Yes (with continuation form) or No (mark activity card stagnant & closed)
+  // User: respond with 3-state status (completed / renew / unsure) or legacy yes / no
   router.post('/evaluations/:itemId/respond', (req, res) => {
     try {
       const itemId = decodeURIComponent(req.params.itemId || '').trim();
       const body = (req.body || {}) as {
-        response?: 'yes' | 'no';
+        response?: 'yes' | 'no' | 'completed' | 'renew' | 'unsure';
         continuationNote?: string;
         continuationLink?: string;
+        evidenceLinks?: string[];
         actorName?: string;
       };
-      if (!itemId || (body.response !== 'yes' && body.response !== 'no')) {
+      const validResponses = new Set(['yes', 'no', 'completed', 'renew', 'unsure']);
+      if (!itemId || !body.response || !validResponses.has(body.response)) {
         return res
           .status(400)
-          .json({ error: 'پاسخ معتبر (بله یا خیر) برای تعیین وضعیت فعالیت الزامی است.' });
+          .json({ error: 'پاسخ معتبر برای تعیین وضعیت فعالیت الزامی است.' });
       }
       const result = db.respondToSkillRenewal(itemId, {
         response: body.response,
         continuationNote: body.continuationNote,
         continuationLink: body.continuationLink,
+        evidenceLinks: body.evidenceLinks,
         actorName: body.actorName,
       });
       return res.json({ ok: true, ...result });

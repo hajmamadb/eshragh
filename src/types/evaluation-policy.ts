@@ -216,3 +216,40 @@ export interface AminPaymentRecord {
   note: string;
   updatedAt: string;
 }
+
+export type RenewalStatusChoice = 'completed' | 'renew' | 'unsure';
+
+export interface ExpiryNotificationSettings {
+  enabled: boolean;
+  milestoneDays: number[]; // e.g. [10, 7, 3, 1, 0]
+  channels: {
+    inApp: boolean;
+    bale: boolean;
+    sms: boolean;
+    internalTicket: boolean;
+  };
+  baseActionUrl: string;
+  messageTemplate: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface RenewalSubmissionRecord {
+  id: string;
+  itemId: string;
+  cardId: string;
+  userId: string;
+  userPhone: string;
+  actorName: string;
+  skillName: string;
+  activityTitle: string;
+  statusChoice: RenewalStatusChoice;
+  note: string;
+  evidenceLinks: string[];
+  reviewStatus: 'pending' | 'approved' | 'rejected';
+  adminNote: string;
+  newValidityDays: number;
+  createdAt: string;
+  reviewedAt: string;
+  reviewedBy: string;
+}
