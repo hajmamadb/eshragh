@@ -7,7 +7,7 @@ const ROLE_DOCUMENT_SESSION_COOKIE = 'eshragh_role_document_session';
 const MESSAGING_SESSION_COOKIE = 'eshragh_messaging_session';
 const SYSTEM_ADMIN_SESSION_COOKIE = 'eshragh_system_admin_session';
 const APP_SESSION_COOKIE = 'eshragh_app_session';
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const SESSION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 function getSessionToken(req: Request, cookieName: string): string {
@@ -70,7 +70,9 @@ export function issuePasswordVerifiedSession(
   );
 
   for (const [cookieName, cookiePath] of [
+    [ROLE_DOCUMENT_SESSION_COOKIE, '/api/role-documents'],
     [MESSAGING_SESSION_COOKIE, '/api/direct-messages'],
+    [SYSTEM_ADMIN_SESSION_COOKIE, '/api/admin/announcements'],
     [APP_SESSION_COOKIE, '/api'],
   ]) {
     const cookieParts = [
@@ -118,7 +120,9 @@ export function getSystemAdminVerifiedPhone(
   req: Request,
   db: EshraghCoreDatabase = getCoreDatabase()
 ): string | null {
-  for (const cookieName of [SYSTEM_ADMIN_SESSION_COOKIE, APP_SESSION_COOKIE]) {
+  // Always prioritize the current active app session cookie so a stale
+  // path-scoped cookie from a previously logged-in account cannot shadow it.
+  for (const cookieName of [APP_SESSION_COOKIE, SYSTEM_ADMIN_SESSION_COOKIE]) {
     const token = getSessionToken(req, cookieName);
     if (!token) continue;
     const phone = db.getAuthSession(hashSessionToken(token))?.phone;
