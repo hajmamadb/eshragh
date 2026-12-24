@@ -11,13 +11,17 @@ import {
   Download,
   ExternalLink,
   Filter,
+  FolderKanban,
+  KeyRound,
   Layers,
+  LayoutDashboard,
   LayoutList,
   Menu,
   Megaphone,
   MessageSquareText,
   RotateCcw,
   Search,
+  ServerCog,
   ShieldCheck,
   SlidersHorizontal,
   Square,
@@ -59,7 +63,13 @@ import {
   SkillEvaluationRecord,
   SkillEvaluationStore,
 } from '../../types/admin';
-import { AdminSectionKey } from '../../lib/routes';
+import {
+  ADMIN_NAV_GROUPS,
+  ADMIN_SECTION_META,
+  AdminNavGroupKey,
+  AdminSectionKey,
+  getAdminSectionMeta,
+} from '../../lib/routes';
 import { fetchFeedbackReports } from '../../services/feedback.service';
 import { AdminInspectorPanel } from './AdminInspectorPanel';
 const EvaluationAdminWorkspace = lazy(() =>
@@ -148,18 +158,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const [dbUsers, setDbUsers] = useState<DbUserActivityPair[]>([]);
   const [evaluationStore, setEvaluationStore] = useState<SkillEvaluationStore>({});
   const [adminSection, setAdminSectionState] = useState<AdminSectionKey>(
-    initialSection || 'verification'
+    initialSection || 'overview'
   );
   const [selectedRoleSkillEntryId, setSelectedRoleSkillEntryId] = useState<string | null>(
     initialRoleSkillEntryId || null
   );
   const [newFeedbackCount, setNewFeedbackCount] = useState<number>(0);
   const [loadingDossiers, setLoadingDossiers] = useState<boolean>(true);
+  const [dossiersUnauthorized, setDossiersUnauthorized] = useState<boolean>(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<AdminNavGroupKey, boolean>>({
+    dashboard: false,
+    'verification-eval': false,
+    'users-activities': false,
+    'knowledge-skills': false,
+    'comms-content': false,
+    settings: false,
+  });
 
   const reloadDbDossiers = () => {
     void fetchAdminDossiersFromDb()
       .then((res) => {
-        if (!res) return;
+        if (!res) {
+          setDossiersUnauthorized(true);
+          return;
+        }
+        setDossiersUnauthorized(false);
         setDbUsers(res.users || []);
         if (res.adminReviews && Object.keys(res.adminReviews).length > 0) {
           setReviewStore((prev) => {
@@ -188,6 +211,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const setAdminSection = (next: AdminSectionKey) => {
     setAdminSectionState(next);
     onSectionChange?.(next);
+    const nextMeta = getAdminSectionMeta(next);
+    setCollapsedGroups((prev) =>
+      prev[nextMeta.groupKey] ? { ...prev, [nextMeta.groupKey]: false } : prev
+    );
     if (next !== 'role-skills') {
       setSelectedRoleSkillEntryId(null);
       onRoleSkillEntryChange?.(null);
@@ -199,16 +226,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
     onRoleSkillEntryChange?.(entryId);
   };
 
-  const openRoleSkillsTable = () => {
-    setRoleSkillEntry(null);
-    setAdminSection('role-skills');
-  };
-
   useEffect(() => {
     if (initialSection && initialSection !== adminSection) {
       setAdminSectionState(initialSection);
     }
   }, [initialSection, adminSection]);
+
+  useEffect(() => {
+    if (adminSection === 'verification-identity') {
+      setStageFilter('identity');
+      setViewMode('rows');
+    } else if (adminSection === 'verification-ownership') {
+      setStageFilter('ownership');
+      setViewMode('rows');
+    } else if (adminSection === 'verification-roles') {
+      setStageFilter('roles');
+      setViewMode('rows');
+    } else if (adminSection === 'verification-skills') {
+      setStageFilter('skills');
+      setViewMode('rows');
+    } else if (adminSection === 'dossiers') {
+      setStageFilter('all');
+      setViewMode('dossiers');
+    } else if (adminSection === 'verification') {
+      setStageFilter('all');
+    }
+  }, [adminSection]);
 
   useEffect(() => {
     setSelectedRoleSkillEntryId(initialRoleSkillEntryId || null);
@@ -570,17 +613,130 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
     );
   };
 
+  const activeSectionMeta = getAdminSectionMeta(adminSection);
+
+  const getSectionIcon = (section: AdminSectionKey, isActive: boolean) => {
+    const cls = `h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-brand-tertiary'}`;
+    switch (section) {
+      case 'overview':
+        return <LayoutDashboard className={cls} />;
+      case 'verification':
+        return <ShieldCheck className={cls} />;
+      case 'evaluation':
+        return (
+          <AssessmentIcon
+            className={`h-4 w-4 shrink-0 ${isActive ? 'text-brand-gold-light' : 'text-emerald-600'}`}
+          />
+        );
+      case 'verification-identity': {
+        const Icon = ADMIN_STAGE_CONFIG.identity.icon;
+        return <Icon className={cls} />;
+      }
+      case 'verification-ownership': {
+        const Icon = ADMIN_STAGE_CONFIG.ownership.icon;
+        return <Icon className={cls} />;
+      }
+      case 'verification-roles': {
+        const Icon = ADMIN_STAGE_CONFIG.roles.icon;
+        return <Icon className={cls} />;
+      }
+      case 'verification-skills': {
+        const Icon = ADMIN_STAGE_CONFIG.skills.icon;
+        return <Icon className={cls} />;
+      }
+      case 'users':
+        return <Users className={cls} />;
+      case 'activity-cards':
+        return <Activity className={cls} />;
+      case 'dossiers':
+        return <FolderKanban className={cls} />;
+      case 'role-skills':
+        return <Table2 className={cls} />;
+      case 'gamification':
+        return <Trophy className={cls} />;
+      case 'announcements':
+        return <Megaphone className={cls} />;
+      case 'feedback':
+        return <Bug className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-rose-500'}`} />;
+      case 'core-settings':
+        return <SlidersHorizontal className={cls} />;
+      case 'permissions':
+        return <KeyRound className={cls} />;
+      case 'services':
+      case 'ai-models':
+      case 'tsms':
+      case 'bale':
+        return <ServerCog className={cls} />;
+      default:
+        return <Layers className={cls} />;
+    }
+  };
+
+  const getSectionBadge = (
+    section: AdminSectionKey
+  ): { count: number; tone: 'amber' | 'rose' | 'neutral' } | null => {
+    switch (section) {
+      case 'evaluation':
+        return pendingEvaluationCount > 0
+          ? { count: pendingEvaluationCount, tone: 'amber' }
+          : null;
+      case 'verification-identity':
+        return stageCounts.identity.pending > 0
+          ? { count: stageCounts.identity.pending, tone: 'amber' }
+          : null;
+      case 'verification-ownership':
+        return stageCounts.ownership.pending > 0
+          ? { count: stageCounts.ownership.pending, tone: 'amber' }
+          : null;
+      case 'verification-roles':
+        return stageCounts.roles.pending > 0
+          ? { count: stageCounts.roles.pending, tone: 'amber' }
+          : null;
+      case 'verification-skills':
+        return stageCounts.skills.pending > 0
+          ? { count: stageCounts.skills.pending, tone: 'amber' }
+          : null;
+      case 'users':
+        return (dbUsers.length || dossiers.length) > 0
+          ? { count: dbUsers.length || dossiers.length, tone: 'neutral' }
+          : null;
+      case 'feedback':
+        return newFeedbackCount > 0 ? { count: newFeedbackCount, tone: 'rose' } : null;
+      default:
+        return null;
+    }
+  };
+
+  const isSectionItemActive = (section: AdminSectionKey): boolean => {
+    if (adminSection === section) return true;
+    if (
+      section === 'services' &&
+      (adminSection === 'ai-models' || adminSection === 'tsms' || adminSection === 'bale')
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const renderSidebarContent = () => (
     <div className="flex h-full flex-col bg-brand-surface">
       {/* Sidebar Brand Header */}
       <div className="flex h-16 items-center justify-between border-b border-ui-border px-4">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <a
+          href="/admin"
+          onClick={(e) => {
+            e.preventDefault();
+            setAdminSection('overview');
+            setMobileSidebarOpen(false);
+          }}
+          className="flex items-center gap-2.5 min-w-0"
+        >
           <EshraghLogo size="sm" />
           <div className="min-w-0">
             <div className="text-sm font-bold text-brand-primary truncate">مدیریت اشراق</div>
-            <div className="text-[11px] text-status-gray truncate">میز احراز و ارزیابی</div>
+            <div className="text-[11px] text-status-gray truncate">پنل عملیات و نظارت</div>
           </div>
-        </div>
+        </a>
         <button
           type="button"
           onClick={() => setMobileSidebarOpen(false)}
@@ -591,313 +747,92 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
         </button>
       </div>
 
-      {/* Stage Queues Navigation */}
-      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-        {/* Top-Level Admin Section Switcher */}
-        <div className="space-y-1.5 border-b border-ui-border pb-4">
-          <div className="px-2 pb-1 text-[11px] font-bold text-status-gray">
-            ماژول‌های پنل مدیریت
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('verification');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'verification'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <ShieldCheck className="h-4 w-4 shrink-0" />
-            <span>میز احراز (مرحله ۱)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('evaluation');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'evaluation'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <span className="flex items-center gap-2 truncate">
-              <AssessmentIcon
-                className={`h-4 w-4 shrink-0 ${
-                  adminSection === 'evaluation' ? 'text-brand-gold-light' : 'text-emerald-600'
-                }`}
-              />
-              <span className="truncate">میز ارزیابی و سطح‌بندی (مرحله ۲)</span>
-            </span>
-            {(pendingEvaluationCount > 0 || verifiedSkillsCount > 0) && (
-              <span
-                title={
-                  pendingEvaluationCount > 0
-                    ? 'مهارت احرازشده در انتظار سطح‌بندی'
-                    : 'تعداد مهارت‌های احرازشده'
+      {/* 6 Standard Collapsible Navigation Groups */}
+      <nav
+        aria-label="ناوبری بخش‌های پنل مدیریت"
+        className="flex-1 overflow-y-auto px-3 py-3.5 space-y-3"
+      >
+        {ADMIN_NAV_GROUPS.map((group) => {
+          const isCollapsed = collapsedGroups[group.key];
+          return (
+            <div key={group.key} className="space-y-1">
+              <button
+                type="button"
+                aria-expanded={!isCollapsed}
+                onClick={() =>
+                  setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                 }
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
-                  adminSection === 'evaluation'
-                    ? 'bg-white/20 text-white'
-                    : pendingEvaluationCount > 0
-                    ? 'bg-amber-500 text-white'
-                    : 'bg-emerald-100 text-emerald-800'
-                }`}
+                className="flex w-full items-center justify-between rounded-[8px] px-2 py-1.5 text-[11px] font-bold text-status-gray hover:bg-ui-subtle/70 hover:text-brand-primary transition-colors"
               >
-                {toPersianDigits(
-                  pendingEvaluationCount > 0 ? pendingEvaluationCount : verifiedSkillsCount
+                <span className="truncate">{group.label}</span>
+                {isCollapsed ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0" />
                 )}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('users');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'users'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Users className="h-4 w-4 shrink-0 text-brand-tertiary" />
-              <span className="truncate">لیست کاربران (دیتابیس)</span>
-            </span>
-            <span
-              className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
-                adminSection === 'users'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-ui-primary-soft text-brand-primary'
-              }`}
-            >
-              {toPersianDigits(dbUsers.length || dossiers.length)}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('activity-cards');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'activity-cards'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <Activity className="h-4 w-4 shrink-0 text-brand-tertiary" />
-            <span>کارت‌های فعالیت کاربران</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              openRoleSkillsTable();
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'role-skills'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <Table2 className="h-4 w-4 shrink-0 text-brand-tertiary" />
-            <span>شناسنامه مهارت‌ها</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('core-settings');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'core-settings' ||
-              adminSection === 'ai-models' ||
-              adminSection === 'tsms' ||
-              adminSection === 'bale' ||
-              adminSection === 'gamification'
-                ? 'bg-indigo-700 text-white shadow-xs'
-                : 'text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100'
-            }`}
-          >
-            <SlidersHorizontal className="h-4 w-4 shrink-0" />
-            <span>تنظیمات اساسی</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('feedback');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'feedback'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Bug className="h-4 w-4 shrink-0 text-rose-500" />
-              <span className="truncate">گزارش اشکال و پیشنهادها</span>
-            </span>
-            {newFeedbackCount > 0 && (
-              <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white tabular-nums">
-                {toPersianDigits(newFeedbackCount)}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminSection('announcements');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
-              adminSection === 'announcements'
-                ? 'bg-brand-primary text-brand-surface'
-                : 'text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <Megaphone className="h-4 w-4 shrink-0 text-brand-tertiary" />
-            <span>پیام‌های عمومی</span>
-          </button>
-        </div>
-
-        {adminSection === 'verification' && (
-        <nav aria-label="مراحل احراز" className="space-y-1">
-          <div className="px-2 pb-1 text-[11px] font-bold text-status-gray">
-            صف‌های احراز کاربران فعال
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setStageFilter('all');
-              setMobileSidebarOpen(false);
-            }}
-            className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs transition-colors ${
-              stageFilter === 'all'
-                ? 'bg-ui-primary-soft font-bold text-brand-primary'
-                : 'font-medium text-brand-text hover:bg-ui-subtle'
-            }`}
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Layers className="h-4 w-4 shrink-0 text-brand-tertiary" />
-              <span className="truncate">همه مراحل احراز</span>
-            </span>
-            <span className="text-[11px] tabular-nums text-status-gray">
-              {toPersianDigits(stageCounts.all.total)}
-            </span>
-          </button>
-
-          {ADMIN_STAGE_ORDER.map((stageKey) => {
-            const meta = ADMIN_STAGE_CONFIG[stageKey];
-            const Icon = meta.icon;
-            const counts = stageCounts[stageKey];
-            const isActive = stageFilter === stageKey;
-
-            return (
-              <button
-                key={stageKey}
-                type="button"
-                onClick={() => {
-                  setStageFilter(stageKey);
-                  setMobileSidebarOpen(false);
-                }}
-                className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs transition-colors ${
-                  isActive
-                    ? 'bg-ui-primary-soft font-bold text-brand-primary'
-                    : 'font-medium text-brand-text hover:bg-ui-subtle'
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      isActive ? 'text-brand-primary' : 'text-status-gray'
-                    }`}
-                  />
-                  <span className="truncate">{meta.label}</span>
-                </span>
-                <span className="flex items-center gap-1.5 shrink-0 text-[11px] tabular-nums">
-                  {counts.pending > 0 && (
-                    <span
-                      title="در انتظار احراز"
-                      className="font-bold text-[#A16207]"
-                    >
-                      {toPersianDigits(counts.pending)}
-                    </span>
-                  )}
-                  <span className="text-status-gray">/ {toPersianDigits(counts.total)}</span>
-                </span>
               </button>
-            );
-          })}
-        </nav>
-        )}
 
-        {adminSection === 'verification' && (
-        /* Status Quick Filters & Icon Legend */
-        <div className="space-y-1 border-t border-ui-border pt-4">
-          <div className="px-2 pb-1 text-[11px] font-bold text-status-gray">
-            راهنمای آیکن‌ها و فیلتر وضعیت
-          </div>
-
-          {ADMIN_STATUS_ORDER.map((statusKey) => {
-            const cfg = ADMIN_STATUS_CONFIG[statusKey];
-            const Icon = cfg.icon;
-            const isActive = statusFilter === statusKey;
-            const count = statusCounts[statusKey];
-
-            return (
-              <button
-                key={statusKey}
-                type="button"
-                onClick={() => {
-                  setStatusFilter(isActive ? 'all' : statusKey);
-                  setMobileSidebarOpen(false);
-                }}
-                className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-[10px] px-3 text-xs transition-colors ${
-                  isActive
-                    ? `${cfg.activeSurfaceClass} font-bold ${cfg.textColorClass}`
-                    : 'font-medium text-brand-text hover:bg-ui-subtle'
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <Icon className={`h-4 w-4 shrink-0 ${cfg.iconColorClass}`} />
-                  <span className="truncate">{cfg.label}</span>
-                </span>
-                <span className="text-[11px] font-bold tabular-nums text-status-gray">
-                  {toPersianDigits(count)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        )}
-
-        {/* Active Users Summary */}
-        <div className="rounded-[12px] border border-ui-border bg-ui-subtle/70 p-3 text-xs space-y-1">
-          <div className="flex items-center justify-between font-bold text-brand-primary">
-            <span>کاربران دارای فعالیت ثبت‌شده</span>
-            <span className="tabular-nums">{toPersianDigits(dossiers.length)} نفر</span>
-          </div>
-          <p className="text-[11px] text-status-gray leading-5">
-            تغییرات وضعیت و یادداشت‌های هر ردیف بلافاصله در پرونده ثبت می‌شوند.
-          </p>
-        </div>
-      </div>
+              {!isCollapsed && (
+                <div className="space-y-0.5">
+                  {group.sections.map((sectionKey) => {
+                    const meta = ADMIN_SECTION_META[sectionKey];
+                    const active = isSectionItemActive(sectionKey);
+                    const badge = getSectionBadge(sectionKey);
+                    return (
+                      <a
+                        key={sectionKey}
+                        href={meta.routePath}
+                        title={meta.fullTitle}
+                        aria-current={active ? 'page' : undefined}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                            return;
+                          }
+                          e.preventDefault();
+                          setAdminSection(sectionKey);
+                          setMobileSidebarOpen(false);
+                        }}
+                        className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-[9px] px-2.5 text-xs transition-colors ${
+                          active
+                            ? 'bg-brand-primary font-bold text-brand-surface shadow-xs'
+                            : 'font-medium text-brand-text hover:bg-ui-subtle'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          {getSectionIcon(sectionKey, active)}
+                          <span className="truncate">{meta.navLabel}</span>
+                        </span>
+                        {badge && (
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                              active
+                                ? 'bg-white/20 text-white'
+                                : badge.tone === 'rose'
+                                ? 'bg-rose-500 text-white'
+                                : badge.tone === 'amber'
+                                ? 'bg-amber-500 text-white'
+                                : 'bg-ui-primary-soft text-brand-primary'
+                            }`}
+                          >
+                            {toPersianDigits(badge.count)}
+                          </span>
+                        )}
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </nav>
 
       {/* Sidebar Footer: Return to User Portal */}
       <div className="border-t border-ui-border p-3">
         <button
           type="button"
           onClick={onExitAdmin}
-          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[10px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors whitespace-nowrap"
+          className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-[10px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors whitespace-nowrap"
         >
           <ArrowRight className="h-4 w-4 shrink-0" />
           <span>بازگشت به سامانه کاربر</span>
@@ -940,12 +875,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
 
       {/* Center Main Operations Workspace */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Sticky Top Command Bar */}
+        {/* Sticky Top Command Bar with Semantic Breadcrumb + Short Title & Subtitle */}
         <header
           data-eshragh-section="admin-header"
-          className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-3 border-b border-ui-border bg-brand-surface/95 px-4 sm:px-6 backdrop-blur-md"
+          className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-ui-border bg-brand-surface/95 px-4 py-2.5 sm:px-6 backdrop-blur-md"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
@@ -956,39 +891,39 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             </button>
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs text-status-gray">
-                <span className="hidden sm:inline whitespace-nowrap">داشبورد مدیریت</span>
+              <nav
+                aria-label="مسیر صفحه"
+                className="flex items-center gap-1.5 text-[11px] text-status-gray overflow-hidden"
+              >
+                <a
+                  href="/admin"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setAdminSection('overview');
+                  }}
+                  className="whitespace-nowrap hover:text-brand-primary transition-colors"
+                >
+                  داشبورد مدیریت
+                </a>
+                <span aria-hidden="true">/</span>
+                <span className="hidden sm:inline whitespace-nowrap">
+                  {activeSectionMeta.groupLabel}
+                </span>
                 <span aria-hidden="true" className="hidden sm:inline">/</span>
-                <h1 className="text-sm sm:text-base font-bold text-brand-primary truncate">
-                  {adminSection === 'evaluation'
-                    ? 'میز ارزیابی و سطح‌بندی مهارت‌ها (الف · ب · ج · د)'
-                    : adminSection === 'users'
-                    ? 'لیست کاربران ثبت‌شده در دیتابیس'
-                    : adminSection === 'activity-cards'
-                    ? 'کارت‌های فعالیت کاربران'
-                    : adminSection === 'gamification'
-                    ? 'مدیریت جامع گیمیفیکیشن و موتور قوانین'
-                    : adminSection === 'role-skills'
-                    ? selectedRoleSkillEntryId
-                      ? 'شناسنامه نقش‌ـ‌مهارت'
-                      : 'شناسنامه مهارت‌ها'
-                    : adminSection === 'core-settings'
-                    ? 'تنظیمات اساسی سامانه (متون، دکمه‌ها، قوانین، ضرایب و اطلاع‌رسانی)'
-                    : adminSection === 'ai-models'
-                    ? 'تنظیمات مدل‌های هوش مصنوعی (گپ‌جی‌پی‌تی و OpenAI)'
-                    : adminSection === 'tsms'
-                    ? 'تنظیمات سرویس پیامکی TSMS'
-                    : adminSection === 'bale'
-                    ? 'تنظیمات ربات بله برای کد ورود'
-                    : adminSection === 'feedback'
-                    ? 'گزارش اشکال، پیشنهادها و دیتابیس یکپارچه'
-                    : adminSection === 'announcements'
-                    ? 'پیام‌های عمومی سامانه برای کاربران'
-                    : stageFilter === 'all'
-                    ? 'احراز هویت، مالکیت، نقش‌ها و مهارت‌ها'
-                    : getAdminStageLabel(stageFilter)}
-                </h1>
-              </div>
+                <span className="font-semibold text-brand-primary truncate">
+                  {adminSection === 'role-skills' && selectedRoleSkillEntryId
+                    ? 'جزئیات مهارت'
+                    : activeSectionMeta.navLabel}
+                </span>
+              </nav>
+              <h1 className="text-sm sm:text-base font-bold text-brand-primary truncate leading-snug">
+                {adminSection === 'role-skills' && selectedRoleSkillEntryId
+                  ? 'شناسنامه نقش‌ـ‌مهارت'
+                  : activeSectionMeta.fullTitle}
+              </h1>
+              <p className="hidden md:block text-xs text-status-gray truncate">
+                {activeSectionMeta.subtitle}
+              </p>
             </div>
           </div>
         </header>
@@ -998,10 +933,169 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           data-eshragh-section={`admin-section-${adminSection}`}
           className="min-w-0 w-full max-w-full flex-1 p-4 sm:p-5 lg:p-6 space-y-5"
         >
+          {dossiersUnauthorized && !loadingDossiers && !currentUser ? (
+            <section
+              role="alert"
+              className="mx-auto max-w-lg rounded-[16px] border border-rose-200 bg-brand-surface p-6 text-center space-y-3 shadow-xs"
+            >
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-600">
+                <ShieldCheck className="h-6 w-6" />
+              </div>
+              <h2 className="text-base font-bold text-brand-primary">
+                دسترسی محدود به مدیران سامانه
+              </h2>
+              <p className="text-xs leading-6 text-status-gray">
+                نشست ورود معتبر مدیر شناسایی نشد یا حساب فعلی مجوز مشاهده این بخش را ندارد. برای
+                ادامه با حساب مدیر وارد سامانه شوید.
+              </p>
+              <div className="pt-1 flex items-center justify-center gap-2">
+                <a
+                  href="/auth"
+                  className="inline-flex h-10 items-center justify-center rounded-[10px] bg-brand-primary px-5 text-xs font-bold text-white hover:opacity-95"
+                >
+                  ورود به سامانه
+                </a>
+                <button
+                  type="button"
+                  onClick={onExitAdmin}
+                  className="inline-flex h-10 items-center justify-center rounded-[10px] border border-ui-border-strong px-4 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
+                >
+                  بازگشت
+                </button>
+              </div>
+            </section>
+          ) : (
           <Suspense
             fallback={<AdminTableSkeleton label="در حال بارگذاری بخش مدیریت" rows={6} />}
           >
-          {adminSection === 'evaluation' ? (
+          {adminSection === 'overview' ? (
+            <div className="space-y-5">
+              {/* Executive KPI Summary Strip */}
+              <section
+                aria-label="شاخص‌های اصلی مدیریت"
+                className="grid grid-cols-2 lg:grid-cols-4 gap-3.5"
+              >
+                <a
+                  href="/admin/users"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setAdminSection('users');
+                  }}
+                  className="rounded-[14px] border border-ui-border bg-brand-surface p-4 hover:border-brand-primary/40 transition-colors"
+                >
+                  <div className="text-xs font-semibold text-status-gray">کاربران ثبت‌شده</div>
+                  <div className="mt-2 text-2xl font-bold text-brand-primary tabular-nums">
+                    {toPersianDigits(dbUsers.length || dossiers.length)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-status-gray">مشاهده لیست کامل</div>
+                </a>
+                <a
+                  href="/admin/verification"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setAdminSection('verification');
+                  }}
+                  className="rounded-[14px] border border-ui-border bg-brand-surface p-4 hover:border-brand-primary/40 transition-colors"
+                >
+                  <div className="text-xs font-semibold text-status-gray">در انتظار احراز</div>
+                  <div className="mt-2 text-2xl font-bold text-[#A16207] tabular-nums">
+                    {toPersianDigits(statusCounts.pending)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-status-gray">
+                    از مجموع {toPersianDigits(statusCounts.total)} ردیف
+                  </div>
+                </a>
+                <a
+                  href="/admin/evaluation"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setAdminSection('evaluation');
+                  }}
+                  className="rounded-[14px] border border-ui-border bg-brand-surface p-4 hover:border-brand-primary/40 transition-colors"
+                >
+                  <div className="text-xs font-semibold text-status-gray">در انتظار سطح‌بندی</div>
+                  <div className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">
+                    {toPersianDigits(pendingEvaluationCount)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-status-gray">
+                    {toPersianDigits(verifiedSkillsCount)} مهارت احرازشده
+                  </div>
+                </a>
+                <a
+                  href="/admin/feedback"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setAdminSection('feedback');
+                  }}
+                  className="rounded-[14px] border border-ui-border bg-brand-surface p-4 hover:border-brand-primary/40 transition-colors"
+                >
+                  <div className="text-xs font-semibold text-status-gray">گزارش‌های جدید</div>
+                  <div className="mt-2 text-2xl font-bold text-rose-600 tabular-nums">
+                    {toPersianDigits(newFeedbackCount)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-status-gray">نیازمند بررسی پشتیبانی</div>
+                </a>
+              </section>
+
+              {/* Action Queues */}
+              <section
+                aria-label="صف‌های نیازمند اقدام"
+                className="rounded-[16px] border border-ui-border bg-brand-surface p-4 sm:p-5 space-y-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-brand-primary">صف‌های نیازمند اقدام</h2>
+                    <p className="text-xs text-status-gray">
+                      دسترسی مستقیم به هر مرحله از فرآیند احراز با آدرس اختصاصی
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                  {(
+                    [
+                      ['identity', 'verification-identity'],
+                      ['ownership', 'verification-ownership'],
+                      ['roles', 'verification-roles'],
+                      ['skills', 'verification-skills'],
+                    ] as const
+                  ).map(([stageKey, secKey]) => {
+                    const meta = ADMIN_SECTION_META[secKey];
+                    const counts = stageCounts[stageKey];
+                    const StageIcon = ADMIN_STAGE_CONFIG[stageKey].icon;
+                    return (
+                      <a
+                        key={secKey}
+                        href={meta.routePath}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setAdminSection(secKey);
+                        }}
+                        className="flex flex-col justify-between rounded-[12px] border border-ui-border bg-ui-subtle/40 p-4 hover:border-brand-primary/40 hover:bg-ui-primary-soft/30 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-2 text-xs font-bold text-brand-primary">
+                            <StageIcon className="h-4 w-4 text-brand-tertiary" />
+                            <span>{meta.navLabel}</span>
+                          </span>
+                          {counts.pending > 0 && (
+                            <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-extrabold text-white tabular-nums">
+                              {toPersianDigits(counts.pending)} در انتظار
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-2 text-xs text-status-gray leading-5">
+                          {meta.subtitle}
+                        </div>
+                        <div className="mt-3 text-[11px] font-bold text-brand-primary tabular-nums">
+                          مجموع {toPersianDigits(counts.total)} مورد ←
+                        </div>
+                      </a>
+                    );
+                  })}
+                </div>
+              </section>
+            </div>
+          ) : adminSection === 'evaluation' ? (
             <EvaluationAdminWorkspace
               allSkillItems={allSkillItems}
               evaluations={evaluationStore}
@@ -1010,7 +1104,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               onJumpToVerification={() => {
                 setStageFilter('skills');
                 setStatusFilter('all');
-                setAdminSection('verification');
+                setAdminSection('verification-skills');
               }}
               onNotify={onNotify}
             />
@@ -1020,8 +1114,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               onUsersMutated={reloadDbDossiers}
               onJumpToVerification={(q) => {
                 setSearchQuery(q);
-                setViewMode('dossiers');
-                setAdminSection('verification');
+                setAdminSection('dossiers');
               }}
             />
           ) : adminSection === 'activity-cards' ? (
@@ -1050,7 +1143,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
               reviewerName={reviewerName}
               onNotify={onNotify}
             />
-          ) : adminSection === 'ai-models' ? (
+          ) : adminSection === 'permissions' ? (
+            <EvaluationPolicyAdminWorkspace
+              reviewerName={reviewerName}
+              initialInnerTab="entity_roles"
+              onNotify={onNotify}
+            />
+          ) : adminSection === 'services' || adminSection === 'ai-models' ? (
             <EvaluationPolicyAdminWorkspace
               reviewerName={reviewerName}
               initialInnerTab="ai_models"
@@ -1810,11 +1909,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             </>
           )}
           </Suspense>
+          )}
         </main>
       </div>
 
       {/* Widescreen Persistent Left Inspector Panel (2xl: >= 1536px) */}
-      {adminSection === 'verification' && (
+      {(adminSection === 'verification' ||
+        adminSection === 'verification-identity' ||
+        adminSection === 'verification-ownership' ||
+        adminSection === 'verification-roles' ||
+        adminSection === 'verification-skills' ||
+        adminSection === 'dossiers') && (
       <aside className="hidden 2xl:block 2xl:w-[490px] shrink-0 border-s border-ui-border sticky top-0 h-dvh">
         <AdminInspectorPanel
           item={effectiveSelectedItem}
@@ -1829,7 +1934,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* Slide-Over Inspector Drawer for Mobile, Tablet & Laptop (< 2xl) */}
-      {adminSection === 'verification' && mobileInspectorOpen && (
+      {(adminSection === 'verification' ||
+        adminSection === 'verification-identity' ||
+        adminSection === 'verification-ownership' ||
+        adminSection === 'verification-roles' ||
+        adminSection === 'verification-skills' ||
+        adminSection === 'dossiers') &&
+        mobileInspectorOpen && (
         <div
           className="fixed inset-0 z-50 flex justify-end 2xl:hidden"
           role="dialog"

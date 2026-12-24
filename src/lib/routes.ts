@@ -12,19 +12,299 @@ export type AppPageKey =
   | 'group-profile'
   | 'admin';
 
+export type AdminNavGroupKey =
+  | 'dashboard'
+  | 'verification-eval'
+  | 'users-activities'
+  | 'knowledge-skills'
+  | 'comms-content'
+  | 'settings';
+
 export type AdminSectionKey =
+  | 'overview'
   | 'verification'
   | 'evaluation'
+  | 'verification-identity'
+  | 'verification-ownership'
+  | 'verification-roles'
+  | 'verification-skills'
   | 'users'
   | 'activity-cards'
-  | 'gamification'
+  | 'dossiers'
   | 'role-skills'
+  | 'gamification'
+  | 'announcements'
+  | 'feedback'
+  | 'core-settings'
+  | 'permissions'
+  | 'services'
   | 'ai-models'
   | 'tsms'
-  | 'bale'
-  | 'feedback'
-  | 'announcements'
-  | 'core-settings';
+  | 'bale';
+
+export interface AdminNavGroupDefinition {
+  key: AdminNavGroupKey;
+  label: string;
+  sections: AdminSectionKey[];
+}
+
+export interface AdminSectionMeta {
+  key: AdminSectionKey;
+  groupKey: AdminNavGroupKey;
+  groupLabel: string;
+  navLabel: string;
+  fullTitle: string;
+  subtitle: string;
+  routePath: string;
+  code: string;
+}
+
+export const ADMIN_NAV_GROUPS: AdminNavGroupDefinition[] = [
+  {
+    key: 'dashboard',
+    label: 'داشبورد',
+    sections: ['overview'],
+  },
+  {
+    key: 'verification-eval',
+    label: 'احراز و ارزیابی',
+    sections: [
+      'verification',
+      'evaluation',
+      'verification-identity',
+      'verification-ownership',
+      'verification-roles',
+      'verification-skills',
+    ],
+  },
+  {
+    key: 'users-activities',
+    label: 'کاربران و فعالیت‌ها',
+    sections: ['users', 'activity-cards', 'dossiers'],
+  },
+  {
+    key: 'knowledge-skills',
+    label: 'دانش و مهارت',
+    sections: ['role-skills', 'gamification'],
+  },
+  {
+    key: 'comms-content',
+    label: 'ارتباطات و محتوا',
+    sections: ['announcements', 'feedback'],
+  },
+  {
+    key: 'settings',
+    label: 'تنظیمات',
+    sections: ['core-settings', 'permissions', 'services'],
+  },
+];
+
+export const ADMIN_SECTION_META: Record<AdminSectionKey, AdminSectionMeta> = {
+  overview: {
+    key: 'overview',
+    groupKey: 'dashboard',
+    groupLabel: 'داشبورد',
+    navLabel: 'نمای کلی',
+    fullTitle: 'نمای کلی مدیریت',
+    subtitle: 'شاخص‌های اصلی سامانه و صف‌های نیازمند اقدام فوری',
+    routePath: '/admin',
+    code: 'ADM_OVW',
+  },
+  verification: {
+    key: 'verification',
+    groupKey: 'verification-eval',
+    groupLabel: 'احراز و ارزیابی',
+    navLabel: 'میز احراز',
+    fullTitle: 'میز احراز هویت و نقش‌ها',
+    subtitle: 'بررسی، فیلتر و تعیین وضعیت پرونده‌های احراز در چهار مرحله',
+    routePath: '/admin/verification',
+    code: 'ADM_VER',
+  },
+  evaluation: {
+    key: 'evaluation',
+    groupKey: 'verification-eval',
+    groupLabel: 'احراز و ارزیابی',
+    navLabel: 'میز ارزیابی',
+    fullTitle: 'میز ارزیابی و سطح‌بندی مهارت‌ها',
+    subtitle: 'سطح‌بندی مهارت‌های احرازشده (الف · ب · ج · د) و ثبت امتیاز',
+    routePath: '/admin/evaluation',
+    code: 'ADM_EVL',
+  },
+  'verification-identity': {
+    key: 'verification-identity',
+    groupKey: 'verification-eval',
+    groupLabel: 'احراز و ارزیابی',
+    navLabel: 'صف هویت',
+    fullTitle: 'صف احراز هویت',
+    subtitle: 'بررسی هویت پایه، تطبیق شاهکار و مدارک هویتی کاربران',
+    routePath: '/admin/verification/identity',
+    code: 'ADM_VID',
+  },
+  'verification-ownership': {
+    key: 'verification-ownership',
+    groupKey: 'verification-eval',
+    groupLabel: 'احراز و ارزیابی',
+    navLabel: 'صف مالکیت',
+    fullTitle: 'صف احراز مالکیت محیط‌ها',
+    subtitle: 'بررسی مالکیت کانال‌ها، صفحات، پیام‌رسان‌ها و وب‌سایت‌ها',
+    routePath: '/admin/verification/ownership',
+    code: 'ADM_VOW',
+  },
+  'verification-roles': {
+    key: 'verification-roles',
+    groupKey: 'verification-eval',
+    groupLabel: 'احراز و ارزیابی',
+    navLabel: 'صف نقش‌ها',
+    fullTitle: 'صف احراز نقش‌ها',
+    subtitle: 'تأیید و اصلاح نقش‌های رسانه‌ای پیشنهادی کاربران',
+    routePath: '/admin/verification/roles',
+    code: 'ADM_VRL',
+  },
+  'verification-skills': {
+    key: 'verification-skills',
+    groupKey: 'verification-eval',
+    groupLabel: 'احراز و ارزیابی',
+    navLabel: 'صف مهارت‌ها',
+    fullTitle: 'صف احراز مهارت‌ها',
+    subtitle: 'بررسی مستندات و تأیید مهارت‌های تخصصی کاربران',
+    routePath: '/admin/verification/skills',
+    code: 'ADM_VSK',
+  },
+  users: {
+    key: 'users',
+    groupKey: 'users-activities',
+    groupLabel: 'کاربران و فعالیت‌ها',
+    navLabel: 'لیست کاربران',
+    fullTitle: 'لیست کاربران',
+    subtitle: 'جستجو، فیلتر و مشاهده حساب‌های ثبت‌شده در دیتابیس',
+    routePath: '/admin/users',
+    code: 'ADM_USR',
+  },
+  'activity-cards': {
+    key: 'activity-cards',
+    groupKey: 'users-activities',
+    groupLabel: 'کاربران و فعالیت‌ها',
+    navLabel: 'کارت‌های فعالیت',
+    fullTitle: 'کارت‌های فعالیت کاربران',
+    subtitle: 'مدیریت، بررسی و آرشیو کارت‌های فعالیت ثبت‌شده',
+    routePath: '/admin/activity-cards',
+    code: 'ADM_ACT',
+  },
+  dossiers: {
+    key: 'dossiers',
+    groupKey: 'users-activities',
+    groupLabel: 'کاربران و فعالیت‌ها',
+    navLabel: 'پرونده‌ها',
+    fullTitle: 'پروفایل‌ها و پرونده‌های کاربران',
+    subtitle: 'نمای تجمیعی پرونده چهارمرحله‌ای هر کنشگر فعال',
+    routePath: '/admin/dossiers',
+    code: 'ADM_DOS',
+  },
+  'role-skills': {
+    key: 'role-skills',
+    groupKey: 'knowledge-skills',
+    groupLabel: 'دانش و مهارت',
+    navLabel: 'شناسنامه مهارت‌ها',
+    fullTitle: 'شناسنامه نقش‌ها و مهارت‌ها',
+    subtitle: 'مدیریت درختواره رسمی نقش، تخصص، گرایش و مهارت',
+    routePath: '/admin/skills',
+    code: 'ADM_RLS',
+  },
+  gamification: {
+    key: 'gamification',
+    groupKey: 'knowledge-skills',
+    groupLabel: 'دانش و مهارت',
+    navLabel: 'مسیرهای رشد',
+    fullTitle: 'مسیرهای رشد و گیمیفیکیشن',
+    subtitle: 'مدیریت امتیازها، نشان‌ها، مأموریت‌ها و مسیرهای مهارتی',
+    routePath: '/admin/gamification',
+    code: 'ADM_GAM',
+  },
+  announcements: {
+    key: 'announcements',
+    groupKey: 'comms-content',
+    groupLabel: 'ارتباطات و محتوا',
+    navLabel: 'پیام‌های عمومی',
+    fullTitle: 'پیام‌های عمومی و اعلان‌ها',
+    subtitle: 'انتشار اطلاعیه‌های هدفمند در سامانه و ربات بله',
+    routePath: '/admin/announcements',
+    code: 'ADM_ANN',
+  },
+  feedback: {
+    key: 'feedback',
+    groupKey: 'comms-content',
+    groupLabel: 'ارتباطات و محتوا',
+    navLabel: 'گزارش‌ها و پیشنهادها',
+    fullTitle: 'گزارش اشکال و پیشنهادها',
+    subtitle: 'پیگیری بازخورد کاربران و وضعیت دیتابیس یکپارچه',
+    routePath: '/admin/feedback',
+    code: 'ADM_FBK',
+  },
+  'core-settings': {
+    key: 'core-settings',
+    groupKey: 'settings',
+    groupLabel: 'تنظیمات',
+    navLabel: 'تنظیمات اساسی',
+    fullTitle: 'تنظیمات اساسی سامانه',
+    subtitle: 'متون رابط کاربری، قوانین ارزیابی، ضرایب و یادآوری‌ها',
+    routePath: '/admin/settings',
+    code: 'ADM_CFG',
+  },
+  permissions: {
+    key: 'permissions',
+    groupKey: 'settings',
+    groupLabel: 'تنظیمات',
+    navLabel: 'دسترسی‌ها',
+    fullTitle: 'مدیریت دسترسی‌ها و نقش‌های سیستمی',
+    subtitle: 'تعیین سطح دسترسی مدیران، کارشناسان و ارزیابان سامانه',
+    routePath: '/admin/settings/permissions',
+    code: 'ADM_PRM',
+  },
+  services: {
+    key: 'services',
+    groupKey: 'settings',
+    groupLabel: 'تنظیمات',
+    navLabel: 'وضعیت سرویس‌ها',
+    fullTitle: 'وضعیت و تنظیمات سرویس‌های بیرونی',
+    subtitle: 'مدیریت مدل‌های هوش مصنوعی، پیامک TSMS و ربات بله',
+    routePath: '/admin/settings/services',
+    code: 'ADM_SRV',
+  },
+  'ai-models': {
+    key: 'ai-models',
+    groupKey: 'settings',
+    groupLabel: 'تنظیمات',
+    navLabel: 'مدل‌های هوش مصنوعی',
+    fullTitle: 'مدل‌های هوش مصنوعی',
+    subtitle: 'پیکربندی ارائه‌دهندگان و مدل‌های هوش مصنوعی سامانه',
+    routePath: '/admin/ai-models',
+    code: 'ADM_AIM',
+  },
+  tsms: {
+    key: 'tsms',
+    groupKey: 'settings',
+    groupLabel: 'تنظیمات',
+    navLabel: 'پیامک TSMS',
+    fullTitle: 'تنظیمات پیامک TSMS',
+    subtitle: 'مدیریت اتصال پیامکی و قالب ارسال کد ورود',
+    routePath: '/admin/tsms',
+    code: 'ADM_SMS',
+  },
+  bale: {
+    key: 'bale',
+    groupKey: 'settings',
+    groupLabel: 'تنظیمات',
+    navLabel: 'ربات بله',
+    fullTitle: 'تنظیمات ربات بله',
+    subtitle: 'پیکربندی توکن، وب‌هوک و ارسال اعلان‌ها در پیام‌رسان بله',
+    routePath: '/admin/bale',
+    code: 'ADM_BAL',
+  },
+};
+
+export function getAdminSectionMeta(section?: AdminSectionKey): AdminSectionMeta {
+  return ADMIN_SECTION_META[section || 'overview'] || ADMIN_SECTION_META.overview;
+}
 
 export interface AppPageDefinition {
   pageKey: string;
@@ -124,102 +404,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     moduleGroup: 'portal',
     requiresAuth: true,
   },
-  {
-    pageKey: 'admin-verification',
-    code: 'ADM_VER',
-    routePath: '/admin/verification',
-    titleFa: 'داشبورد مدیریت — میز احراز و ارزیابی',
-    moduleGroup: 'admin',
+  ...Object.values(ADMIN_SECTION_META).map((meta) => ({
+    pageKey: `admin-${meta.key}`,
+    code: meta.code,
+    routePath: meta.routePath,
+    titleFa: `مدیریت — ${meta.fullTitle}`,
+    moduleGroup: 'admin' as const,
     requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-evaluation',
-    code: 'ADM_EVL',
-    routePath: '/admin/evaluation',
-    titleFa: 'داشبورد مدیریت — میز ارزیابی و سطح‌بندی مهارت‌ها',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-users',
-    code: 'ADM_USR',
-    routePath: '/admin/users',
-    titleFa: 'داشبورد مدیریت — لیست کاربران',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-activity-cards',
-    code: 'ADM_ACT',
-    routePath: '/admin/activity-cards',
-    titleFa: 'داشبورد مدیریت — کارت‌های فعالیت کاربران',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-gamification',
-    code: 'ADM_GAM',
-    routePath: '/admin/gamification',
-    titleFa: 'داشبورد مدیریت — مدیریت گیمیفیکیشن',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-role-skills',
-    code: 'ADM_RLS',
-    routePath: '/admin/role-skills',
-    titleFa: 'داشبورد مدیریت — جدول نقش-مهارت',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-ai-models',
-    code: 'ADM_AIM',
-    routePath: '/admin/ai-models',
-    titleFa: 'داشبورد مدیریت — مدل‌های هوش مصنوعی',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-tsms',
-    code: 'ADM_SMS',
-    routePath: '/admin/tsms',
-    titleFa: 'داشبورد مدیریت — تنظیمات پیامک TSMS',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-bale',
-    code: 'ADM_BAL',
-    routePath: '/admin/bale',
-    titleFa: 'داشبورد مدیریت — تنظیمات ربات بله',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-feedback',
-    code: 'ADM_FBK',
-    routePath: '/admin/feedback',
-    titleFa: 'داشبورد مدیریت — گزارش اشکال و پیشنهادها',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-announcements',
-    code: 'ADM_ANN',
-    routePath: '/admin/announcements',
-    titleFa: 'داشبورد مدیریت — پیام‌های عمومی',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
-  {
-    pageKey: 'admin-core-settings',
-    code: 'ADM_CFG',
-    routePath: '/admin/core-settings',
-    titleFa: 'داشبورد مدیریت — تنظیمات اساسی',
-    moduleGroup: 'admin',
-    requiresAuth: false,
-  },
+  })),
 ];
 
 export interface ParsedAppRoute {
@@ -231,20 +423,37 @@ export interface ParsedAppRoute {
   directThreadId?: string;
 }
 
-const VALID_ADMIN_SECTIONS = new Set<AdminSectionKey>([
-  'verification',
-  'evaluation',
-  'users',
-  'activity-cards',
-  'gamification',
-  'role-skills',
-  'ai-models',
-  'tsms',
-  'bale',
-  'feedback',
-  'announcements',
-  'core-settings',
-]);
+const VALID_ADMIN_SECTIONS = new Set<AdminSectionKey>(
+  Object.keys(ADMIN_SECTION_META) as AdminSectionKey[]
+);
+
+const ADMIN_PATH_TO_SECTION: Record<string, AdminSectionKey> = {
+  '': 'overview',
+  overview: 'overview',
+  verification: 'verification',
+  'verification/identity': 'verification-identity',
+  'verification/ownership': 'verification-ownership',
+  'verification/roles': 'verification-roles',
+  'verification/skills': 'verification-skills',
+  evaluation: 'evaluation',
+  users: 'users',
+  'activity-cards': 'activity-cards',
+  dossiers: 'dossiers',
+  skills: 'role-skills',
+  'role-skills': 'role-skills',
+  gamification: 'gamification',
+  announcements: 'announcements',
+  feedback: 'feedback',
+  settings: 'core-settings',
+  'core-settings': 'core-settings',
+  'settings/permissions': 'permissions',
+  permissions: 'permissions',
+  'settings/services': 'services',
+  services: 'services',
+  'ai-models': 'ai-models',
+  tsms: 'tsms',
+  bale: 'bale',
+};
 
 export function parseAppLocation(loc: {
   pathname: string;
@@ -257,32 +466,33 @@ export function parseAppLocation(loc: {
 
   // Backward-compatible hash support (#admin, #admin/feedback, etc.)
   if (hash === '#admin' || hash.startsWith('#admin/')) {
-    const sub = hash.slice('#admin/'.length) as AdminSectionKey;
+    const sub = hash.slice('#admin/'.length);
     return {
       page: 'admin',
-      adminSection: VALID_ADMIN_SECTIONS.has(sub) ? sub : 'verification',
+      adminSection: ADMIN_PATH_TO_SECTION[sub] || 'overview',
     };
   }
 
-  const roleSkillEntryPrefix = '/admin/role-skills/';
-  if (cleanPath.startsWith(roleSkillEntryPrefix)) {
-    const encodedId = cleanPath.slice(roleSkillEntryPrefix.length);
-    try {
-      return {
-        page: 'admin',
-        adminSection: 'role-skills',
-        roleSkillEntryId: decodeURIComponent(encodedId),
-      };
-    } catch {
-      return { page: 'admin', adminSection: 'role-skills' };
+  for (const prefix of ['/admin/skills/', '/admin/role-skills/']) {
+    if (cleanPath.startsWith(prefix)) {
+      const encodedId = cleanPath.slice(prefix.length);
+      try {
+        return {
+          page: 'admin',
+          adminSection: 'role-skills',
+          roleSkillEntryId: decodeURIComponent(encodedId),
+        };
+      } catch {
+        return { page: 'admin', adminSection: 'role-skills' };
+      }
     }
   }
 
   if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
-    const seg = cleanPath.replace(/^\/admin\/?/, '') as AdminSectionKey;
+    const seg = cleanPath.replace(/^\/admin\/?/, '');
     return {
       page: 'admin',
-      adminSection: VALID_ADMIN_SECTIONS.has(seg) ? seg : 'verification',
+      adminSection: ADMIN_PATH_TO_SECTION[seg] || 'overview',
     };
   }
 
@@ -375,13 +585,14 @@ export function buildAppRouteUrl(params: {
         ? `/group/${encodeURIComponent(params.groupName)}`
         : '/group';
     case 'admin': {
-      const sec = params.adminSection && VALID_ADMIN_SECTIONS.has(params.adminSection)
-        ? params.adminSection
-        : 'verification';
+      const sec =
+        params.adminSection && VALID_ADMIN_SECTIONS.has(params.adminSection)
+          ? params.adminSection
+          : 'overview';
       if (sec === 'role-skills' && params.roleSkillEntryId) {
-        return `/admin/role-skills/${encodeURIComponent(params.roleSkillEntryId)}`;
+        return `/admin/skills/${encodeURIComponent(params.roleSkillEntryId)}`;
       }
-      return `/admin/${sec}`;
+      return ADMIN_SECTION_META[sec].routePath;
     }
     default:
       return '/dashboard';
@@ -394,7 +605,7 @@ export function getPageMetaForContext(
 ): AppPageDefinition {
   const key =
     page === 'admin'
-      ? `admin-${adminSection || 'verification'}`
+      ? `admin-${adminSection || 'overview'}`
       : page;
   return (
     APP_PAGES_CATALOG.find((p) => p.pageKey === key) || {

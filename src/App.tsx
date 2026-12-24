@@ -234,7 +234,7 @@ export default function App() {
   const postSetupPage = postSetupRoute.page;
 
   const [adminSection, setAdminSection] = useState<AdminSectionKey>(
-    initialRoute.adminSection || 'verification'
+    initialRoute.adminSection || 'overview'
   );
   const [adminRoleSkillEntryId, setAdminRoleSkillEntryId] = useState<string | null>(
     initialRoute.roleSkillEntryId || null
@@ -413,7 +413,7 @@ export default function App() {
       const parsed = parseAppLocation(window.location);
       if (!parsed.page) return;
       if (parsed.page === 'admin') {
-        setAdminSection(parsed.adminSection || 'verification');
+        setAdminSection(parsed.adminSection || 'overview');
         setAdminRoleSkillEntryId(parsed.roleSkillEntryId || null);
         setCurrentPage('admin');
         return;
