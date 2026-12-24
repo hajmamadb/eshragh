@@ -22,7 +22,8 @@ export type AdminSectionKey =
   | 'tsms'
   | 'bale'
   | 'feedback'
-  | 'announcements';
+  | 'announcements'
+  | 'core-settings';
 
 export interface AppPageDefinition {
   pageKey: string;
@@ -202,6 +203,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     moduleGroup: 'admin',
     requiresAuth: false,
   },
+  {
+    pageKey: 'admin-core-settings',
+    code: 'ADM_CFG',
+    routePath: '/admin/core-settings',
+    titleFa: 'داشبورد مدیریت — تنظیمات اساسی',
+    moduleGroup: 'admin',
+    requiresAuth: false,
+  },
 ];
 
 export interface ParsedAppRoute {
@@ -225,6 +234,7 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSectionKey>([
   'bale',
   'feedback',
   'announcements',
+  'core-settings',
 ]);
 
 export function parseAppLocation(loc: {

@@ -60,7 +60,7 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
   onNotify,
   onPoliciesSaved,
 }) => {
-  const [innerTab, setInnerTab] = useState<PolicyInnerTab>('amin_rules');
+  const [innerTab, setInnerTab] = useState<PolicyInnerTab>('ui_content');
   const [aminPolicy, setAminPolicy] = useState<EvaluationPolicyConfig>(
     DEFAULT_EVALUATION_POLICY_CONFIG
   );
@@ -229,13 +229,13 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {(
           [
+            ['ui_content', 'ویرایش متون، دکمه‌ها و لوگو (دولوپر)'],
             ['amin_rules', 'آستانه‌ها، رده‌های زمانی (۱۰×۳) و قوانین امین'],
             ['skill_tiers', 'نگاشت گرایش/مهارت به رده زمانی'],
             ['dist_rubric', 'وزن‌ها و پارامترهای ارزیابی محیط توزیع‌گری'],
             ['dist_bonuses', 'پله‌های آمار، ضرایب پلتفرم/موضوع و امین توزیع‌گری'],
             ['expiry_notifications', 'اطلاع‌رسانی انقضا (۱۰-۷-۳-۱-۰ روز) و صف تمدیدها'],
             ['peer_review_weights', 'ضرایب ارزیابان، امتیازدهی و نشان تخصصی'],
-            ['ui_content', 'ویرایش متون، دکمه‌ها و لوگو (دولوپر)'],
           ] as Array<[PolicyInnerTab, string]>
         ).map(([key, label]) => (
           <button

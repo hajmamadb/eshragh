@@ -54,7 +54,6 @@ import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
 import { UserPeerEvaluationsPanel } from './UserPeerEvaluationsPanel';
 import { DistributorEvaluationDesk } from './DistributorEvaluationDesk';
 import { Amin1405ReportDesk } from './Amin1405ReportDesk';
-import { EvaluationPolicyAdminWorkspace } from './EvaluationPolicyAdminWorkspace';
 import {
   ActivityRenewalNotification,
   AdminVerificationItem,
@@ -206,7 +205,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   onNotify,
 }) => {
   const [workspaceTab, setWorkspaceTab] = useState<
-    'all_entities' | 'skills' | 'distributor' | 'amin_report' | 'superadmin_policy'
+    'all_entities' | 'skills' | 'distributor' | 'amin_report'
   >('all_entities');
   const [peerSummary, setPeerSummary] = useState({ evaluated: 0, total: 0 });
 
@@ -1451,21 +1450,6 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
           <CalendarClock className="h-4 w-4 shrink-0" />
           <span>گزارش ساعت استاندارد و سامانه امین ۱۴۰۵</span>
         </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={workspaceTab === 'superadmin_policy'}
-          onClick={() => setWorkspaceTab('superadmin_policy')}
-          className={`inline-flex min-h-[42px] items-center gap-2 rounded-[10px] px-4 text-xs font-bold transition-colors ${
-            workspaceTab === 'superadmin_policy'
-              ? 'bg-indigo-700 text-white shadow-xs'
-              : 'text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100'
-          }`}
-        >
-          <Sparkles className="h-4 w-4 shrink-0" />
-          <span>تنظیمات قوانین و فرمول‌ها (سوپرادمین)</span>
-        </button>
       </div>
 
       {workspaceTab === 'all_entities' ? (
@@ -1484,11 +1468,6 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
         />
       ) : workspaceTab === 'amin_report' ? (
         <Amin1405ReportDesk onNotify={onNotify} />
-      ) : workspaceTab === 'superadmin_policy' ? (
-        <EvaluationPolicyAdminWorkspace
-          reviewerName={reviewerName}
-          onNotify={onNotify}
-        />
       ) : (
         <>
       {/* 2-Stage Pipeline Banner */}

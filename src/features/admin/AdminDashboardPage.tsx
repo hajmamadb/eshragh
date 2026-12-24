@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
   Table2,
   Trophy,
@@ -64,6 +65,7 @@ import { BaleAdminWorkspace } from './BaleAdminWorkspace';
 import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
 import { TsmsAdminWorkspace } from './TsmsAdminWorkspace';
 import { EvaluationAdminWorkspace } from './EvaluationAdminWorkspace';
+import { EvaluationPolicyAdminWorkspace } from './EvaluationPolicyAdminWorkspace';
 import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
 import { SystemAnnouncementsAdminWorkspace } from './SystemAnnouncementsAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
@@ -686,6 +688,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => {
+              setAdminSection('core-settings');
+              setMobileSidebarOpen(false);
+            }}
+            className={`flex min-h-[42px] w-full items-center gap-2 rounded-[10px] px-3 text-xs font-bold transition-colors ${
+              adminSection === 'core-settings'
+                ? 'bg-indigo-700 text-white shadow-xs'
+                : 'text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4 shrink-0" />
+            <span>تنظیمات اساسی</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setAdminSection('ai-models');
               setMobileSidebarOpen(false);
             }}
@@ -971,6 +988,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                     ? selectedRoleSkillEntryId
                       ? 'شناسنامه نقش‌ـ‌مهارت'
                       : 'شناسنامه مهارت‌ها'
+                    : adminSection === 'core-settings'
+                    ? 'تنظیمات اساسی سامانه (متون، دکمه‌ها، قوانین، ضرایب و اطلاع‌رسانی)'
                     : adminSection === 'ai-models'
                     ? 'تنظیمات مدل‌های هوش مصنوعی (گپ‌جی‌پی‌تی و OpenAI)'
                     : adminSection === 'tsms'
@@ -1035,6 +1054,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 onOpenEntry={(entryId) => setRoleSkillEntry(entryId)}
               />
             )
+          ) : adminSection === 'core-settings' ? (
+            <EvaluationPolicyAdminWorkspace
+              reviewerName={reviewerName}
+              onNotify={onNotify}
+            />
           ) : adminSection === 'ai-models' ? (
             <AiModelsAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'tsms' ? (
