@@ -1066,10 +1066,12 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
         )}
       </section>
 
-      {/* Skill Validity Countdown, Multi-Channel Status & Continuation Form */}
-      {(passingCardEvaluations.length > 0 ||
-        isCardStagnantClosed ||
-        (activityTeamMembers.length > 0 && roleSkillValidityRows.length > 0)) && (
+      {/* Skill Validity Countdown, Multi-Channel Status & Continuation Form (Owner-only; hidden from other users) */}
+      {isOwner &&
+        !readOnly &&
+        (passingCardEvaluations.length > 0 ||
+          isCardStagnantClosed ||
+          (activityTeamMembers.length > 0 && roleSkillValidityRows.length > 0)) && (
         <section
           ref={renewalSectionRef}
           aria-label="وضعیت اعتبار مهارتی و استمرار فعالیت"
