@@ -2300,6 +2300,17 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               <Eye className="h-4 w-4" />
               <span>مشاهده پیش‌نمایش فعلی (ولو ناقص)</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPhase('input');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-[12px] border border-ui-border bg-ui-subtle px-4 text-xs font-bold text-status-gray hover:text-brand-primary transition-colors duration-200"
+            >
+              <span>بازگشت و اصلاح فرم اولیه</span>
+            </button>
           </div>
         </div>
       )}
@@ -2307,9 +2318,21 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
       {/* PHASE 2: ASSISTANT SUGGESTED PREVIEW (پیشنهاد همیار هوشمند - 8 Standard Fields) */}
       {phase === 'preview' && preview && (
         <div className="motion-enter space-y-4">
-          <h2 className="border-b border-ui-border pb-2.5 text-sm font-bold text-brand-primary">
-            پیشنمایش کارت فعالیت شما
-          </h2>
+          <div className="flex items-center justify-between gap-2 border-b border-ui-border pb-2.5">
+            <h2 className="text-sm font-bold text-brand-primary">
+              پیشنمایش کارت فعالیت شما
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setPhase('input');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-[9px] border border-ui-border bg-ui-subtle px-2.5 text-[11px] font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors"
+            >
+              <span>بازگشت به فرم اولیه</span>
+            </button>
+          </div>
 
           {/* 1. Title + AI Snapshot Header (CSS selector 2 target) */}
           <div className="rounded-[12px] bg-ui-primary-soft p-3.5 space-y-1.5">
@@ -2672,6 +2695,17 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
             >
               <Edit3 className="h-4 w-4" />
               <span>اصلاح</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPhase('input');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[12px] border border-ui-border bg-ui-subtle px-4 text-xs font-bold text-status-gray hover:text-brand-primary transition-colors"
+            >
+              <span>بازگشت و اصلاح فرم اولیه</span>
             </button>
           </div>
         </div>
