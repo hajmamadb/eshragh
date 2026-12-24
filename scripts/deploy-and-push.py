@@ -187,15 +187,29 @@ def deploy_to_server(cfg: dict[str, str], files: list[str]) -> None:
     password = cfg["DEPLOY_PASSWORD"]
 
     print(f">>> Uploading to {cfg['DEPLOY_HOST']}:{cfg['DEPLOY_PORT']} ...", flush=True)
+    import time
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(
-        cfg["DEPLOY_HOST"],
-        int(cfg["DEPLOY_PORT"]),
-        cfg["DEPLOY_USER"],
-        password,
-        timeout=25,
-    )
+    last_ssh_err = None
+    for attempt in range(1, 4):
+        try:
+            client.connect(
+                cfg["DEPLOY_HOST"],
+                int(cfg["DEPLOY_PORT"]),
+                cfg["DEPLOY_USER"],
+                password,
+                timeout=25,
+                banner_timeout=25,
+            )
+            last_ssh_err = None
+            break
+        except Exception as exc:
+            last_ssh_err = exc
+            if attempt < 3:
+                print(f"    SSH connect attempt {attempt} failed ({exc}); retrying in 2s...", flush=True)
+                time.sleep(2)
+    if last_ssh_err is not None:
+        raise last_ssh_err
     client.get_transport().set_keepalive(10)
 
     try:

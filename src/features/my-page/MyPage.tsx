@@ -405,6 +405,7 @@ export const MyPage: React.FC<MyPageProps> = ({
   );
   const [actionNotifIdx, setActionNotifIdx] = useState(0);
   const [infoNotifIdx, setInfoNotifIdx] = useState(0);
+  const [envSlideIdx, setEnvSlideIdx] = useState(0);
   const [respondingNotifId, setRespondingNotifId] = useState<string | null>(null);
   const [selectedRoleSkill, setSelectedRoleSkill] = useState<ResolvedUserRoleSkill | null>(
     null
@@ -1983,20 +1984,27 @@ export const MyPage: React.FC<MyPageProps> = ({
             </div>
           )}
 
-          {/* Primary Activity Environment Link */}
-          <div className="space-y-1.5 rounded-[11px] bg-[#F4F4F7] p-2.5">
+          {/* Activity Environments Carousel */}
+          <div className="space-y-2 rounded-[11px] bg-[#F4F4F7] p-2.5">
             <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#111322]">
               <span className="inline-flex items-center gap-1.5">
                 <Link2 className="h-4 w-4 text-[#242760]" />
-                <span>محیط فعالیت واقعی</span>
+                <span>محیط‌های فعالیت واقعی</span>
               </span>
+              {aggregated.envLinks.length > 1 && (
+                <span className="text-[10px] font-bold text-[#6C7182] tabular-nums">
+                  {toPersianDigits(Math.min(envSlideIdx, aggregated.envLinks.length - 1) + 1)} /{' '}
+                  {toPersianDigits(aggregated.envLinks.length)}
+                </span>
+              )}
             </div>
 
             {(() => {
-              const primaryEnv =
-                aggregated.envLinks.find((e) => e.verified) || aggregated.envLinks[0];
+              const sortedEnvs = [...aggregated.envLinks].sort(
+                (a, b) => Number(Boolean(b.verified)) - Number(Boolean(a.verified))
+              );
 
-              if (!primaryEnv) {
+              if (sortedEnvs.length === 0) {
                 return (
                   <p className="text-xs font-normal text-[#6C7182]">
                     هنوز لینکی به محیط فعالیت واقعی (کانال، سایت یا صفحه شبکه اجتماعی) متصل نشده
@@ -2005,25 +2013,71 @@ export const MyPage: React.FC<MyPageProps> = ({
                 );
               }
 
+              const total = sortedEnvs.length;
+              const safeIdx = Math.min(envSlideIdx, total - 1);
+              const activeEnv = sortedEnvs[safeIdx];
+
               return (
-                <a
-                  href={primaryEnv.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 rounded-[10px] bg-white px-3 py-2.5 text-xs font-bold text-[#242760] shadow-2xs hover:bg-[#FAFBFD]"
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F7] text-[#242760]">
-                    {renderPlatformIcon(primaryEnv.platform, 'h-4 w-4')}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate">{primaryEnv.title}</div>
-                    <div className="text-[10px] font-normal text-[#757B8C] truncate">
-                      {primaryEnv.platformLabel} ·{' '}
-                      <bdi dir="ltr">{primaryEnv.handleOrDomain}</bdi>
-                    </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    {total > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setEnvSlideIdx((safeIdx - 1 + total) % total)}
+                        aria-label="محیط قبلی"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#DFDFEA] bg-white text-[#242760] hover:bg-[#FAFBFD]"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    )}
+
+                    <a
+                      href={activeEnv.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-[10px] bg-white px-3 py-2.5 text-xs font-bold text-[#242760] shadow-2xs hover:bg-[#FAFBFD]"
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#F4F4F7] text-[#242760]">
+                        {renderPlatformIcon(activeEnv.platform, 'h-4 w-4')}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate">{activeEnv.title}</div>
+                        <div className="text-[10px] font-normal text-[#757B8C] truncate">
+                          {activeEnv.platformLabel} ·{' '}
+                          <bdi dir="ltr">{activeEnv.handleOrDomain}</bdi>
+                        </div>
+                      </div>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#757B8C]" />
+                    </a>
+
+                    {total > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setEnvSlideIdx((safeIdx + 1) % total)}
+                        aria-label="محیط بعدی"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#DFDFEA] bg-white text-[#242760] hover:bg-[#FAFBFD]"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#757B8C]" />
-                </a>
+
+                  {total > 1 && (
+                    <div className="flex items-center justify-center gap-1">
+                      {sortedEnvs.slice(0, 10).map((envItem, i) => (
+                        <button
+                          key={envItem.url || i}
+                          type="button"
+                          onClick={() => setEnvSlideIdx(i)}
+                          aria-label={`محیط ${i + 1}`}
+                          className={`h-1.5 rounded-full transition-all ${
+                            i === safeIdx ? 'w-4 bg-[#242760]' : 'w-1.5 bg-[#C8CBD9]'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
               );
             })()}
           </div>
