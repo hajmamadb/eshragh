@@ -57,6 +57,7 @@ import {
   UserSkillRecord,
 } from '../../src/gamification/types';
 import { GamificationSqliteRepository, getGamificationRepository } from './database';
+import { sendError, sendInternalError } from '../http/response';
 
 // ============================================================================
 // Express REST API Router for Gamification Engine (/api/gamification/*)
@@ -129,7 +130,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/point-types', (req, res) => {
     const item = req.body.item as PointType;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات نوع امتیاز ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات نوع امتیاز ناقص است.');
     upsertById(db.getSnapshot().pointTypes, item, 'point_type', actor, `نوع امتیاز «${item.title}»`);
     return saveAndRespond(res);
   });
@@ -151,7 +152,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/badges', (req, res) => {
     const item = req.body.item as GamificationBadge;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات نشان ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات نشان ناقص است.');
     upsertById(db.getSnapshot().badges, item, 'badge', actor, `نشان «${item.title}»`);
     syncAllUsersProgress(db.getSnapshot());
     return saveAndRespond(res);
@@ -174,7 +175,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/badge-chains', (req, res) => {
     const item = req.body.item as BadgeChain;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات زنجیره نشان ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات زنجیره نشان ناقص است.');
     upsertById(db.getSnapshot().badgeChains, item, 'badge_chain', actor, `زنجیره نشان «${item.title}»`);
     return saveAndRespond(res);
   });
@@ -183,7 +184,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/levels', (req, res) => {
     const item = req.body.item as GamificationLevel;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات سطح ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات سطح ناقص است.');
     upsertById(db.getSnapshot().levels, item, 'level', actor, `سطح «${item.title}»`);
     db.getSnapshot().levels.sort((a, b) => a.rank - b.rank);
     for (const u of db.getSnapshot().userProfiles) {
@@ -203,7 +204,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/missions', (req, res) => {
     const item = req.body.item as GamificationMission;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.displayTitle) return res.status(400).json({ error: 'اطلاعات مأموریت ناقص است.' });
+    if (!item?.id || !item?.displayTitle) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات مأموریت ناقص است.');
     upsertById(db.getSnapshot().missions, item, 'mission', actor, `مأموریت «${item.displayTitle}»`);
     syncAllUsersProgress(db.getSnapshot());
     return saveAndRespond(res);
@@ -220,7 +221,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
     const item = req.body.item as GamificationRule;
     const actor = String(req.body.actor || 'مدیر سامانه');
     const changeNote = String(req.body.changeNote || 'ذخیره و انتشار نسخه جدید قانون');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات قانون ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات قانون ناقص است.');
 
     const snap = db.getSnapshot();
     const existingIdx = snap.rules.findIndex((r) => r.id === item.id);
@@ -270,7 +271,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/rules/dry-run', (req, res) => {
     const rule = req.body.rule as GamificationRule;
     const sampleEventType = req.body.sampleEventType as string | undefined;
-    if (!rule) return res.status(400).json({ error: 'قانون برای اجرای آزمایشی ارسال نشده است.' });
+    if (!rule) return sendError(res, 400, 'VALIDATION_ERROR', 'قانون برای اجرای آزمایشی ارسال نشده است.');
     const report = dryRunRule(rule, db.getSnapshot(), sampleEventType);
     return res.json({ ok: true, report });
   });
@@ -279,7 +280,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/rewards', (req, res) => {
     const item = req.body.item as GamificationRewardDefinition;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات پاداش ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات پاداش ناقص است.');
     upsertById(db.getSnapshot().rewards, item, 'reward', actor, `پاداش «${item.title}»`);
     return saveAndRespond(res);
   });
@@ -294,7 +295,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/event-definitions', (req, res) => {
     const item = req.body.item as EventDefinition;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.code) return res.status(400).json({ error: 'اطلاعات رویداد ناقص است.' });
+    if (!item?.id || !item?.code) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات رویداد ناقص است.');
     upsertById(db.getSnapshot().eventDefinitions, item, 'event_definition', actor, `رویداد «${item.title}»`);
     return saveAndRespond(res);
   });
@@ -303,7 +304,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/audiences', (req, res) => {
     const item = req.body.item as AudienceSegment;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات گروه هدف ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات گروه هدف ناقص است.');
     upsertById(db.getSnapshot().audiences, item, 'audience', actor, `گروه هدف «${item.title}»`);
     return saveAndRespond(res);
   });
@@ -318,7 +319,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/campaigns', (req, res) => {
     const item = req.body.item as GamificationCampaign;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات کمپین ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات کمپین ناقص است.');
     upsertById(db.getSnapshot().campaigns, item, 'campaign', actor, `کمپین «${item.title}»`);
     return saveAndRespond(res);
   });
@@ -341,7 +342,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       idempotencyKey?: string;
     };
     if (!userId || !eventType) {
-      return res.status(400).json({ error: 'شناسه کاربر و نوع رویداد الزامی است.' });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'شناسه کاربر و نوع رویداد الزامی است.');
     }
     const result = processGamificationEvent({
       state: db.getSnapshot(),
@@ -359,7 +360,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   // --------------------------------------------------------------------------
   router.post('/users/sync', (req, res) => {
     const incoming = req.body.profile as UserGamificationProfile;
-    if (!incoming?.userId) return res.status(400).json({ error: 'شناسه کاربر الزامی است.' });
+    if (!incoming?.userId) return sendError(res, 400, 'VALIDATION_ERROR', 'شناسه کاربر الزامی است.');
     const snap = db.getSnapshot();
     const idx = snap.userProfiles.findIndex((u) => u.userId === incoming.userId);
     if (idx >= 0) {
@@ -389,7 +390,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/users/:userId/skills', (req, res) => {
     const snap = db.getSnapshot();
     const profile = snap.userProfiles.find((u) => u.userId === req.params.userId);
-    if (!profile) return res.status(404).json({ error: 'کاربر یافت نشد.' });
+    if (!profile) return sendError(res, 404, 'NOT_FOUND', 'کاربر یافت نشد.');
 
     const { skill, eventType, trustTier } = req.body as {
       skill: UserSkillRecord;
@@ -433,7 +434,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/users/:userId/organizations', (req, res) => {
     const snap = db.getSnapshot();
     const profile = snap.userProfiles.find((u) => u.userId === req.params.userId);
-    if (!profile) return res.status(404).json({ error: 'کاربر یافت نشد.' });
+    if (!profile) return sendError(res, 404, 'NOT_FOUND', 'کاربر یافت نشد.');
 
     const { org, activityIdentityMode } = req.body as {
       org: UserOrganizationMembership;
@@ -463,7 +464,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/users/:userId/connections', (req, res) => {
     const snap = db.getSnapshot();
     const profile = snap.userProfiles.find((u) => u.userId === req.params.userId);
-    if (!profile) return res.status(404).json({ error: 'کاربر یافت نشد.' });
+    if (!profile) return sendError(res, 404, 'NOT_FOUND', 'کاربر یافت نشد.');
 
     const connection = req.body.connection as UserConnectionRecord;
     const idx = profile.connections.findIndex((c) => c.id === connection.id || c.peerUserId === connection.peerUserId);
@@ -490,7 +491,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/users/:userId/collaborations', (req, res) => {
     const snap = db.getSnapshot();
     const profile = snap.userProfiles.find((u) => u.userId === req.params.userId);
-    if (!profile) return res.status(404).json({ error: 'کاربر یافت نشد.' });
+    if (!profile) return sendError(res, 404, 'NOT_FOUND', 'کاربر یافت نشد.');
 
     const collab = req.body.collaboration as UserCollaborationRecord;
     const idx = profile.collaborations.findIndex((c) => c.id === collab.id);
@@ -537,7 +538,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       req.params.badgeId,
       db.getSnapshot()
     );
-    if (!explanation) return res.status(404).json({ error: 'کاربر یا نشان یافت نشد.' });
+    if (!explanation) return sendError(res, 404, 'NOT_FOUND', 'کاربر یا نشان یافت نشد.');
     return res.json({ ok: true, explanation });
   });
 
@@ -557,7 +558,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       reason,
       actor: actor || 'مدیر سامانه',
     });
-    if (!entry) return res.status(400).json({ error: 'تعدیل دستی امتیاز نامعتبر است (دلیل و کاربر الزامی است).' });
+    if (!entry) return sendError(res, 400, 'VALIDATION_ERROR', 'تعدیل دستی امتیاز نامعتبر است (دلیل و کاربر الزامی است).');
     return saveAndRespond(res, { entry });
   });
 
@@ -573,7 +574,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       reason: reason || 'ابطال رویداد توسط مدیر',
       actor: actor || 'مدیر سامانه',
     });
-    if (!reversal) return res.status(400).json({ error: 'تراکنش قابل لغو یافت نشد.' });
+    if (!reversal) return sendError(res, 400, 'VALIDATION_ERROR', 'تراکنش قابل لغو یافت نشد.');
     return saveAndRespond(res, { reversal });
   });
 
@@ -590,14 +591,14 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       reason: reason || 'تغییر وضعیت توسط مدیر',
       actor: actor || 'مدیر سامانه',
     });
-    if (!grant) return res.status(404).json({ error: 'سابقه اعطای نشان یافت نشد.' });
+    if (!grant) return sendError(res, 404, 'NOT_FOUND', 'سابقه اعطای نشان یافت نشد.');
     return saveAndRespond(res, { grant });
   });
 
   router.post('/fraud-alerts/:id/resolve', (req, res) => {
     const snap = db.getSnapshot();
     const alert = snap.fraudAlerts.find((f) => f.id === req.params.id);
-    if (!alert) return res.status(404).json({ error: 'هشدار یافت نشد.' });
+    if (!alert) return sendError(res, 404, 'NOT_FOUND', 'هشدار یافت نشد.');
     alert.resolved = true;
     return saveAndRespond(res);
   });
@@ -608,7 +609,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/progression-paths', (req, res) => {
     const item = req.body.item as ProgressionPath;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات مسیر پیشرفت ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات مسیر پیشرفت ناقص است.');
     upsertById(db.getSnapshot().progressionPaths, item, 'progression_path', actor, `مسیر «${item.title}»`);
     syncAllUsersProgress(db.getSnapshot());
     return saveAndRespond(res);
@@ -623,7 +624,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/service-paths', (req, res) => {
     const item = req.body.item as ServicePath;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات مسیر خدمت ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات مسیر خدمت ناقص است.');
     upsertById(db.getSnapshot().servicePaths, item, 'service_path', actor, `مسیر اختصاصی خدمت «${item.title}»`);
     syncAllUsersProgress(db.getSnapshot());
     return saveAndRespond(res);
@@ -647,7 +648,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       servicePathId,
       documents: documents || [],
     });
-    if (!result.ok) return res.status(400).json({ error: result.error });
+    if (!result.ok) return sendError(res, 400, 'VALIDATION_ERROR', result.error || 'درخواست نامعتبر است.');
     return saveAndRespond(res, { record: result.record });
   });
 
@@ -668,7 +669,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       reviewNote: reviewNote || 'تصمیم مستقل مرجع رسمی',
       actor: actor || 'مرجع تأیید رسمی',
     });
-    if (!record) return res.status(404).json({ error: 'درخواست مسیر خدمت یافت نشد.' });
+    if (!record) return sendError(res, 404, 'NOT_FOUND', 'درخواست مسیر خدمت یافت نشد.');
     return saveAndRespond(res, { record });
   });
 
@@ -688,7 +689,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       category: category || 'general',
       autoConfirmRecipient,
     });
-    if (!result.ok) return res.status(400).json({ error: result.error });
+    if (!result.ok) return sendError(res, 400, 'VALIDATION_ERROR', result.error || 'درخواست نامعتبر است.');
     return saveAndRespond(res, { result });
   });
 
@@ -702,7 +703,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       feedbackId,
       recipientUserId,
     });
-    if (!result.ok) return res.status(400).json({ error: 'بازخورد معتبر برای تأیید یافت نشد.' });
+    if (!result.ok) return sendError(res, 400, 'VALIDATION_ERROR', 'بازخورد معتبر برای تأیید یافت نشد.');
     return saveAndRespond(res, { result });
   });
 
@@ -724,7 +725,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       method: method || 'expert_review',
       evaluatorName: evaluatorName || 'ارزیاب تخصصی اشراق',
     });
-    if (!result.ok) return res.status(404).json({ error: 'مهارت موردنظر یافت نشد.' });
+    if (!result.ok) return sendError(res, 404, 'NOT_FOUND', 'مهارت موردنظر یافت نشد.');
     return saveAndRespond(res, { result });
   });
 
@@ -742,7 +743,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       nextStatus,
       managerName: managerName || 'مدیر تشکل',
     });
-    if (!ok) return res.status(404).json({ error: 'عضویت تشکلی یافت نشد.' });
+    if (!ok) return sendError(res, 404, 'NOT_FOUND', 'عضویت تشکلی یافت نشد.');
     return saveAndRespond(res);
   });
 
@@ -758,7 +759,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       approve: Boolean(approve),
       actor: actor || 'مدیر سامانه',
     });
-    if (!ok) return res.status(404).json({ error: 'مأموریت در انتظار تأیید یافت نشد.' });
+    if (!ok) return sendError(res, 404, 'NOT_FOUND', 'مأموریت در انتظار تأیید یافت نشد.');
     return saveAndRespond(res);
   });
 
@@ -794,11 +795,11 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
     const item = req.body.item as SkillRoadmap;
     const actor = String(req.body.actor || 'مدیر سامانه');
     if (!item?.id || !item?.skillTitle) {
-      return res.status(400).json({ error: 'اطلاعات مسیر مهارتی ناقص است.' });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات مسیر مهارتی ناقص است.');
     }
     const weightCheck = validateSkillRoadmapWeights(item);
     if (!weightCheck.valid) {
-      return res.status(400).json({ error: weightCheck.error });
+      return sendError(res, 400, 'VALIDATION_ERROR', weightCheck.error || 'درخواست نامعتبر است.');
     }
     upsertById(
       db.getSnapshot().skillRoadmaps,
@@ -834,7 +835,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       attachments,
       idempotencyKey,
     });
-    if (!result.ok) return res.status(400).json({ error: result.error });
+    if (!result.ok) return sendError(res, 400, 'VALIDATION_ERROR', result.error || 'درخواست نامعتبر است.');
     return saveAndRespond(res, { result });
   });
 
@@ -872,7 +873,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       evaluatedSkillLevel,
       idempotencyKey,
     });
-    if (!result.ok) return res.status(400).json({ error: result.error });
+    if (!result.ok) return sendError(res, 400, 'VALIDATION_ERROR', result.error || 'درخواست نامعتبر است.');
     return saveAndRespond(res, { result });
   });
 
@@ -909,7 +910,7 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
   router.post('/multi-role-collabs', (req, res) => {
     const item = req.body.item as MultiRoleCollaborationMission;
     const actor = String(req.body.actor || 'مدیر سامانه');
-    if (!item?.id || !item?.title) return res.status(400).json({ error: 'اطلاعات پروژه همکاری ناقص است.' });
+    if (!item?.id || !item?.title) return sendError(res, 400, 'VALIDATION_ERROR', 'اطلاعات پروژه همکاری ناقص است.');
     upsertById(
       db.getSnapshot().multiRoleCollaborations,
       item,
@@ -938,8 +939,12 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
       evaluatorNote,
       actor: actor || 'مدیر پروژه',
     });
-    if (!result.ok) return res.status(400).json({ error: result.error });
+    if (!result.ok) return sendError(res, 400, 'VALIDATION_ERROR', result.error || 'درخواست نامعتبر است.');
     return saveAndRespond(res, { result });
+  });
+
+  router.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    sendInternalError(res, err, 'خطای داخلی در موتور گیمیفیکیشن.', 'GAMIFICATION');
   });
 
   return router;

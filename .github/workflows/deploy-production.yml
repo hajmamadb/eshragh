@@ -72,8 +72,11 @@ jobs:
       - name: بررسی نوع‌ها
         run: pnpm lint
 
+      - name: بررسی کیفیت JavaScript
+        run: pnpm exec eslint --config eslint.quality.mjs public/sw.js eslint.quality.mjs
+
       - name: آزمون‌های متمرکز
-        run: pnpm exec tsx --test src/lib/skill-evaluation.test.ts src/components/navigation/NotificationCenter.test.ts server/role-documents/router.test.ts server/database/core.test.ts tests/direct-messages.verify.ts tests/password-session.verify.ts tests/announcements-audience.verify.ts tests/otp-delivery.verify.ts tests/bale-router.verify.ts
+        run: pnpm exec tsx --test src/services/state-sync.service.test.ts src/lib/skill-evaluation.test.ts src/components/navigation/NotificationCenter.test.ts server/role-documents/router.test.ts server/database/core.test.ts tests/direct-messages.verify.ts tests/password-session.verify.ts tests/announcements-audience.verify.ts tests/otp-delivery.verify.ts tests/bale-router.verify.ts
 
       - name: ساخت برنامه
         env:

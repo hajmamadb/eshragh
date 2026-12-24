@@ -363,7 +363,8 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       (user?.id ? avatarByUserKey.get(user.id) : undefined) ||
       avatarByUserKey.get(ownerUsername.toLowerCase());
 
-    const ownItems: ExploreActivityItem[] = activity.profileCards.map((card) => ({
+    const activeOwnCards = activity.profileCards.filter((card) => !card.archivedAt);
+    const ownItems: ExploreActivityItem[] = activeOwnCards.map((card) => ({
       id: `own-${card.id}`,
       ownerFullName: currentUserFullName,
       ownerUsername,
@@ -382,7 +383,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       card,
     }));
 
-    const ownCardIds = new Set(activity.profileCards.map((c) => c.id));
+    const ownCardIds = new Set(activeOwnCards.map((c) => c.id));
     const dbOtherItems: ExploreActivityItem[] = [];
 
     for (const entry of dbCommunityEntries) {
@@ -392,7 +393,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         avatarByUserKey.get(entry.userId) ||
         avatarByUserKey.get(entry.username.toLowerCase());
       for (const card of entry.profileCards || []) {
-        if (!card?.id || ownCardIds.has(card.id)) continue;
+        if (!card?.id || card.archivedAt || ownCardIds.has(card.id)) continue;
         dbOtherItems.push({
           id: `db-${entry.userId}-${card.id}`,
           ownerFullName: entry.fullName,

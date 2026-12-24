@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Activity,
@@ -61,18 +61,34 @@ import {
 import { AdminSectionKey } from '../../lib/routes';
 import { fetchFeedbackReports } from '../../services/feedback.service';
 import { AdminInspectorPanel } from './AdminInspectorPanel';
-import { BaleAdminWorkspace } from './BaleAdminWorkspace';
-import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
-import { TsmsAdminWorkspace } from './TsmsAdminWorkspace';
-import { EvaluationAdminWorkspace } from './EvaluationAdminWorkspace';
-import { EvaluationPolicyAdminWorkspace } from './EvaluationPolicyAdminWorkspace';
-import { FeedbackAdminWorkspace } from './FeedbackAdminWorkspace';
-import { SystemAnnouncementsAdminWorkspace } from './SystemAnnouncementsAdminWorkspace';
-import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
-import { RoleSkillsAdminWorkspace } from './RoleSkillsAdminWorkspace';
-import { ActivityCardsAdminWorkspace } from './ActivityCardsAdminWorkspace';
-import { RoleSkillIdentityPage } from './RoleSkillIdentityPage';
-import { UsersAdminWorkspace } from './UsersAdminWorkspace';
+const EvaluationAdminWorkspace = lazy(() =>
+  import('./EvaluationAdminWorkspace').then((m) => ({ default: m.EvaluationAdminWorkspace }))
+);
+const EvaluationPolicyAdminWorkspace = lazy(() =>
+  import('./EvaluationPolicyAdminWorkspace').then((m) => ({
+    default: m.EvaluationPolicyAdminWorkspace,
+  }))
+);
+const FeedbackAdminWorkspace = lazy(() =>
+  import('./FeedbackAdminWorkspace').then((m) => ({ default: m.FeedbackAdminWorkspace }))
+);
+const SystemAnnouncementsAdminWorkspace = lazy(() =>
+  import('./SystemAnnouncementsAdminWorkspace').then((m) => ({
+    default: m.SystemAnnouncementsAdminWorkspace,
+  }))
+);
+const RoleSkillsAdminWorkspace = lazy(() =>
+  import('./RoleSkillsAdminWorkspace').then((m) => ({ default: m.RoleSkillsAdminWorkspace }))
+);
+const ActivityCardsAdminWorkspace = lazy(() =>
+  import('./ActivityCardsAdminWorkspace').then((m) => ({ default: m.ActivityCardsAdminWorkspace }))
+);
+const RoleSkillIdentityPage = lazy(() =>
+  import('./RoleSkillIdentityPage').then((m) => ({ default: m.RoleSkillIdentityPage }))
+);
+const UsersAdminWorkspace = lazy(() =>
+  import('./UsersAdminWorkspace').then((m) => ({ default: m.UsersAdminWorkspace }))
+);
 import {
   ADMIN_STAGE_CONFIG,
   ADMIN_STAGE_ORDER,
@@ -976,6 +992,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           data-eshragh-section={`admin-section-${adminSection}`}
           className="flex-1 p-4 sm:p-5 lg:p-6 space-y-5"
         >
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-ui-border bg-brand-surface p-8 text-center text-xs font-semibold text-status-gray">
+                در حال بارگذاری بخش مدیریت...
+              </div>
+            }
+          >
           {adminSection === 'evaluation' ? (
             <EvaluationAdminWorkspace
               allSkillItems={allSkillItems}
@@ -1771,6 +1794,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           )}
             </>
           )}
+          </Suspense>
         </main>
       </div>
 

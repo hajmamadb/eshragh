@@ -18,6 +18,7 @@ import {
   SkillEvaluationStore,
 } from '../types/admin';
 import { AuthSession, UserProfile } from '../types/user';
+import { HttpStatusError, sendJson } from '../lib/http';
 
 type ScopedDomainField =
   | 'activity'
@@ -46,10 +47,25 @@ interface PendingAccountPatch {
 }
 
 const pendingAccountPatches = new Map<string, PendingAccountPatch>();
+const accountRevisions = new Map<string, string>();
+const accountNumericRevisions = new Map<string, number>();
 const accountTimers = new Map<string, number>();
 
 const sending = new Set<string>();
 const queuePrefix = 'eshragh_pending_v2:';
+const globalQueuePrefix = 'eshragh_global_pending_v1:';
+let adminReviewsSending = false;
+let customRoleBankSending = false;
+
+function persistGlobalQueue(key: string, value: unknown): void {
+  if (value === undefined) {
+    try { window.localStorage.removeItem(globalQueuePrefix + key); } catch { /* storage unavailable */ }
+    return;
+  }
+  if (!writeStorage(globalQueuePrefix + key, value, { skipRemoteSync: true })) {
+    window.dispatchEvent(new CustomEvent('db-error', { detail: 'ذخیره صف محلی انجام نشد.' }));
+  }
+}
 
 function persistPending(scope: string, entry: PendingAccountPatch) {
   if (!writeStorage(queuePrefix + scope, { patch: entry.patch, clear: [...entry.clearDomains] }, { skipRemoteSync: true })) {
@@ -65,6 +81,15 @@ let customRoleBankTimer: number | null = null;
 
 let syncInitialized = false;
 let cachedSkillEvaluations: SkillEvaluationStore = {};
+
+export function hasPendingDatabaseSync(): boolean {
+  return pendingAccountPatches.size > 0 || pendingAdminReviews !== null ||
+    pendingCustomRoleBank !== undefined || adminReviewsSending || customRoleBankSending;
+}
+
+function notifySyncStatus(): void {
+  window.dispatchEvent(new CustomEvent('eshragh:sync-status', { detail: hasPendingDatabaseSync() }));
+}
 
 export function getCachedSkillEvaluations(): SkillEvaluationStore {
   return cachedSkillEvaluations;
@@ -87,21 +112,20 @@ function flushAccountScope(scopeKey: string, keepalive = false): void {
   }
   const entry = pendingAccountPatches.get(scopeKey);
   if (!entry || sending.has(scopeKey)) return;
-  sending.add(scopeKey);
-
   const payload: Record<string, unknown> = { ...entry.patch };
   if (entry.clearDomains.size > 0) {
     payload.clearDomains = Array.from(entry.clearDomains);
   }
   if (Object.keys(payload).length === 0) return;
+  sending.add(scopeKey);
 
-  void fetch(`/api/state/account/${encodeURIComponent(scopeKey)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    keepalive,
-  }).then(response => {
-    if (!response.ok) throw new Error(String(response.status));
+  void sendJson(`/api/state/account/${encodeURIComponent(scopeKey)}`, 'PATCH', payload, keepalive)
+    .then(async response => {
+    const result = await response.json() as { updatedAt?: string; accountRevision?: number };
+    if (result.updatedAt) accountRevisions.set(scopeKey, result.updatedAt);
+    if (typeof result.accountRevision === 'number' && Number.isFinite(result.accountRevision)) {
+      accountNumericRevisions.set(scopeKey, result.accountRevision);
+    }
     sending.delete(scopeKey);
     const current = pendingAccountPatches.get(scopeKey);
     if (current !== entry) {
@@ -110,13 +134,58 @@ function flushAccountScope(scopeKey: string, keepalive = false): void {
     }
     pendingAccountPatches.delete(scopeKey);
     window.localStorage.removeItem(queuePrefix + scopeKey);
+    notifySyncStatus();
   }).catch(error => {
     sending.delete(scopeKey);
-    const conflict = error.message === '409';
+    const conflict = error instanceof HttpStatusError && error.status === 409;
     window.dispatchEvent(new CustomEvent('db-error', { detail: conflict
-      ? 'شناسه یا شماره با حساب قبلی مغایرت دارد.'
+      ? 'تغییر همزمان اطلاعات حساب شناسایی شد. نسخه جدید دریافت و تغییر شما دوباره اعمال می‌شود.'
       : 'ارسال تغییرات به سرور انجام نشد. تغییرات در صف مانده‌اند.' }));
-    if (!conflict && !accountTimers.has(scopeKey)) {
+    if (conflict) {
+      void fetch(`/api/state/account/${encodeURIComponent(scopeKey)}`, { cache: 'no-store' })
+        .then(response => response.ok ? response.json() as Promise<{ accountRevision?: number; state?: Record<string, unknown> & { updatedAt?: string; accountRevision?: number } | null }> : null)
+        .then(remote => {
+          const remoteState = remote?.state;
+          const revision = remoteState?.updatedAt;
+          const numericRev =
+            typeof remoteState?.accountRevision === 'number'
+              ? remoteState.accountRevision
+              : typeof remote?.accountRevision === 'number'
+              ? remote.accountRevision
+              : undefined;
+          if (remoteState && (revision || numericRev !== undefined)) {
+            if (revision) accountRevisions.set(scopeKey, revision);
+            if (numericRev !== undefined) accountNumericRevisions.set(scopeKey, numericRev);
+            const current = pendingAccountPatches.get(scopeKey);
+            // Hydrate non-pending server domains so changes from other devices are preserved locally
+            const DOMAIN_TO_SCOPED_KEY: Record<string, string> = {
+              activity: STORAGE_KEYS.ACTIVITY_RECORD,
+              socialProfile: STORAGE_KEYS.SOCIAL_PROFILE,
+              directMessages: STORAGE_KEYS.DIRECT_MESSAGES,
+              exploreInteractions: STORAGE_KEYS.EXPLORE_INTERACTIONS,
+              diagnosisResult: STORAGE_KEYS.DIAGNOSIS_RESULT,
+              roleSelection: STORAGE_KEYS.ROLE_SELECTION,
+              followUpAnswers: STORAGE_KEYS.FOLLOW_UP_ANSWERS,
+              activityDraft: STORAGE_KEYS.ACTIVITY_CREATION_DRAFT,
+            };
+            for (const [domainKey, storageBaseKey] of Object.entries(DOMAIN_TO_SCOPED_KEY)) {
+              const isLocallyPending =
+                Boolean(current && (domainKey in current.patch || current.clearDomains.has(domainKey)));
+              if (!isLocallyPending && remoteState[domainKey] !== undefined && remoteState[domainKey] !== null) {
+                writeScopedStorage(storageBaseKey, remoteState[domainKey], scopeKey, {
+                  skipRemoteSync: true,
+                });
+              }
+            }
+            if (current) {
+              if (revision) current.patch.expectedUpdatedAt = revision;
+              if (numericRev !== undefined) current.patch.expectedRevision = numericRev;
+              persistPending(scopeKey, current);
+              accountTimers.set(scopeKey, window.setTimeout(() => flushAccountScope(scopeKey), 1000));
+            }
+          }
+        });
+    } else if (!accountTimers.has(scopeKey)) {
       accountTimers.set(scopeKey, window.setTimeout(() => flushAccountScope(scopeKey), 15000));
     }
   });
@@ -132,6 +201,12 @@ function scheduleAccountPatch(
   const prior = getOrCreatePendingAccount(scopeKey);
   const entry = { patch: { ...prior.patch }, clearDomains: new Set(prior.clearDomains) };
   pendingAccountPatches.set(scopeKey, entry);
+  const revision = accountRevisions.get(scopeKey);
+  if (revision && !entry.patch.expectedUpdatedAt) entry.patch.expectedUpdatedAt = revision;
+  const numericRev = accountNumericRevisions.get(scopeKey);
+  if (numericRev !== undefined && entry.patch.expectedRevision === undefined) {
+    entry.patch.expectedRevision = numericRev;
+  }
   if (removed) {
     delete entry.patch[domain];
     entry.clearDomains.add(domain);
@@ -141,6 +216,7 @@ function scheduleAccountPatch(
   }
 
   persistPending(scopeKey, entry);
+  notifySyncStatus();
   const prev = accountTimers.get(scopeKey);
   if (prev !== undefined) window.clearTimeout(prev);
   const timer = window.setTimeout(() => {
@@ -160,21 +236,21 @@ function flushAdminReviews(keepalive = false): void {
     window.clearTimeout(adminReviewsTimer);
     adminReviewsTimer = null;
   }
-  if (!pendingAdminReviews) return;
+  if (!pendingAdminReviews || adminReviewsSending) return;
   const store = pendingAdminReviews;
   pendingAdminReviews = null;
+  adminReviewsSending = true;
 
-  void fetch('/api/state/global/admin-reviews', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ store }),
-    keepalive,
-  }).then(response => {
-    if (!response.ok) throw new Error();
-  }).catch(() => {
+  void sendJson('/api/state/global/admin-reviews', 'PUT', { store }, keepalive).catch(() => {
     pendingAdminReviews = { ...store, ...pendingAdminReviews };
     window.dispatchEvent(new CustomEvent('db-error', { detail: 'ثبت تصمیم مدیر در صف ارسال مجدد است.' }));
-    if (adminReviewsTimer === null) adminReviewsTimer = window.setTimeout(() => flushAdminReviews(), 15000);
+  }).finally(() => {
+    adminReviewsSending = false;
+    persistGlobalQueue('admin-reviews', pendingAdminReviews ?? undefined);
+    if (pendingAdminReviews && adminReviewsTimer === null) {
+      adminReviewsTimer = window.setTimeout(() => flushAdminReviews(), 15000);
+    }
+    notifySyncStatus();
   });
 }
 
@@ -183,16 +259,22 @@ function flushCustomRoleBank(keepalive = false): void {
     window.clearTimeout(customRoleBankTimer);
     customRoleBankTimer = null;
   }
-  if (pendingCustomRoleBank === undefined) return;
+  if (pendingCustomRoleBank === undefined || customRoleBankSending) return;
   const value = pendingCustomRoleBank;
   pendingCustomRoleBank = undefined;
+  customRoleBankSending = true;
 
-  void fetch('/api/state/global/kv/custom_role_bank', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ value }),
-    keepalive,
-  }).catch(() => {});
+  void sendJson('/api/state/global/kv/custom_role_bank', 'PUT', { value }, keepalive).catch(() => {
+    if (pendingCustomRoleBank === undefined) pendingCustomRoleBank = value;
+    window.dispatchEvent(new CustomEvent('db-error', { detail: 'تغییرات بانک نقش‌ها در صف ارسال مجدد است.' }));
+  }).finally(() => {
+    customRoleBankSending = false;
+    persistGlobalQueue('custom-role-bank', pendingCustomRoleBank);
+    if (pendingCustomRoleBank !== undefined && customRoleBankTimer === null) {
+      customRoleBankTimer = window.setTimeout(() => flushCustomRoleBank(), 15000);
+    }
+    notifySyncStatus();
+  });
 }
 
 export function flushAllPendingDatabaseSyncs(keepalive = false): void {
@@ -237,6 +319,8 @@ function handleStorageMutation(event: StorageMutationEvent): void {
     typeof event.value === 'object'
   ) {
     pendingAdminReviews = event.value as AdminReviewStore;
+    persistGlobalQueue('admin-reviews', pendingAdminReviews);
+    notifySyncStatus();
     if (adminReviewsTimer !== null) window.clearTimeout(adminReviewsTimer);
     adminReviewsTimer = window.setTimeout(() => flushAdminReviews(false), 250);
     return;
@@ -244,6 +328,8 @@ function handleStorageMutation(event: StorageMutationEvent): void {
 
   if (event.baseKey === STORAGE_KEYS.CUSTOM_ROLE_BANK && !event.removed) {
     pendingCustomRoleBank = event.value;
+    persistGlobalQueue('custom-role-bank', pendingCustomRoleBank);
+    notifySyncStatus();
     if (customRoleBankTimer !== null) window.clearTimeout(customRoleBankTimer);
     customRoleBankTimer = window.setTimeout(() => flushCustomRoleBank(false), 350);
   }
@@ -255,14 +341,28 @@ export function initDatabaseStateSync(): void {
   registerStorageSyncHook(handleStorageMutation);
   window.addEventListener('online', () => flushAllPendingDatabaseSyncs());
   try {
-    for (const key of Object.keys(window.localStorage)) {
+    pendingAdminReviews = readStorage<AdminReviewStore | null>(globalQueuePrefix + 'admin-reviews', null);
+    pendingCustomRoleBank = readStorage<unknown>(globalQueuePrefix + 'custom-role-bank', undefined);
+    flushAdminReviews();
+    flushCustomRoleBank();
+    const storageKeys = new Set<string>(Object.keys(window.localStorage));
+    if (typeof window.localStorage.length === 'number' && typeof window.localStorage.key === 'function') {
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k) storageKeys.add(k);
+      }
+    }
+    for (const key of storageKeys) {
       if (!key.startsWith(queuePrefix)) continue;
       const saved = readStorage<{ patch: Record<string, unknown>; clear: string[] } | null>(key, null);
       if (!saved?.patch) continue;
       const scope = key.slice(queuePrefix.length);
       pendingAccountPatches.set(scope, { patch: saved.patch, clearDomains: new Set(saved.clear) });
+      if (typeof saved.patch.expectedUpdatedAt === 'string') accountRevisions.set(scope, saved.patch.expectedUpdatedAt);
+      if (typeof saved.patch.expectedRevision === 'number') accountNumericRevisions.set(scope, saved.patch.expectedRevision);
       flushAccountScope(scope);
     }
+    notifySyncStatus();
   } catch {
     window.dispatchEvent(new CustomEvent('db-error', { detail: 'صف ذخیره محلی در دسترس نیست.' }));
   }
@@ -275,6 +375,23 @@ export function initDatabaseStateSync(): void {
       flushAllPendingDatabaseSyncs(true);
     }
   });
+}
+
+/** Test-only reset helper for deterministic unit tests (reload simulation). */
+export function resetDatabaseStateSyncForTests(): void {
+  syncInitialized = false;
+  pendingAccountPatches.clear();
+  accountRevisions.clear();
+  accountNumericRevisions.clear();
+  for (const t of accountTimers.values()) {
+    if (typeof window !== 'undefined') window.clearTimeout(t);
+  }
+  accountTimers.clear();
+  sending.clear();
+  pendingAdminReviews = null;
+  pendingCustomRoleBank = undefined;
+  adminReviewsSending = false;
+  customRoleBankSending = false;
 }
 
 export interface RemoteAccountStateResponse {
@@ -414,6 +531,7 @@ export async function hydrateAccountStateFromDb(
     }
     const payload = (await response.json()) as RemoteAccountStateResponse;
     const remote = payload.state;
+    if (remote?.updatedAt) accountRevisions.set(scopeKey, remote.updatedAt);
 
     // Gather existing local scoped data so we can upload any unsynced legacy local data
     const localActivity = readScopedStorage<ActivityRecord | null>(

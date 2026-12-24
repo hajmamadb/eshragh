@@ -11,6 +11,7 @@ import {
   getOtpVerifiedPhone,
   revokeAuthenticatedSession,
 } from '../auth-sessions';
+import { sendError, sendInternalError } from '../http/response';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_ACCOUNT_FILES = 25;
@@ -132,7 +133,7 @@ export function createRoleDocumentsRouter(): express.Router {
 
   router.post('/session/logout', (req, res) => {
     if (!isSameOriginRequest(req)) {
-      return res.status(403).json({ message: 'درخواست خروج معتبر نیست.' });
+      return sendError(res, 403, 'FORBIDDEN', 'درخواست خروج معتبر نیست.');
     }
     revokeAuthenticatedSession(req, res);
     return res.json({ ok: true });
@@ -140,29 +141,32 @@ export function createRoleDocumentsRouter(): express.Router {
 
   router.post('/', (req, res, next) => {
     if (!isSameOriginRequest(req)) {
-      return res.status(403).json({ message: 'مبدأ درخواست معتبر نیست.' });
+      return sendError(res, 403, 'FORBIDDEN', 'مبدأ درخواست معتبر نیست.');
     }
     const phone = getOtpVerifiedPhone(req);
     if (!phone) {
-      return res.status(401).json({
-        message: 'نشست ورود پیامکی معتبر نیست یا منقضی شده است؛ دوباره با کد پیامکی وارد شوید.',
-      });
+      return sendError(
+        res,
+        401,
+        'AUTH_REQUIRED',
+        'نشست ورود پیامکی معتبر نیست یا منقضی شده است؛ دوباره با کد پیامکی وارد شوید.'
+      );
     }
     res.locals.verifiedPhone = phone;
     return next();
   }, rawDocumentBody, async (req, res) => {
     const mimeType = getContentType(req);
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-      return res.status(415).json({ message: 'فقط PDF و تصویر PNG، JPEG یا WebP پذیرفته می‌شود.' });
+      return sendError(res, 415, 'VALIDATION_ERROR', 'فقط PDF و تصویر PNG، JPEG یا WebP پذیرفته می‌شود.');
     }
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-      return res.status(400).json({ message: 'فایل خالی یا نامعتبر است.' });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'فایل خالی یا نامعتبر است.');
     }
     if (req.body.length > MAX_FILE_BYTES) {
-      return res.status(413).json({ message: 'اندازهٔ هر فایل حداکثر ۱۰ مگابایت است.' });
+      return sendError(res, 413, 'VALIDATION_ERROR', 'اندازهٔ هر فایل حداکثر ۱۰ مگابایت است.');
     }
     if (!hasValidRoleDocumentSignature(mimeType, req.body)) {
-      return res.status(415).json({ message: 'محتوای فایل با نوع اعلام‌شده مطابقت ندارد.' });
+      return sendError(res, 415, 'VALIDATION_ERROR', 'محتوای فایل با نوع اعلام‌شده مطابقت ندارد.');
     }
 
     const cardId = req.query.cardId;
@@ -170,14 +174,14 @@ export function createRoleDocumentsRouter(): express.Router {
     const requestedReplaceId =
       typeof req.query.replaceId === 'string' ? req.query.replaceId : '';
     if (!isSafeMetadata(cardId) || !isSafeMetadata(verdictId)) {
-      return res.status(400).json({ message: 'شناسهٔ فعالیت یا مستند معتبر نیست.' });
+      return sendError(res, 400, 'VALIDATION_ERROR', 'شناسهٔ فعالیت یا مستند معتبر نیست.');
     }
 
     const ownerPhone = String(res.locals.verifiedPhone || '');
     if (requestedReplaceId) {
       const previousDocument = db.getRoleDocument(requestedReplaceId);
       if (!previousDocument || previousDocument.ownerPhone !== ownerPhone) {
-        return res.status(404).json({ message: 'مستند قبلی یافت نشد.' });
+        return sendError(res, 404, 'NOT_FOUND', 'مستند قبلی یافت نشد.');
       }
     }
 
@@ -214,10 +218,9 @@ export function createRoleDocumentsRouter(): express.Router {
         console.error('Role document cleanup failed.', cleanupError);
       }
       if (error instanceof RoleDocumentQuotaExceeded) {
-        return res.status(413).json({ message: error.message });
+        return sendError(res, 413, 'VALIDATION_ERROR', error.message);
       }
-      console.error('Role document upload failed.', error);
-      return res.status(500).json({ message: 'ذخیرهٔ امن مستند انجام نشد.' });
+      return sendInternalError(res, error, 'ذخیرهٔ امن مستند انجام نشد.', 'ROLE_DOC_UPLOAD');
     }
 
     res.setHeader('Cache-Control', 'no-store');
@@ -233,17 +236,17 @@ export function createRoleDocumentsRouter(): express.Router {
   router.get('/:id', (req, res) => {
     const id = String(req.params.id || '');
     if (!DOCUMENT_ID_PATTERN.test(id)) {
-      return res.status(404).json({ message: 'مستند یافت نشد.' });
+      return sendError(res, 404, 'NOT_FOUND', 'مستند یافت نشد.');
     }
     const phone = getOtpVerifiedPhone(req);
     const reviewer = isAuthorizedReviewer(req);
     if (!phone && !reviewer) {
-      return res.status(401).json({ message: 'برای مشاهدهٔ مستند، ورود یا مجوز ارزیاب لازم است.' });
+      return sendError(res, 401, 'AUTH_REQUIRED', 'برای مشاهدهٔ مستند، ورود یا مجوز ارزیاب لازم است.');
     }
 
     const document = db.getRoleDocument(id);
     if (!document || (!reviewer && document.ownerPhone !== phone)) {
-      return res.status(404).json({ message: 'مستند یافت نشد.' });
+      return sendError(res, 404, 'NOT_FOUND', 'مستند یافت نشد.');
     }
     const filePath = path.join(storageDirectory, `${document.id}.bin`);
     res.setHeader('Cache-Control', 'private, no-store');
@@ -252,36 +255,34 @@ export function createRoleDocumentsRouter(): express.Router {
     res.type(document.mimeType);
     return res.download(filePath, document.fileName, (error) => {
       if (error && !res.headersSent) {
-        console.error('Role document download failed.', error);
-        res.status(500).json({ message: 'دریافت مستند انجام نشد.' });
+        sendInternalError(res, error, 'دریافت مستند انجام نشد.', 'ROLE_DOC_DOWNLOAD');
       }
     });
   });
 
   router.delete('/:id', async (req, res) => {
     if (!isSameOriginRequest(req)) {
-      return res.status(403).json({ message: 'مبدأ درخواست معتبر نیست.' });
+      return sendError(res, 403, 'FORBIDDEN', 'مبدأ درخواست معتبر نیست.');
     }
     const phone = getOtpVerifiedPhone(req);
     if (!phone) {
-      return res.status(401).json({ message: 'نشست ورود پیامکی معتبر نیست یا منقضی شده است.' });
+      return sendError(res, 401, 'AUTH_REQUIRED', 'نشست ورود پیامکی معتبر نیست یا منقضی شده است.');
     }
     const id = String(req.params.id || '');
     if (!DOCUMENT_ID_PATTERN.test(id)) {
-      return res.status(404).json({ message: 'مستند یافت نشد.' });
+      return sendError(res, 404, 'NOT_FOUND', 'مستند یافت نشد.');
     }
     const document = db.getRoleDocument(id);
     if (!document || document.ownerPhone !== phone) {
-      return res.status(404).json({ message: 'مستند یافت نشد.' });
+      return sendError(res, 404, 'NOT_FOUND', 'مستند یافت نشد.');
     }
     try {
       await removeFileIfPresent(path.join(storageDirectory, `${id}.bin`));
     } catch (error) {
-      console.error('Role document could not be removed from storage.', error);
-      return res.status(500).json({ message: 'حذف مستند از فضای امن انجام نشد.' });
+      return sendInternalError(res, error, 'حذف مستند از فضای امن انجام نشد.', 'ROLE_DOC_DELETE');
     }
     if (!db.deleteRoleDocument(id, phone)) {
-      return res.status(404).json({ message: 'مستند یافت نشد.' });
+      return sendError(res, 404, 'NOT_FOUND', 'مستند یافت نشد.');
     }
     return res.json({ ok: true });
   });
@@ -290,7 +291,7 @@ export function createRoleDocumentsRouter(): express.Router {
     const errorType =
       error instanceof Error ? (error as Error & { type?: string }).type : undefined;
     if (errorType === 'entity.too.large') {
-      return res.status(413).json({ message: 'اندازهٔ هر فایل حداکثر ۱۰ مگابایت است.' });
+      return sendError(res, 413, 'VALIDATION_ERROR', 'اندازهٔ هر فایل حداکثر ۱۰ مگابایت است.');
     }
     return next(error);
   });

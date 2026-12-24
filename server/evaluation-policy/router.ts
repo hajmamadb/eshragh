@@ -1,6 +1,9 @@
 import { Router, Request, Response } from 'express';
-import { getCoreDatabase } from '../database/core';
+import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
 import { openDatabase } from '../database/unified';
+import { requireAccess } from '../auth/access-matrix';
+import { sendError, sendInternalError } from '../http/response';
+import { isJsonObject } from '../http/validation';
 import { runExpiryReminderScan } from './expiry-dispatcher';
 import type {
   AminPaymentRecord,
@@ -14,9 +17,25 @@ import type {
   UserEntityRole,
 } from '../../src/types/evaluation-policy';
 
-export function createEvaluationPolicyRouter(): Router {
+export function createEvaluationPolicyRouter(
+  db: EshraghCoreDatabase = getCoreDatabase()
+): Router {
   const router = Router();
-  const db = getCoreDatabase();
+  const requireAdmin = requireAccess('admin', () => db);
+
+  // Protect all administrative evaluation & policy routes via central access matrix
+  router.use('/config', requireAdmin);
+  router.use('/amin-summary', requireAdmin);
+  router.use('/amin-payment', requireAdmin);
+  router.use('/expiry-settings', requireAdmin);
+  router.use('/expiry-reminders', requireAdmin);
+  router.use('/renewal-submissions', requireAdmin);
+  router.post('/distributor-evaluations', requireAdmin);
+  router.put('/peer-review-config', requireAdmin);
+  router.put('/ui-content', requireAdmin);
+  router.put('/entity-roles', requireAdmin);
+  router.delete('/entity-roles/:phone', requireAdmin);
+  router.put('/role-matrix', requireAdmin);
 
   // GET /api/evaluation-policy/config — returns both live Super Admin configs
   router.get('/config', (_req: Request, res: Response) => {
@@ -25,17 +44,18 @@ export function createEvaluationPolicyRouter(): Router {
       const distributorPolicy = db.getDistributorEvalConfig();
       res.json({ ok: true, aminPolicy, distributorPolicy });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در خواندن تنظیمات ارزیابی',
-      });
+      sendInternalError(res, error, 'خطا در خواندن تنظیمات ارزیابی', 'EVAL_POLICY');
     }
   });
 
   // PUT /api/evaluation-policy/config/amin — Super Admin updates Amin 1405 policy
   router.put('/config/amin', (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as {
+      if (!isJsonObject(req.body)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'بدنه درخواست تنظیمات امین باید JSON معتبر باشد.');
+        return;
+      }
+      const body = req.body as {
         config?: Partial<EvaluationPolicyConfig>;
         updatedBy?: string;
       };
@@ -44,17 +64,18 @@ export function createEvaluationPolicyRouter(): Router {
       const saved = db.saveEvaluationPolicyConfig(payload, updatedBy);
       res.json({ ok: true, aminPolicy: saved });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات سند امین ۱۴۰۵',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات سند امین ۱۴۰۵');
     }
   });
 
   // PUT /api/evaluation-policy/config/distributor — Super Admin updates Distributor policy
   router.put('/config/distributor', (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as {
+      if (!isJsonObject(req.body)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'بدنه درخواست تنظیمات توزیع‌گری باید JSON معتبر باشد.');
+        return;
+      }
+      const body = req.body as {
         config?: Partial<DistributorEvalConfig>;
         updatedBy?: string;
       };
@@ -63,10 +84,7 @@ export function createEvaluationPolicyRouter(): Router {
       const saved = db.saveDistributorEvalConfig(payload, updatedBy);
       res.json({ ok: true, distributorPolicy: saved });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات ارزیابی توزیع‌گری',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات ارزیابی توزیع‌گری');
     }
   });
 
@@ -77,10 +95,7 @@ export function createEvaluationPolicyRouter(): Router {
       const result = db.resetEvaluationPoliciesToDefaults(updatedBy);
       res.json({ ok: true, ...result });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در بازنشانی تنظیمات ارزیابی',
-      });
+      sendInternalError(res, error, 'خطا در بازنشانی تنظیمات ارزیابی', 'EVAL_POLICY_API');
     }
   });
 
@@ -120,10 +135,7 @@ export function createEvaluationPolicyRouter(): Router {
       );
       res.json({ ok: true, items, total: items.length });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در دریافت لیست ارزیابی‌های محیط',
-      });
+      sendInternalError(res, error, 'خطا در دریافت لیست ارزیابی‌های محیط', 'EVAL_POLICY_API');
     }
   });
 
@@ -132,19 +144,13 @@ export function createEvaluationPolicyRouter(): Router {
     try {
       const input = req.body as DistributorEvaluationInput;
       if (!input || !input.userId || !input.environmentId || !input.environmentTitle) {
-        res.status(400).json({
-          ok: false,
-          error: 'شناسه کاربر، شناسه محیط و عنوان محیط الزامی است.',
-        });
+        sendError(res, 400, 'VALIDATION_ERROR', 'شناسه کاربر، شناسه محیط و عنوان محیط الزامی است.');
         return;
       }
       const record = db.createDistributorEvaluation(input);
       res.status(201).json({ ok: true, item: record });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ثبت ارزیابی محیط توزیع‌گری',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ثبت ارزیابی محیط توزیع‌گری');
     }
   });
 
@@ -155,10 +161,7 @@ export function createEvaluationPolicyRouter(): Router {
       const summary = db.computeAmin1405Summary(userId);
       res.json({ ok: true, ...summary });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در محاسبه گزارش امین ۱۴۰۵',
-      });
+      sendInternalError(res, error, 'خطا در محاسبه گزارش امین ۱۴۰۵', 'EVAL_POLICY_API');
     }
   });
 
@@ -167,16 +170,13 @@ export function createEvaluationPolicyRouter(): Router {
     try {
       const payload = req.body as Partial<AminPaymentRecord> & { userId?: string };
       if (!payload?.userId) {
-        res.status(400).json({ ok: false, error: 'شناسه کاربر الزامی است.' });
+        sendError(res, 400, 'VALIDATION_ERROR', 'شناسه کاربر الزامی است.');
         return;
       }
       const saved = db.upsertAminPayment({ ...payload, userId: payload.userId });
       res.json({ ok: true, item: saved });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ثبت وضعیت پرداخت امین',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ثبت وضعیت پرداخت امین');
     }
   });
 
@@ -185,10 +185,7 @@ export function createEvaluationPolicyRouter(): Router {
     try {
       res.json({ ok: true, settings: db.getExpiryNotificationSettings() });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در خواندن تنظیمات اطلاع‌رسانی انقضا',
-      });
+      sendInternalError(res, error, 'خطا در خواندن تنظیمات اطلاع‌رسانی انقضا', 'EVAL_POLICY_API');
     }
   });
 
@@ -203,10 +200,7 @@ export function createEvaluationPolicyRouter(): Router {
       const saved = db.saveExpiryNotificationSettings(payload, String(body.updatedBy || 'سوپرادمین'));
       res.json({ ok: true, settings: saved });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات اطلاع‌رسانی انقضا',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات اطلاع‌رسانی انقضا');
     }
   });
 
@@ -217,10 +211,7 @@ export function createEvaluationPolicyRouter(): Router {
       const summary = await runExpiryReminderScan({ forceItemId });
       res.json({ ok: true, ...summary });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در اجرای ارسال یادآوری‌های انقضا',
-      });
+      sendInternalError(res, error, 'خطا در اجرای ارسال یادآوری‌های انقضا', 'EVAL_POLICY_API');
     }
   });
 
@@ -231,10 +222,7 @@ export function createEvaluationPolicyRouter(): Router {
       const items = db.listRenewalSubmissions(reviewStatus);
       res.json({ ok: true, items, total: items.length });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در دریافت درخواست‌های تمدید',
-      });
+      sendInternalError(res, error, 'خطا در دریافت درخواست‌های تمدید', 'EVAL_POLICY_API');
     }
   });
 
@@ -249,7 +237,7 @@ export function createEvaluationPolicyRouter(): Router {
         reviewerName?: string;
       };
       if (!id || (body.decision !== 'approved' && body.decision !== 'rejected')) {
-        res.status(400).json({ ok: false, error: 'تصمیم معتبر (تأیید یا رد) الزامی است.' });
+        sendError(res, 400, 'VALIDATION_ERROR', 'تصمیم معتبر (تأیید یا رد) الزامی است.');
         return;
       }
       const result = db.reviewRenewalSubmission(id, {
@@ -260,10 +248,7 @@ export function createEvaluationPolicyRouter(): Router {
       });
       res.json({ ok: true, ...result });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در بررسی درخواست تمدید',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در بررسی درخواست تمدید');
     }
   });
 
@@ -272,10 +257,7 @@ export function createEvaluationPolicyRouter(): Router {
     try {
       res.json({ ok: true, config: db.getPeerReviewSystemConfig() });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در خواندن تنظیمات ضرایب ارزیابان',
-      });
+      sendInternalError(res, error, 'خطا در خواندن تنظیمات ضرایب ارزیابان', 'EVAL_POLICY_API');
     }
   });
 
@@ -290,10 +272,7 @@ export function createEvaluationPolicyRouter(): Router {
       const saved = db.savePeerReviewSystemConfig(payload, String(body.updatedBy || 'سوپرادمین'));
       res.json({ ok: true, config: saved });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات ضرایب ارزیابان',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات ضرایب ارزیابان');
     }
   });
 
@@ -302,10 +281,7 @@ export function createEvaluationPolicyRouter(): Router {
     try {
       res.json({ ok: true, content: db.getUiContentConfig() });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در خواندن متون و تنظیمات رابط کاربری',
-      });
+      sendInternalError(res, error, 'خطا در خواندن متون و تنظیمات رابط کاربری', 'EVAL_POLICY_API');
     }
   });
 
@@ -320,10 +296,7 @@ export function createEvaluationPolicyRouter(): Router {
       const saved = db.saveUiContentConfig(payload, String(body.updatedBy || 'دولوپر'));
       res.json({ ok: true, content: saved });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ذخیره متون رابط کاربری',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ذخیره متون رابط کاربری');
     }
   });
 
@@ -332,10 +305,7 @@ export function createEvaluationPolicyRouter(): Router {
     try {
       res.json({ ok: true, items: db.listUserEntityRoles() });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در دریافت موجودیت‌های کاربری',
-      });
+      sendInternalError(res, error, 'خطا در دریافت موجودیت‌های کاربری', 'EVAL_POLICY_API');
     }
   });
 
@@ -350,7 +320,7 @@ export function createEvaluationPolicyRouter(): Router {
         updatedBy?: string;
       };
       if (!body.phone || !body.entityRole) {
-        res.status(400).json({ ok: false, error: 'شماره موبایل و نوع موجودیت کاربری الزامی است.' });
+        sendError(res, 400, 'VALIDATION_ERROR', 'شماره موبایل و نوع موجودیت کاربری الزامی است.');
         return;
       }
       const item = db.upsertUserEntityRole({
@@ -362,10 +332,7 @@ export function createEvaluationPolicyRouter(): Router {
       });
       res.json({ ok: true, item });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ثبت موجودیت کاربری',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ثبت موجودیت کاربری');
     }
   });
 
@@ -376,10 +343,7 @@ export function createEvaluationPolicyRouter(): Router {
       const ok = db.deleteUserEntityRole(phone);
       res.json({ ok });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در حذف نقش موجودیت کاربری',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در حذف نقش موجودیت کاربری');
     }
   });
 
@@ -388,10 +352,7 @@ export function createEvaluationPolicyRouter(): Router {
     try {
       res.json({ ok: true, matrix: db.getRoleManagementMatrix() });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در خواندن ماتریس مجوزهای نقش‌ها',
-      });
+      sendInternalError(res, error, 'خطا در خواندن ماتریس مجوزهای نقش‌ها', 'EVAL_POLICY_API');
     }
   });
 
@@ -406,10 +367,7 @@ export function createEvaluationPolicyRouter(): Router {
       const saved = db.saveRoleManagementMatrix(payload, String(body.updatedBy || 'توسعه‌دهنده'));
       res.json({ ok: true, matrix: saved });
     } catch (error) {
-      res.status(400).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در ذخیره ماتریس مجوزهای نقش‌ها',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ذخیره ماتریس مجوزهای نقش‌ها');
     }
   });
 
@@ -462,10 +420,7 @@ export function createEvaluationPolicyRouter(): Router {
         verifiersCount,
       });
     } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : 'خطا در محاسبه نوبت صف بررسی و احراز',
-      });
+      sendInternalError(res, error, 'خطا در محاسبه نوبت صف بررسی و احراز', 'EVAL_POLICY_API');
     }
   });
 

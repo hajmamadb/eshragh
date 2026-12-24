@@ -1,27 +1,30 @@
 import express from 'express';
-import { isAuthorizedForServiceSettings } from '../admin/settings-auth';
+import { requireAccess } from '../auth/access-matrix';
+import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
+import { sendError, sendInternalError } from '../http/response';
+import { isJsonObject } from '../http/validation';
 import { getTsmsPublicSettings, updateTsmsSettings } from './tsms';
 
-export function createTsmsAdminRouter(): express.Router {
+export function createTsmsAdminRouter(
+  db: EshraghCoreDatabase = getCoreDatabase()
+): express.Router {
   const router = express.Router();
-  router.use((req, res, next) => {
-    if (!isAuthorizedForServiceSettings(req)) {
-      res.status(401).json({ message: 'توکن مدیریت TSMS معتبر نیست یا روی سرور تنظیم نشده است.' });
-      return;
-    }
-    next();
-  });
+  router.use(requireAccess('service_settings_admin', () => db));
 
-  router.get('/', (_req, res) => res.json(getTsmsPublicSettings()));
+  router.get('/', (_req, res) => res.json({ ok: true, ...getTsmsPublicSettings() }));
 
   router.put('/', (req, res) => {
-    const { username, password, sender, otpMessageTemplate } = req.body || {};
+    if (!isJsonObject(req.body)) {
+      sendError(res, 400, 'VALIDATION_ERROR', 'بدنه درخواست باید JSON معتبر باشد.');
+      return;
+    }
+    const { username, password, sender, otpMessageTemplate } = req.body;
     if (
       (username !== undefined && (typeof username !== 'string' || username.length > 120)) ||
       (password !== undefined && (typeof password !== 'string' || password.length > 240)) ||
       (sender !== undefined && (typeof sender !== 'string' || sender.length > 40))
     ) {
-      res.status(400).json({ message: 'مقادیر تنظیمات TSMS معتبر نیستند.' });
+      sendError(res, 400, 'VALIDATION_ERROR', 'مقادیر تنظیمات TSMS معتبر نیستند.');
       return;
     }
     if (
@@ -30,15 +33,18 @@ export function createTsmsAdminRouter(): express.Router {
         otpMessageTemplate.length > 500 ||
         (otpMessageTemplate.trim() !== '' && !/\{otp\}/i.test(otpMessageTemplate)))
     ) {
-      res.status(400).json({
-        message: 'متن پیام کد ورود باید حداکثر ۵۰۰ نویسه و شامل عبارت {otp} باشد.',
-      });
+      sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'متن پیام کد ورود باید حداکثر ۵۰۰ نویسه و شامل عبارت {otp} باشد.'
+      );
       return;
     }
     try {
-      res.json(updateTsmsSettings({ username, password, sender, otpMessageTemplate }));
-    } catch {
-      res.status(500).json({ message: 'ذخیره تنظیمات TSMS انجام نشد.' });
+      res.json({ ok: true, ...updateTsmsSettings({ username, password, sender, otpMessageTemplate }) });
+    } catch (err) {
+      sendInternalError(res, err, 'ذخیره تنظیمات TSMS انجام نشد.', 'TSMS_ADMIN');
     }
   });
 

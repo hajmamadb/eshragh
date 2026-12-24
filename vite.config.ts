@@ -4,29 +4,20 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(({ command, mode }) => {
-  let appVersion = fs
-    .readFileSync(path.resolve(__dirname, 'APP_VERSION'), 'utf8')
+const ROOT_DIR = import.meta.dirname;
+
+export default defineConfig(({ mode }) => {
+  const appVersion = fs
+    .readFileSync(path.resolve(ROOT_DIR, 'APP_VERSION'), 'utf8')
     .trim();
   if (!/^mb_\d{3}\.\d{2}\.\d+$/.test(appVersion)) {
     throw new Error('APP_VERSION must use the mb_000.00.0 format.');
-  }
-  if (command === 'build') {
-    const match = /^mb_(\d{3})\.(\d{2})\.(\d+)$/.exec(appVersion);
-    if (match) {
-      appVersion = `mb_${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
-      fs.writeFileSync(
-        path.resolve(__dirname, 'APP_VERSION'),
-        `${appVersion}\n`,
-        'utf8'
-      );
-      console.log(`APP_VERSION: ${appVersion}`);
-    }
   }
   const buildId =
     process.env.GITHUB_SHA ||
     process.env.BUILD_ID ||
     (mode === 'production' ? Date.now().toString(36) : 'development');
+  let outputDirectory = path.resolve(ROOT_DIR, 'dist');
 
   return {
     define: {
@@ -42,6 +33,9 @@ export default defineConfig(({ command, mode }) => {
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
+        configResolved(config) {
+          outputDirectory = path.resolve(config.root, config.build.outDir);
+        },
         generateBundle() {
           this.emitFile({
             type: 'asset',
@@ -53,8 +47,8 @@ export default defineConfig(({ command, mode }) => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = outputDirectory;
+          const srcAssets = path.resolve(ROOT_DIR, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -64,7 +58,27 @@ export default defineConfig(({ command, mode }) => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(ROOT_DIR, '.'),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-motion-icons',
+                test: /node_modules[\\/](motion|framer-motion|lucide-react)[\\/]/,
+                priority: 20,
+              },
+            ],
+          },
+        },
       },
     },
     server: {

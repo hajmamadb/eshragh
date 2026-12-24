@@ -4,26 +4,30 @@ import {
   FeedbackReportPriority,
   FeedbackReportStatus,
 } from '../../src/types/feedback';
-import { getCoreDatabase } from '../database/core';
+import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
+import { requireAccess } from '../auth/access-matrix';
+import { sendError, sendInternalError } from '../http/response';
+import { isJsonObject } from '../http/validation';
 
-export function createFeedbackRouter(): express.Router {
+export function createFeedbackRouter(
+  db: EshraghCoreDatabase = getCoreDatabase()
+): express.Router {
   const router = express.Router();
-  const db = getCoreDatabase();
+  const requireAdmin = requireAccess('admin', () => db);
 
-  router.get('/overview', (_req, res) => {
+  router.get('/overview', requireAdmin, (_req, res) => {
     try {
       res.json({
+        ok: true,
         overview: db.getUnifiedDatabaseOverview(),
         pagesRegistry: db.listPagesRegistry(),
       });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'خطا در خواندن وضعیت دیتابیس.',
-      });
+      sendInternalError(res, err, 'خطا در خواندن وضعیت دیتابیس.', 'FEEDBACK_OVERVIEW');
     }
   });
 
-  router.get('/', (req, res) => {
+  router.get('/', requireAdmin, (req, res) => {
     try {
       const { type, status, pageKey, q } = req.query as {
         type?: string;
@@ -33,96 +37,97 @@ export function createFeedbackRouter(): express.Router {
       };
       const result = db.listFeedbackReports({ type, status, pageKey, q });
       res.json({
+        ok: true,
         reports: result.reports,
         stats: result.stats,
         pagesRegistry: db.listPagesRegistry(),
       });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'خطا در دریافت لیست گزارش‌ها.',
-      });
+      sendInternalError(res, err, 'خطا در دریافت لیست گزارش‌ها.', 'FEEDBACK_LIST');
     }
   });
 
   router.post('/', (req, res) => {
     try {
-      const payload = (req.body || {}) as FeedbackCreatePayload;
+      if (!isJsonObject(req.body) || typeof req.body.description !== 'string') {
+        sendError(res, 400, 'VALIDATION_ERROR', 'متن توضیح گزارش الزامی است.');
+        return;
+      }
+      const payload = req.body as unknown as FeedbackCreatePayload;
       const created = db.createFeedbackReport({
         ...payload,
         userAgent: payload.userAgent || req.get('user-agent') || '',
       });
       res.status(201).json({
+        ok: true,
         report: created,
       });
     } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'خطا در ثبت گزارش در دیتابیس.',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ثبت گزارش در دیتابیس.');
     }
   });
 
   router.post('/sync-user', (req, res) => {
     try {
-      const body = (req.body || {}) as {
+      if (!isJsonObject(req.body)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'بدنه درخواست معتبر نیست.');
+        return;
+      }
+      const body = req.body as {
         userId?: string;
-        phone?: string;
-        fullName?: string;
-        role?: string;
-        province?: string;
-        shahkarVerified?: boolean;
         profile?: Record<string, unknown>;
-        activity?: Record<string, unknown>;
       };
       if (!body.userId) {
-        res.status(400).json({ error: 'userId الزامی است.' });
+        sendError(res, 400, 'VALIDATION_ERROR', 'شناسه کاربر (userId) الزامی است.');
         return;
       }
       const profile = body.profile;
-      if (!profile || profile.id !== body.userId) return res.status(400).json({ error: 'پروفایل معتبر لازم است.' });
+      if (!profile || profile.id !== body.userId) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'پروفایل معتبر لازم است.');
+        return;
+      }
       db.upsertRegisteredUsers([{ profile }]);
       res.json({ ok: true });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'خطا در همگام‌سازی اطلاعات کاربر.',
-      });
+      sendInternalError(res, err, 'خطا در همگام‌سازی اطلاعات کاربر.', 'FEEDBACK_SYNC_USER');
     }
   });
 
-  router.get('/:id/screenshot', (req, res) => {
+  router.get('/:id/screenshot', requireAdmin, (req, res) => {
     try {
       const file = db.getScreenshotFileForReport(req.params.id);
       if (!file) {
-        res.status(404).json({ error: 'اسکرین‌شات برای این گزارش یافت نشد.' });
+        sendError(res, 404, 'NOT_FOUND', 'اسکرین‌شات برای این گزارش یافت نشد.');
         return;
       }
       res.setHeader('Content-Type', file.mimeType);
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', 'private, no-store');
       res.sendFile(file.filePath);
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'خطا در بارگذاری تصویر گزارش.',
-      });
+      sendInternalError(res, err, 'خطا در بارگذاری تصویر گزارش.', 'FEEDBACK_SCREENSHOT');
     }
   });
 
-  router.get('/:id', (req, res) => {
+  router.get('/:id', requireAdmin, (req, res) => {
     try {
       const detail = db.getFeedbackReportById(req.params.id);
       if (!detail) {
-        res.status(404).json({ error: 'گزارش مورد نظر یافت نشد.' });
+        sendError(res, 404, 'NOT_FOUND', 'گزارش مورد نظر یافت نشد.');
         return;
       }
-      res.json({ report: detail });
+      res.json({ ok: true, report: detail });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'خطا در خواندن جزئیات گزارش.',
-      });
+      sendInternalError(res, err, 'خطا در خواندن جزئیات گزارش.', 'FEEDBACK_DETAIL');
     }
   });
 
-  router.patch('/:id', (req, res) => {
+  router.patch('/:id', requireAdmin, (req, res) => {
     try {
-      const body = (req.body || {}) as {
+      if (!isJsonObject(req.body)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'بدنه درخواست بروزرسانی گزارش معتبر نیست.');
+        return;
+      }
+      const body = req.body as {
         status?: FeedbackReportStatus;
         priority?: FeedbackReportPriority;
         adminNote?: string;
@@ -130,29 +135,25 @@ export function createFeedbackRouter(): express.Router {
       };
       const updated = db.updateFeedbackReport(req.params.id, body);
       if (!updated) {
-        res.status(404).json({ error: 'گزارش مورد نظر یافت نشد.' });
+        sendError(res, 404, 'NOT_FOUND', 'گزارش مورد نظر یافت نشد.');
         return;
       }
-      res.json({ report: updated });
+      res.json({ ok: true, report: updated });
     } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'خطا در بروزرسانی وضعیت گزارش.',
-      });
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در بروزرسانی وضعیت گزارش.');
     }
   });
 
-  router.delete('/:id', (req, res) => {
+  router.delete('/:id', requireAdmin, (req, res) => {
     try {
       const ok = db.deleteFeedbackReport(req.params.id);
       if (!ok) {
-        res.status(404).json({ error: 'گزارش مورد نظر یافت نشد.' });
+        sendError(res, 404, 'NOT_FOUND', 'گزارش مورد نظر یافت نشد.');
         return;
       }
-      res.json({ deleted: true });
+      res.json({ ok: true, deleted: true });
     } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'خطا در حذف گزارش.',
-      });
+      sendInternalError(res, err, 'خطا در حذف گزارش.', 'FEEDBACK_DELETE');
     }
   });
 

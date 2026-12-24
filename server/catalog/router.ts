@@ -1,9 +1,12 @@
 import express from 'express';
-import { getCoreDatabase } from '../database/core';
+import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
+import { sendError, sendInternalError } from '../http/response';
+import { isJsonObject } from '../http/validation';
 
-export function createCatalogRouter(): express.Router {
+export function createCatalogRouter(
+  db: EshraghCoreDatabase = getCoreDatabase()
+): express.Router {
   const router = express.Router();
-  const db = getCoreDatabase();
 
   // Bootstrap ALL reference catalogs + live DB groups in one call
   router.get('/bootstrap', (_req, res) => {
@@ -16,12 +19,12 @@ export function createCatalogRouter(): express.Router {
         syncedAt: new Date().toISOString(),
       });
     } catch (error) {
-      res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در بارگذاری کاتالوگ‌های مرجع از دیتابیس.',
-      });
+      sendInternalError(
+        res,
+        error,
+        'خطا در بارگذاری کاتالوگ‌های مرجع از دیتابیس.',
+        'CATALOG_BOOTSTRAP'
+      );
     }
   });
 
@@ -30,26 +33,25 @@ export function createCatalogRouter(): express.Router {
     try {
       const item = db.getReferenceCatalog(req.params.key);
       if (!item) {
-        return res.status(404).json({ error: 'کاتالوگ مرجع مورد نظر یافت نشد.' });
+        return sendError(res, 404, 'NOT_FOUND', 'کاتالوگ مرجع مورد نظر یافت نشد.');
       }
       return res.json(item);
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در خواندن کاتالوگ.',
-      });
+      return sendInternalError(res, error, 'خطا در خواندن کاتالوگ.', 'CATALOG_READ');
     }
   });
 
   // Update reference catalog in SQLite
   router.put('/reference/:key', (req, res) => {
     try {
-      const body = (req.body || {}) as { titleFa?: string; items?: unknown };
+      if (!isJsonObject(req.body)) {
+        return sendError(res, 400, 'VALIDATION_ERROR', 'بدنه درخواست کاتالوگ معتبر نیست.');
+      }
+      const body = req.body as { titleFa?: string; items?: unknown };
       db.upsertReferenceCatalog(req.params.key, body.titleFa || '', body.items ?? []);
       return res.json({ ok: true, key: req.params.key });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در ذخیره کاتالوگ.',
-      });
+      return sendInternalError(res, error, 'خطا در ذخیره کاتالوگ.', 'CATALOG_UPDATE');
     }
   });
 
@@ -59,9 +61,12 @@ export function createCatalogRouter(): express.Router {
       const groups = db.listGroupsFromDb();
       return res.json({ groups });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در خواندن فهرست گروه‌ها از دیتابیس.',
-      });
+      return sendInternalError(
+        res,
+        error,
+        'خطا در خواندن فهرست گروه‌ها از دیتابیس.',
+        'CATALOG_GROUPS_LIST'
+      );
     }
   });
 
@@ -70,50 +75,62 @@ export function createCatalogRouter(): express.Router {
     try {
       const name = decodeURIComponent(req.params.name || '').trim();
       if (!name) {
-        return res.status(400).json({ error: 'نام گروه مشخص نشده است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'نام گروه مشخص نشده است.');
       }
       const group = db.ensureAndGetGroupByName(name);
       return res.json({ group });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در بازیابی پروفایل گروه از دیتابیس.',
-      });
+      return sendInternalError(
+        res,
+        error,
+        'خطا در بازیابی پروفایل گروه از دیتابیس.',
+        'CATALOG_GROUP_GET'
+      );
     }
   });
 
   // Ensure/create a group in SQLite
   router.post('/groups', (req, res) => {
     try {
-      const body = (req.body || {}) as { name?: string };
+      const body = (isJsonObject(req.body) ? req.body : {}) as { name?: string };
       const name = String(body.name || '').trim();
       if (!name) {
-        return res.status(400).json({ error: 'نام گروه الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'نام گروه الزامی است.');
       }
       const group = db.ensureAndGetGroupByName(name);
       return res.status(201).json({ group });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در ثبت گروه جدید در دیتابیس.',
-      });
+      return sendInternalError(
+        res,
+        error,
+        'خطا در ثبت گروه جدید در دیتابیس.',
+        'CATALOG_GROUP_CREATE'
+      );
     }
   });
 
   // Save group header/avatar media directly into SQLite groups_registry
   router.put('/groups/:id/media', (req, res) => {
     try {
-      const body = (req.body || {}) as {
+      if (!isJsonObject(req.body)) {
+        return sendError(res, 400, 'VALIDATION_ERROR', 'بدنه درخواست تصویر گروه معتبر نیست.');
+      }
+      const body = req.body as {
         headerDataUrl?: string | null;
         avatarDataUrl?: string | null;
       };
       const ok = db.updateGroupMedia(req.params.id, body);
       if (!ok) {
-        return res.status(404).json({ error: 'گروه مورد نظر در دیتابیس یافت نشد.' });
+        return sendError(res, 404, 'NOT_FOUND', 'گروه مورد نظر در دیتابیس یافت نشد.');
       }
       return res.json({ ok: true });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در ذخیره تصویر گروه در دیتابیس.',
-      });
+      return sendInternalError(
+        res,
+        error,
+        'خطا در ذخیره تصویر گروه در دیتابیس.',
+        'CATALOG_GROUP_MEDIA'
+      );
     }
   });
 

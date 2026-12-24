@@ -1,5 +1,15 @@
 import { Router, Request, Response } from 'express';
 import { getSmartDossierRepository } from './database';
+import { requireAccess } from '../auth/access-matrix';
+import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
+import { sendError, sendInternalError } from '../http/response';
+import {
+  readEnum,
+  readOptionalString,
+  readRequiredString,
+  requireJsonObject,
+  ValidationError,
+} from '../http/validation';
 import {
   buildAiSmartSkillOutput,
   getRoleReportTemplate,
@@ -13,54 +23,53 @@ import type {
   SmartWeightedIndicatorScores,
 } from '../../src/types/smart-dossier';
 
-export function createSmartDossierRouter(): Router {
+export function createSmartDossierRouter(
+  db: EshraghCoreDatabase = getCoreDatabase()
+): Router {
   const router = Router();
   const repo = getSmartDossierRepository();
+  const requireUser = requireAccess('authenticated_user', () => db);
+  const requireAdmin = requireAccess('admin', () => db);
 
   // GET /api/smart-dossier/policy
   router.get('/policy', (_req: Request, res: Response) => {
     try {
       res.json({ ok: true, policy: repo.getPolicy() });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در دریافت تنظیمات پرونده هوشمند',
-      });
+      sendInternalError(res, err, 'خطا در دریافت تنظیمات پرونده هوشمند', 'SMART_DOSSIER');
     }
   });
 
   // PUT /api/smart-dossier/policy
-  router.put('/policy', (req: Request, res: Response) => {
+  router.put('/policy', requireAdmin, (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as {
-        policy?: Partial<SmartDossierPolicyConfig>;
-        updatedBy?: string;
-        changeReason?: string;
-      };
+      const body = requireJsonObject(req.body, 'تنظیمات پرونده هوشمند');
       const saved = repo.savePolicy(
-        body.policy ?? (req.body as Partial<SmartDossierPolicyConfig>),
-        String(body.updatedBy || 'سوپرادمین'),
-        body.changeReason
+        (body.policy ?? body) as Partial<SmartDossierPolicyConfig>,
+        readOptionalString(body, 'updatedBy') || 'سوپرادمین',
+        readOptionalString(body, 'changeReason')
       );
       res.json({ ok: true, policy: saved });
     } catch (err) {
-      res.status(400).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در ذخیره تنظیمات پرونده هوشمند',
-      });
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ذخیره تنظیمات پرونده هوشمند');
     }
   });
 
   // POST /api/smart-dossier/policy/reset
-  router.post('/policy/reset', (req: Request, res: Response) => {
+  router.post('/policy/reset', requireAdmin, (req: Request, res: Response) => {
     try {
-      const saved = repo.resetPolicy(String(req.body?.updatedBy || 'سوپرادمین'));
+      const updatedBy =
+        req.body && typeof req.body === 'object' && typeof req.body.updatedBy === 'string'
+          ? req.body.updatedBy
+          : 'سوپرادمین';
+      const saved = repo.resetPolicy(updatedBy);
       res.json({ ok: true, policy: saved });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در بازنشانی تنظیمات پرونده هوشمند',
-      });
+      sendInternalError(res, err, 'خطا در بازنشانی تنظیمات پرونده هوشمند', 'SMART_DOSSIER');
     }
   });
 
@@ -73,73 +82,68 @@ export function createSmartDossierRouter(): Router {
       });
       res.json({ ok: true, entries, total: entries.length });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در خواندن کاتالوگ ۳۰۱ مهارت',
-      });
+      sendInternalError(res, err, 'خطا در خواندن کاتالوگ ۳۰۱ مهارت', 'SMART_DOSSIER_CATALOG');
     }
   });
 
   // POST /api/smart-dossier/catalog
-  router.post('/catalog', (req: Request, res: Response) => {
+  router.post('/catalog', requireAdmin, (req: Request, res: Response) => {
     try {
-      const created = repo.createCatalogEntry((req.body || {}) as Partial<SmartSkillCatalogEntry>);
+      const body = requireJsonObject(req.body, 'مهارت کاتالوگ');
+      const created = repo.createCatalogEntry(body as Partial<SmartSkillCatalogEntry>);
       res.status(201).json({ ok: true, entry: created });
     } catch (err) {
-      res.status(400).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در افزودن مهارت جدید به کاتالوگ',
-      });
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در افزودن مهارت جدید به کاتالوگ');
     }
   });
 
   // PATCH /api/smart-dossier/catalog/:id
-  router.patch('/catalog/:id', (req: Request, res: Response) => {
+  router.patch('/catalog/:id', requireAdmin, (req: Request, res: Response) => {
     try {
+      const body = requireJsonObject(req.body, 'ویرایش مهارت کاتالوگ');
       const updated = repo.updateCatalogEntry(
         req.params.id,
-        (req.body || {}) as Partial<SmartSkillCatalogEntry>
+        body as Partial<SmartSkillCatalogEntry>
       );
       if (!updated) {
-        res.status(404).json({ ok: false, error: 'مهارت مورد نظر در کاتالوگ یافت نشد.' });
+        sendError(res, 404, 'NOT_FOUND', 'مهارت مورد نظر در کاتالوگ یافت نشد.');
         return;
       }
       res.json({ ok: true, entry: updated });
     } catch (err) {
-      res.status(400).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در ویرایش مهارت کاتالوگ',
-      });
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ویرایش مهارت کاتالوگ');
     }
   });
 
   // DELETE /api/smart-dossier/catalog/:id
-  router.delete('/catalog/:id', (req: Request, res: Response) => {
+  router.delete('/catalog/:id', requireAdmin, (req: Request, res: Response) => {
     try {
       const deleted = repo.deleteCatalogEntry(req.params.id);
       if (!deleted) {
-        res.status(404).json({ ok: false, error: 'مهارت مورد نظر یافت نشد.' });
+        sendError(res, 404, 'NOT_FOUND', 'مهارت مورد نظر یافت نشد.');
         return;
       }
       res.json({ ok: true, deleted: true });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در حذف مهارت',
-      });
+      sendInternalError(res, err, 'خطا در حذف مهارت', 'SMART_DOSSIER');
     }
   });
 
   // POST /api/smart-dossier/catalog/reset
-  router.post('/catalog/reset', (_req: Request, res: Response) => {
+  router.post('/catalog/reset', requireAdmin, (_req: Request, res: Response) => {
     try {
       const entries = repo.seedCatalogFromJson();
       res.json({ ok: true, entries, total: entries.length });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در بازنشانی کاتالوگ ۳۰۱ مهارت',
-      });
+      sendInternalError(res, err, 'خطا در بازنشانی کاتالوگ ۳۰۱ مهارت', 'SMART_DOSSIER');
     }
   });
 
@@ -149,7 +153,7 @@ export function createSmartDossierRouter(): Router {
       const { text, useAi } = (req.body || {}) as { text?: string; useAi?: boolean };
       const cleanText = String(text || '').trim();
       if (!cleanText) {
-        res.status(400).json({ ok: false, error: 'متن شرح فعالیت الزامی است.' });
+        sendError(res, 400, 'VALIDATION_ERROR', 'متن شرح فعالیت الزامی است.');
         return;
       }
 
@@ -244,15 +248,12 @@ export function createSmartDossierRouter(): Router {
         generalEvidenceRules: policy.generalEvidenceRules,
       });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در تشخیص هوشمند نقش و مهارت',
-      });
+      sendInternalError(res, err, 'خطا در تشخیص هوشمند نقش و مهارت', 'SMART_DOSSIER_CLASSIFY');
     }
   });
 
   // GET /api/smart-dossier/cases
-  router.get('/cases', (req: Request, res: Response) => {
+  router.get('/cases', requireUser, (req: Request, res: Response) => {
     try {
       const items = repo.listCases({
         userPhone: req.query.userPhone ? String(req.query.userPhone) : undefined,
@@ -262,126 +263,111 @@ export function createSmartDossierRouter(): Router {
       });
       res.json({ ok: true, items, total: items.length });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در دریافت پرونده‌های هوشمند',
-      });
+      sendInternalError(res, err, 'خطا در دریافت پرونده‌های هوشمند', 'SMART_DOSSIER');
     }
   });
 
   // POST /api/smart-dossier/cases
-  router.post('/cases', (req: Request, res: Response) => {
+  router.post('/cases', requireUser, (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as {
-        activityCardId?: string;
-        userId?: string;
-        userPhone?: string;
-        userFullName?: string;
-        skillId?: string;
-        role?: string;
-        domain?: string;
-        specialty?: string;
-        tendency?: string;
-        userLabel?: string;
-        aiConfidence?: number;
-        aiEvidence?: string[];
-        userConfirmed?: boolean;
-        userConfirmationNote?: string;
-        isPeriodicRenewal?: boolean;
-      };
-      if (!body.skillId || !body.role) {
-        res.status(400).json({ ok: false, error: 'شناسه مهارت (skillId) و نقش (role) الزامی است.' });
-        return;
-      }
+      const body = requireJsonObject(req.body, 'پرونده هوشمند مهارت');
+      const skillId = readRequiredString(body, 'skillId', { label: 'شناسه مهارت' });
+      const role = readRequiredString(body, 'role', { label: 'نقش' });
       const created = repo.createCase({
-        ...body,
-        skillId: body.skillId,
-        role: body.role,
+        activityCardId: readOptionalString(body, 'activityCardId'),
+        userId: readOptionalString(body, 'userId'),
+        userPhone: readOptionalString(body, 'userPhone'),
+        userFullName: readOptionalString(body, 'userFullName'),
+        skillId,
+        role,
+        domain: readOptionalString(body, 'domain'),
+        specialty: readOptionalString(body, 'specialty'),
+        tendency: readOptionalString(body, 'tendency'),
+        userLabel: readOptionalString(body, 'userLabel'),
+        aiConfidence: typeof body.aiConfidence === 'number' ? body.aiConfidence : 0,
+        aiEvidence: Array.isArray(body.aiEvidence) ? body.aiEvidence.map(String) : [],
+        userConfirmed: Boolean(body.userConfirmed),
+        userConfirmationNote: readOptionalString(body, 'userConfirmationNote'),
+        isPeriodicRenewal: Boolean(body.isPeriodicRenewal),
       });
       res.status(201).json({ ok: true, item: created });
     } catch (err) {
-      res.status(400).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در ثبت پرونده هوشمند مهارت',
-      });
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ثبت پرونده هوشمند مهارت');
     }
   });
 
   // PATCH /api/smart-dossier/cases/:id/initial-verify
-  router.patch('/cases/:id/initial-verify', (req: Request, res: Response) => {
+  router.patch('/cases/:id/initial-verify', requireAdmin, (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as {
-        status?: InitialVerificationStatus;
-        missingDocumentsNote?: string;
-        verifierName?: string;
-        correctedSkillId?: string;
-        correctionNote?: string;
-        inputText?: string;
-      };
-      if (!body.status) {
-        res.status(400).json({ ok: false, error: 'وضعیت احراز اولیه الزامی است.' });
-        return;
-      }
+      const body = requireJsonObject(req.body, 'احراز اولیه پرونده');
+      const status = readEnum<InitialVerificationStatus>(
+        body,
+        'status',
+        ['pending', 'approved', 'rejected', 'referred', 'needs_revision'] as const,
+        { required: true, label: 'وضعیت احراز اولیه' }
+      )!;
       const updated = repo.updateInitialVerification(req.params.id, {
-        status: body.status,
-        missingDocumentsNote: body.missingDocumentsNote,
-        verifierName: String(body.verifierName || 'کارشناس احراز'),
-        correctedSkillId: body.correctedSkillId,
-        correctionNote: body.correctionNote,
-        inputText: body.inputText,
+        status,
+        missingDocumentsNote: readOptionalString(body, 'missingDocumentsNote'),
+        verifierName: readOptionalString(body, 'verifierName') || 'کارشناس احراز',
+        correctedSkillId: readOptionalString(body, 'correctedSkillId'),
+        correctionNote: readOptionalString(body, 'correctionNote'),
+        inputText: readOptionalString(body, 'inputText'),
       });
       if (!updated) {
-        res.status(404).json({ ok: false, error: 'پرونده مورد نظر یافت نشد.' });
+        sendError(res, 404, 'NOT_FOUND', 'پرونده مورد نظر یافت نشد.');
         return;
       }
       res.json({ ok: true, item: updated });
     } catch (err) {
-      res.status(400).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در ثبت وضعیت احراز اولیه',
-      });
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ثبت وضعیت احراز اولیه');
     }
   });
 
   // PATCH /api/smart-dossier/cases/:id/evaluate
-  router.patch('/cases/:id/evaluate', (req: Request, res: Response) => {
+  router.patch('/cases/:id/evaluate', requireAdmin, (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as {
-        scores?: SmartWeightedIndicatorScores;
-        evaluatorName?: string;
-        evaluatorNote?: string;
+      const body = requireJsonObject(req.body, 'ارزیابی عملکرد پرونده');
+      const rawScores = requireJsonObject(body.scores, 'امتیاز چهار شاخص ارزیابی');
+      const scores: SmartWeightedIndicatorScores = {
+        content: Number(rawScores.content ?? 0),
+        medium: Number(rawScores.medium ?? 0),
+        quality: Number(rawScores.quality ?? 0),
+        impact: Number(rawScores.impact ?? 0),
       };
-      if (!body.scores) {
-        res.status(400).json({ ok: false, error: 'امتیاز چهار شاخص ارزیابی الزامی است.' });
-        return;
-      }
       const updated = repo.evaluateCase(req.params.id, {
-        scores: body.scores,
-        evaluatorName: String(body.evaluatorName || 'کارشناس ارزیابی'),
-        evaluatorNote: body.evaluatorNote,
+        scores,
+        evaluatorName: readOptionalString(body, 'evaluatorName') || 'کارشناس ارزیابی',
+        evaluatorNote: readOptionalString(body, 'evaluatorNote'),
       });
       if (!updated) {
-        res.status(404).json({ ok: false, error: 'پرونده مورد نظر یافت نشد.' });
+        sendError(res, 404, 'NOT_FOUND', 'پرونده مورد نظر یافت نشد.');
         return;
       }
       res.json({ ok: true, item: updated });
     } catch (err) {
-      res.status(400).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در ثبت ارزیابی وزن‌دار پرونده',
-      });
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ثبت ارزیابی وزن‌دار پرونده');
     }
   });
 
   // GET /api/smart-dossier/feedback
-  router.get('/feedback', (_req: Request, res: Response) => {
+  router.get('/feedback', requireAdmin, (_req: Request, res: Response) => {
     try {
       res.json({ ok: true, items: repo.listAiFeedback() });
     } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'خطا در دریافت بازخوردهای بهبود مدل',
-      });
+      sendInternalError(res, err, 'خطا در دریافت بازخوردهای بهبود مدل', 'SMART_DOSSIER');
     }
   });
 

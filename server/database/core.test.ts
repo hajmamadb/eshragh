@@ -23,6 +23,22 @@ test('system announcements keep read state separate per user', () => {
   assert.equal(db.markSystemAnnouncementRead('missing-announcement', 'user-one'), false);
 });
 
+test('account writes reject stale revisions', () => {
+  const db = new EshraghCoreDatabase(':memory:');
+  const first = db.upsertAccountState('phone_09123456789', {
+    userId: 'user-1',
+    phone: '09123456789',
+    profile: { id: 'user-1', phone: '09123456789', firstName: 'اول' },
+  });
+  assert.throws(
+    () => db.upsertAccountState('phone_09123456789', {
+      expectedUpdatedAt: new Date(Date.parse(first.updatedAt) - 1000).toISOString(),
+      profile: { id: 'user-1', phone: '09123456789', firstName: 'دوم' },
+    }),
+    /نسخه اطلاعات حساب تغییر کرده است/
+  );
+});
+
 test('system announcements send full text to linked chats only when Bale delivery is enabled', () => {
   const db = new EshraghCoreDatabase(':memory:');
   for (const [phone, chatId] of [
@@ -202,4 +218,54 @@ test('public explore feed excludes saved role-skill verification conversations',
   >;
   assert.equal('verificationHistory' in publicVerdict[0], false);
   assert.equal(publicVerdict[0].name, 'سناریونویسی');
+});
+
+test('public explore feed and profiles exclude archivedAt cards while retaining them in account state history', () => {
+  const db = new EshraghCoreDatabase(':memory:');
+  db.upsertAccountState(
+    'phone_09123456789',
+    {
+      userId: 'user-archive-test',
+      phone: '09123456789',
+      profile: {
+        id: 'user-archive-test',
+        firstName: 'آرشیو',
+        lastName: 'تست',
+      },
+      activity: {
+        profileCards: [
+          {
+            id: 'card-active-1',
+            title: 'فعالیت فعال عمومی',
+            updatedAt: new Date().toISOString(),
+          },
+          {
+            id: 'card-archived-1',
+            title: 'فعالیت آرشیوشده',
+            archivedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    },
+    '09123456789'
+  );
+
+  const feed = db.listPublicExploreFeed();
+  assert.equal(feed.length, 1);
+  assert.deepEqual(
+    feed[0].profileCards.map((card) => card.id),
+    ['card-active-1']
+  );
+
+  const profiles = db.listPublicExploreProfiles();
+  assert.equal(profiles.length, 1);
+  assert.equal(profiles[0].activitiesCount, 1);
+
+  const stored = db.getAccountState('phone_09123456789');
+  const storedCards = (stored?.activity?.profileCards || []) as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    storedCards.map((card) => card.id).sort(),
+    ['card-active-1', 'card-archived-1']
+  );
 });

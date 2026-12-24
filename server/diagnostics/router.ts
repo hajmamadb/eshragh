@@ -8,6 +8,7 @@ import {
   recordDiagnostic,
 } from './logger';
 import { isDiagnosticEvent } from '../../src/types/diagnostics';
+import { sendError, sendInternalError } from '../http/response';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -125,11 +126,11 @@ export function createDiagnosticsRouter(): express.Router {
   const router = express.Router();
   router.post('/', (req, res) => {
     if (!isDiagnosticsEnabled()) {
-      res.status(404).json({ ok: false });
+      sendError(res, 404, 'NOT_FOUND', 'سرویس ثبت رخداد عیب‌یابی غیرفعال است.');
       return;
     }
     if (isRateLimited(req.ip || 'unknown')) {
-      res.status(429).json({ ok: false });
+      sendError(res, 429, 'RATE_LIMITED', 'تعداد درخواست‌های ثبت رخداد بیش از حد مجاز است.');
       return;
     }
 
@@ -139,7 +140,7 @@ export function createDiagnosticsRouter(): express.Router {
       !isDiagnosticEvent(body.event) ||
       body.event.startsWith('server.')
     ) {
-      res.status(400).json({ ok: false });
+      sendError(res, 400, 'VALIDATION_ERROR', 'ساختار رخداد عیب‌یابی معتبر نیست.');
       return;
     }
 
@@ -159,11 +160,7 @@ export function createDiagnosticsRouter(): express.Router {
     try {
       recordDiagnostic(record);
     } catch (error) {
-      console.error(
-        'Failed to persist diagnostic event:',
-        error instanceof Error ? error.name : 'UnknownError'
-      );
-      res.status(500).json({ ok: false });
+      sendInternalError(res, error, 'خطا در ثبت رخداد عیب‌یابی.', 'DIAGNOSTICS');
       return;
     }
 

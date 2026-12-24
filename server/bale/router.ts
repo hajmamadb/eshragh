@@ -9,6 +9,7 @@ import {
 import { getBaleSettingsRepository } from './settings';
 import { approveBaleLogin } from '../sms/tsms';
 import { reportServerDiagnostic } from '../diagnostics/logger';
+import { createTraceId, sanitizeForLog, sendError } from '../http/response';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -159,11 +160,11 @@ export function createBaleRouter(database = getCoreDatabase()) {
   router.post('/webhook/:secret', async (req: Request, res: Response) => {
     const configuredSecret = getBaleSettingsRepository().get().webhookSecret;
     if (!/^[A-Za-z0-9_-]{32,}$/.test(configuredSecret)) {
-      res.status(503).json({ ok: false });
+      sendError(res, 503, 'SERVICE_UNAVAILABLE', 'وب‌هوک بله پیکربندی نشده است.');
       return;
     }
     if (!isValidWebhookSecret(req.params.secret)) {
-      res.status(401).json({ ok: false });
+      sendError(res, 401, 'AUTH_REQUIRED', 'کلید وب‌هوک بله معتبر نیست.');
       return;
     }
 
@@ -171,11 +172,15 @@ export function createBaleRouter(database = getCoreDatabase()) {
       await handleUpdate(req.body, database);
       res.json({ ok: true });
     } catch (error) {
+      const traceId = createTraceId();
       console.error(
-        'Bale webhook processing failed:',
-        error instanceof Error ? error.message : 'Unknown error'
+        `[BALE_WEBHOOK] traceId=${traceId} error=${sanitizeForLog(
+          error instanceof Error ? error.message : 'Unknown error'
+        )}`
       );
-      res.status(502).json({ ok: false });
+      sendError(res, 502, 'BAD_GATEWAY', 'پردازش پیام وب‌هوک بله با خطا مواجه شد.', {
+        traceId,
+      });
     }
   });
 

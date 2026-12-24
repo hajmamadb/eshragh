@@ -6,6 +6,7 @@ import {
 } from '../auth-sessions';
 import { getCoreDatabase } from '../database/core';
 import type { EshraghCoreDatabase } from '../database/core';
+import { sendError, sendInternalError } from '../http/response';
 
 const PASSWORD_LOGIN_LIMIT = 8;
 const PASSWORD_LOGIN_WINDOW_MS = 15 * 60_000;
@@ -34,7 +35,7 @@ export function createPasswordSessionRouter(
   router.post('/password-session', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!isSameOriginRequest(req)) {
-      return res.status(403).json({ ok: false, message: 'درخواست ورود معتبر نیست.' });
+      return sendError(res, 403, 'FORBIDDEN', 'درخواست ورود معتبر نیست.');
     }
 
     const phone = normalizePhone(toEnglishDigits(String(req.body?.phone || '')));
@@ -44,7 +45,7 @@ export function createPasswordSessionRouter(
     const password =
       typeof req.body?.password === 'string' ? req.body.password : '';
     if (!/^09\d{9}$/.test(phone) || !password || password.length > 128 || identifierValue.length > 32) {
-      return res.status(401).json({ ok: false, message: 'شماره یا گذرواژه درست نیست.' });
+      return sendError(res, 401, 'AUTH_REQUIRED', 'شماره یا گذرواژه درست نیست.');
     }
 
     const remoteAddress = req.ip || req.socket.remoteAddress || 'unknown';
@@ -61,24 +62,30 @@ export function createPasswordSessionRouter(
     }
     const attempt = failedAttempts.get(rateLimitKey);
     if (attempt && attempt.count >= PASSWORD_LOGIN_LIMIT) {
-      return res.status(429).json({
-        ok: false,
-        message: 'تعداد تلاش‌های ورود بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.',
-      });
+      return sendError(
+        res,
+        429,
+        'RATE_LIMITED',
+        'تعداد تلاش‌های ورود بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.'
+      );
     }
 
-    const verifiedPhone = db.verifyPasswordLogin(phone, identifierValue, password);
-    if (!verifiedPhone) {
-      failedAttempts.set(rateLimitKey, {
-        count: (attempt?.count || 0) + 1,
-        resetAt: attempt?.resetAt || now + PASSWORD_LOGIN_WINDOW_MS,
-      });
-      return res.status(401).json({ ok: false, message: 'شماره یا گذرواژه درست نیست.' });
-    }
+    try {
+      const verifiedPhone = db.verifyPasswordLogin(phone, identifierValue, password);
+      if (!verifiedPhone) {
+        failedAttempts.set(rateLimitKey, {
+          count: (attempt?.count || 0) + 1,
+          resetAt: attempt?.resetAt || now + PASSWORD_LOGIN_WINDOW_MS,
+        });
+        return sendError(res, 401, 'AUTH_REQUIRED', 'شماره یا گذرواژه درست نیست.');
+      }
 
-    failedAttempts.delete(rateLimitKey);
-    issuePasswordVerifiedSession(res, verifiedPhone, db);
-    return res.json({ ok: true });
+      failedAttempts.delete(rateLimitKey);
+      issuePasswordVerifiedSession(res, verifiedPhone, db);
+      return res.json({ ok: true });
+    } catch (err) {
+      return sendInternalError(res, err, 'خطا در بررسی ورود با گذرواژه.', 'AUTH_PASSWORD_SESSION');
+    }
   });
 
   return router;

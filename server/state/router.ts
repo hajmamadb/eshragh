@@ -6,11 +6,24 @@ import {
   getCoreDatabase,
 } from '../database/core';
 import { getAuthenticatedAppPhone } from '../auth-sessions';
+import { requireAccess, requireAccountOwnership } from '../auth/access-matrix';
+import { sendError, sendInternalError } from '../http/response';
+import { isJsonObject } from '../http/validation';
 
 const ALLOWED_GLOBAL_KEYS = new Set<string>(['custom_role_bank']);
 
 export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): express.Router {
   const router = express.Router();
+
+  const requireAppSession = requireAccess('authenticated_user', () => db);
+  const requireSystemAdmin = requireAccess('admin', () => db);
+  const requireOwnerOrAdmin = requireAccountOwnership(() => db);
+
+  router.use('/global', requireAppSession);
+  router.use('/global/admin-reviews', requireSystemAdmin);
+  router.use('/global/kv', requireSystemAdmin);
+  router.use('/account', requireAppSession);
+  router.use('/admin', requireSystemAdmin);
 
   // Global state hydration: registered users directory, admin reviews, skill evaluations, custom role bank
   router.get('/global', (_req, res) => {
@@ -27,12 +40,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         syncedAt: new Date().toISOString(),
       });
     } catch (error) {
-      res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در دریافت داده‌های سراسری از دیتابیس.',
-      });
+      sendInternalError(res, error, 'خطا در دریافت داده‌های سراسری از دیتابیس.', 'STATE_API');
     }
   });
 
@@ -43,17 +51,12 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         users?: Array<{ profile: Record<string, unknown>; passwordMock?: string }>;
       };
       if (!Array.isArray(body.users)) {
-        return res.status(400).json({ error: 'فهرست کاربران نامعتبر است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'فهرست کاربران نامعتبر است.');
       }
       const savedCount = db.upsertRegisteredUsers(body.users);
       return res.json({ ok: true, savedCount });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در ذخیره فهرست کاربران در دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در ذخیره فهرست کاربران در دیتابیس.', 'STATE_API');
     }
   });
 
@@ -65,17 +68,12 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         actor?: string;
       };
       if (!body.store || typeof body.store !== 'object') {
-        return res.status(400).json({ error: 'داده‌های بررسی مدیریت نامعتبر است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'داده‌های بررسی مدیریت نامعتبر است.');
       }
       const savedCount = db.saveAdminReviews(body.store, body.actor);
       return res.json({ ok: true, savedCount });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در ذخیره وضعیت‌های احراز مدیریت در دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در ذخیره وضعیت‌های احراز مدیریت در دیتابیس.', 'STATE_API');
     }
   });
 
@@ -84,55 +82,49 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
     try {
       const key = String(req.params.key || '').trim();
       if (!ALLOWED_GLOBAL_KEYS.has(key)) {
-        return res.status(400).json({ error: 'کلید تنظیمات مجاز نیست.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'کلید تنظیمات مجاز نیست.');
       }
       const body = (req.body || {}) as { value?: unknown };
       db.setGlobalStateKey(key, body.value ?? null);
       return res.json({ ok: true, key });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در ذخیره تنظیمات سراسری در دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در ذخیره تنظیمات سراسری در دیتابیس.', 'STATE_API');
     }
   });
 
-  // Full account hydration across devices/browsers
-  router.get('/account/:scopeKey', (req, res) => {
+  // Full account hydration across devices/browsers (strict ownership or authorized admin)
+  router.get('/account/:scopeKey', requireOwnerOrAdmin, (req, res) => {
     try {
       const scopeKey = String(req.params.scopeKey || '').trim();
-      if (!scopeKey || scopeKey === 'guest') {
-        return res.json({ found: false, state: null });
-      }
-      const phone = typeof req.query.phone === 'string' ? req.query.phone : undefined;
-      const identifierValue =
-        typeof req.query.identifier === 'string' ? req.query.identifier : undefined;
-      const state = db.getAccountState(scopeKey, { phone, identifierValue });
+      const state = db.getAccountState(scopeKey);
       const verifiedPhone = getAuthenticatedAppPhone(req, db);
       if (state && verifiedPhone) {
         db.ensureRecentConfirmedRoleNotifications(scopeKey, verifiedPhone);
       }
-      return res.json({ found: Boolean(state), state });
-    } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در دریافت اطلاعات حساب کاربری از دیتابیس.',
+      return res.json({
+        ok: true,
+        found: Boolean(state),
+        accountRevision: state?.accountRevision ?? null,
+        state,
       });
+    } catch (error) {
+      return sendInternalError(
+        res,
+        error,
+        'خطا در دریافت اطلاعات حساب کاربری از دیتابیس.',
+        'STATE_ACCOUNT_GET'
+      );
     }
   });
 
-  // Partial write-through persistence for any user/operational domain
-  router.patch('/account/:scopeKey', (req, res) => {
+  // Partial write-through persistence for any user/operational domain (strict ownership + atomic revision)
+  router.patch('/account/:scopeKey', requireOwnerOrAdmin, (req, res) => {
     try {
       const scopeKey = String(req.params.scopeKey || '').trim();
-      if (!scopeKey || scopeKey === 'guest') {
-        return res.status(400).json({ error: 'شناسه حساب کاربری معتبر نیست.' });
+      if (!isJsonObject(req.body)) {
+        return sendError(res, 400, 'VALIDATION_ERROR', 'بدنه درخواست بروزرسانی حساب باید JSON معتبر باشد.');
       }
-      const patch = (req.body || {}) as AccountStatePatch;
+      const patch = req.body as AccountStatePatch;
       const updated = db.upsertAccountState(
         scopeKey,
         patch,
@@ -141,18 +133,24 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       return res.json({
         ok: true,
         accountScopeKey: updated.accountScopeKey,
+        accountRevision: updated.accountRevision,
         updatedAt: updated.updatedAt,
       });
     } catch (error) {
       if (error instanceof AccountConflict || (error instanceof Error && error.message.includes('UNIQUE constraint failed'))) {
-        return res.status(409).json({ error: 'اطلاعات هویتی با حساب دیگری تداخل دارد.' });
+        return sendError(
+          res,
+          409,
+          'ACCOUNT_VERSION_CONFLICT',
+          'نسخه اطلاعات حساب روی سرور تغییر کرده است؛ لطفاً همگام‌سازی مجدد انجام شود.'
+        );
       }
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در ذخیره اطلاعات کاربری و کارکردی در دیتابیس.',
-      });
+      return sendInternalError(
+        res,
+        error,
+        'خطا در ذخیره اطلاعات کاربری و کارکردی در دیتابیس.',
+        'STATE_ACCOUNT_PATCH'
+      );
     }
   });
 
@@ -165,12 +163,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در دریافت پرونده کاربران از دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در دریافت پرونده کاربران از دیتابیس.', 'STATE_API');
     }
   });
 
@@ -183,12 +176,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در دریافت لیست کاربران از دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در دریافت لیست کاربران از دیتابیس.', 'STATE_API');
     }
   });
 
@@ -201,12 +189,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در دریافت سطح‌بندی مهارت‌ها از دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در دریافت سطح‌بندی مهارت‌ها از دیتابیس.', 'STATE_API');
     }
   });
 
@@ -227,7 +210,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         evaluatedBy?: string;
       };
       if (!itemId || !body.grade) {
-        return res.status(400).json({ error: 'شناسه مهارت و سطح ارزیابی الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'شناسه مهارت و سطح ارزیابی الزامی است.');
       }
       const evaluation = db.upsertSkillEvaluation(itemId, {
         ...body,
@@ -235,12 +218,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       });
       return res.json({ ok: true, evaluation });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در ذخیره ارزیابی و سطح‌بندی مهارت در دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در ذخیره ارزیابی و سطح‌بندی مهارت در دیتابیس.', 'STATE_API');
     }
   });
 
@@ -250,15 +228,12 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       const itemId = decodeURIComponent(req.params.itemId || '').trim();
       const body = (req.body || {}) as { triggeredBy?: string };
       if (!itemId) {
-        return res.status(400).json({ error: 'شناسه مهارت الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'شناسه مهارت الزامی است.');
       }
       const result = db.sendPreExpiryReminder(itemId, body.triggeredBy || 'مدیر سیستم');
       return res.json({ ok: true, ...result });
     } catch (error) {
-      return res.status(400).json({
-        error:
-          error instanceof Error ? error.message : 'خطا در ارسال یادآوری استمرار فعالیت.',
-      });
+      return sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ارسال یادآوری استمرار فعالیت.');
     }
   });
 
@@ -288,10 +263,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       });
       return res.json({ ok: true, ...result });
     } catch (error) {
-      return res.status(400).json({
-        error:
-          error instanceof Error ? error.message : 'خطا در ثبت پاسخ وضعیت فعالیت.',
-      });
+      return sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ثبت پاسخ وضعیت فعالیت.');
     }
   });
 
@@ -305,10 +277,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       const notifications = db.listRenewalNotifications({ userId, phone, itemId, limit });
       return res.json({ notifications, generatedAt: new Date().toISOString() });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error ? error.message : 'خطا در دریافت اعلان‌های اعتبار فعالیت.',
-      });
+      return sendInternalError(res, error, 'خطا در دریافت اعلان‌های اعتبار فعالیت.', 'STATE_API');
     }
   });
 
@@ -318,9 +287,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       const ok = db.dismissRenewalNotification(id);
       return res.json({ ok });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در بستن اعلان.',
-      });
+      return sendInternalError(res, error, 'خطا در بستن اعلان.', 'STATE_API');
     }
   });
 
@@ -329,14 +296,12 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       const id = decodeURIComponent(req.params.id || '').trim();
       const phone = getAuthenticatedAppPhone(req, db);
       if (!phone) {
-        return res.status(401).json({ error: 'برای ثبت خواندن اعلان، دوباره وارد شوید.' });
+        return sendError(res, 401, 'AUTH_REQUIRED', 'برای ثبت خواندن اعلان، دوباره وارد شوید.');
       }
       const ok = db.markRenewalNotificationRead(id, phone);
       return res.json({ ok });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'ثبت خواندن اعلان انجام نشد.',
-      });
+      return sendInternalError(res, error, 'ثبت خواندن اعلان انجام نشد.', 'STATE_API');
     }
   });
 
@@ -345,20 +310,15 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
     try {
       const scopeKey = decodeURIComponent(req.params.scopeKey || '').trim();
       if (!scopeKey) {
-        return res.status(400).json({ error: 'شناسه کاربر نامعتبر است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'شناسه کاربر نامعتبر است.');
       }
       const deleted = db.deleteUserAccountByScope(scopeKey);
       if (!deleted) {
-        return res.status(404).json({ error: 'کاربر مورد نظر در دیتابیس یافت نشد.' });
+        return sendError(res, 404, 'NOT_FOUND', 'کاربر مورد نظر در دیتابیس یافت نشد.');
       }
       return res.json({ ok: true, scopeKey });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در حذف حساب کاربری از دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در حذف حساب کاربری از دیتابیس.', 'STATE_API');
     }
   });
 
@@ -367,9 +327,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
     try {
       return res.json({ adminReviews: db.getAdminReviews(), generatedAt: new Date().toISOString() });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در دریافت وضعیت احراز از دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در دریافت وضعیت احراز از دیتابیس.', 'STATE_API');
     }
   });
 
@@ -398,12 +356,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در دریافت فید اکسپلور از دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در دریافت فید اکسپلور از دیتابیس.', 'STATE_API');
     }
   });
 
@@ -421,12 +374,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
-      return res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در دریافت ارزیابی‌های کاربران از دیتابیس.',
-      });
+      return sendInternalError(res, error, 'خطا در دریافت ارزیابی‌های کاربران از دیتابیس.', 'STATE_API');
     }
   });
 
@@ -460,16 +408,16 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         body.targetType !== 'activity' &&
         body.targetType !== 'user'
       ) {
-        return res.status(400).json({ error: 'نوع آیتم ارزیابی (محصول، محیط، فعالیت یا فرد) معتبر نیست.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'نوع آیتم ارزیابی (محصول، محیط، فعالیت یا فرد) معتبر نیست.');
       }
       if (!body.targetId || !body.targetTitle) {
-        return res.status(400).json({ error: 'شناسه و عنوان آیتم ارزیابی الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'شناسه و عنوان آیتم ارزیابی الزامی است.');
       }
       if (!body.evaluatorScopeKey || !body.evaluatorName) {
-        return res.status(400).json({ error: 'مشخصات ارزیاب برای ثبت ارزیابی الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'مشخصات ارزیاب برای ثبت ارزیابی الزامی است.');
       }
       if (!body.scores || typeof body.scores !== 'object') {
-        return res.status(400).json({ error: 'امتیاز مولفه‌های چهارگانه الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'امتیاز مولفه‌های چهارگانه الزامی است.');
       }
 
       const evaluation = db.upsertExplorePeerEvaluation({
@@ -501,12 +449,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         evaluationsForTarget: allGrouped[targetKey] || [evaluation],
       });
     } catch (error) {
-      return res.status(400).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'خطا در ثبت ارزیابی در دیتابیس.',
-      });
+      return sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ثبت ارزیابی در دیتابیس.');
     }
   });
 
@@ -521,7 +464,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         body?: string;
       };
       if (!reviewId || !body.authorScopeKey || !body.authorName || !body.body?.trim()) {
-        return res.status(400).json({ error: 'مشخصات نویسنده و متن دیدگاه الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'مشخصات نویسنده و متن دیدگاه الزامی است.');
       }
       const result = db.addPeerReviewComment(reviewId, {
         authorScopeKey: String(body.authorScopeKey),
@@ -531,9 +474,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       });
       return res.json({ ok: true, ...result });
     } catch (error) {
-      return res.status(400).json({
-        error: error instanceof Error ? error.message : 'خطا در ثبت دیدگاه روی نقد.',
-      });
+      return sendError(res, 400, 'VALIDATION_ERROR', error instanceof Error ? error.message : 'خطا در ثبت دیدگاه روی نقد.');
     }
   });
 
@@ -550,7 +491,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         reason?: string;
       };
       if (!reviewId || !body.actorScopeKey || !body.actorName) {
-        return res.status(400).json({ error: 'مشخصات ارزیاب یا کارشناس برای وتو الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'مشخصات ارزیاب یا کارشناس برای وتو الزامی است.');
       }
       const resVeto = db.vetoPeerEvaluation(reviewId, {
         vetoed: body.vetoed !== false,
@@ -567,9 +508,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         evaluationsForTarget: allGrouped[resVeto.targetKey] || [],
       });
     } catch (error) {
-      return res.status(403).json({
-        error: error instanceof Error ? error.message : 'خطا در اجرای وتو.',
-      });
+      return sendError(res, 403, 'FORBIDDEN', error instanceof Error ? error.message : 'خطا در اجرای وتو.');
     }
   });
 
@@ -586,7 +525,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         note?: string;
       };
       if (!reviewId || !body.auditorScopeKey || !body.auditorName || !body.verdict) {
-        return res.status(400).json({ error: 'مشخصات کارشناس رسمی و نتیجه بررسی الزامی است.' });
+        return sendError(res, 400, 'VALIDATION_ERROR', 'مشخصات کارشناس رسمی و نتیجه بررسی الزامی است.');
       }
       const result = db.auditPeerEvaluation(reviewId, {
         auditorScopeKey: String(body.auditorScopeKey),
@@ -604,9 +543,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         evaluationsForTarget: allGrouped[result.targetKey] || [],
       });
     } catch (error) {
-      return res.status(403).json({
-        error: error instanceof Error ? error.message : 'خطا در ثبت ارزیابیِ ارزیابی.',
-      });
+      return sendError(res, 403, 'FORBIDDEN', error instanceof Error ? error.message : 'خطا در ثبت ارزیابیِ ارزیابی.');
     }
   });
 
@@ -620,9 +557,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       const config = db.getPeerReviewSystemConfig();
       return res.json({ ok: true, standing, config });
     } catch (error) {
-      return res.status(500).json({
-        error: error instanceof Error ? error.message : 'خطا در دریافت وضعیت ارزیابی کاربر.',
-      });
+      return sendInternalError(res, error, 'خطا در دریافت وضعیت ارزیابی کاربر.', 'STATE_API');
     }
   });
 

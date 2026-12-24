@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
 import { DeveloperInlineTextEditor } from './components/developer/DeveloperInlineTextEditor';
@@ -16,17 +16,9 @@ import {
   MobileAppShell,
   MobileNavTab,
 } from './components/navigation/MobileAppShell';
-import { ActivityRegistrationPage } from './features/activity-registration/ActivityRegistrationPage';
-import { RoleQaPage } from './features/activity-registration/RoleQaPage';
-import { AdminDashboardPage } from './features/admin/AdminDashboardPage';
 import { AuthPage } from './features/authentication/AuthPage';
 import { InitialProfileCompletionPage } from './features/authentication/InitialProfileCompletionPage';
 import { PasswordSetupPage } from './features/authentication/PasswordSetupPage';
-import { UserDashboardPage } from './features/dashboard/UserDashboardPage';
-import { DirectMessagesPage } from './features/direct/DirectMessagesPage';
-import { ExplorePage } from './features/explore/ExplorePage';
-import { GroupProfilePage } from './features/groups/GroupProfilePage';
-import { MyPage } from './features/my-page/MyPage';
 import {
   AdminSectionKey,
   AppPageKey,
@@ -75,10 +67,20 @@ import { reportDiagnosticEvent } from './lib/diagnostics';
 import {
   hydrateAccountStateFromDb,
   hydrateGlobalStateFromDb,
+  hasPendingDatabaseSync,
   initDatabaseStateSync,
 } from './services/state-sync.service';
 import { ActivityRecord, QuickActivityDraft } from './types/activity';
 import { AuthSession, UserProfile } from './types/user';
+
+const AdminDashboardPage = lazy(() => import('./features/admin/AdminDashboardPage').then(m => ({ default: m.AdminDashboardPage })));
+const ActivityRegistrationPage = lazy(() => import('./features/activity-registration/ActivityRegistrationPage').then(m => ({ default: m.ActivityRegistrationPage })));
+const RoleQaPage = lazy(() => import('./features/activity-registration/RoleQaPage').then(m => ({ default: m.RoleQaPage })));
+const UserDashboardPage = lazy(() => import('./features/dashboard/UserDashboardPage').then(m => ({ default: m.UserDashboardPage })));
+const DirectMessagesPage = lazy(() => import('./features/direct/DirectMessagesPage').then(m => ({ default: m.DirectMessagesPage })));
+const ExplorePage = lazy(() => import('./features/explore/ExplorePage').then(m => ({ default: m.ExplorePage })));
+const GroupProfilePage = lazy(() => import('./features/groups/GroupProfilePage').then(m => ({ default: m.GroupProfilePage })));
+const MyPage = lazy(() => import('./features/my-page/MyPage').then(m => ({ default: m.MyPage })));
 
 // Initialize automatic write-through persistence to server SQLite immediately
 initDatabaseStateSync();
@@ -152,6 +154,13 @@ function hasRegisteredActivity(activity: ActivityRecord): boolean {
 }
 
 export default function App() {
+  const [syncPending, setSyncPending] = useState(hasPendingDatabaseSync);
+  useEffect(() => {
+    const update = () => setSyncPending(hasPendingDatabaseSync());
+    window.addEventListener('eshragh:sync-status', update);
+    update();
+    return () => window.removeEventListener('eshragh:sync-status', update);
+  }, []);
   const [session, setSession] = useState<AuthSession>(() => getAuthSession());
   const accountScopeKey = getAccountScopeKey(session.user);
 
@@ -513,6 +522,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     if (nextSession.user) {
+      void hydrateGlobalStateFromDb();
       void hydrateAccountFromServerDb(nextSession.user, nextScopeKey);
       void syncLiveUserToGamification(nextSession.user, nextActivity).then(() => {
         if (nextSession.user) {
@@ -800,7 +810,13 @@ export default function App() {
   const currentPageMeta = getPageMetaForContext(currentPage, adminSection);
 
   return (
+    <Suspense fallback={<div dir="rtl" role="status" className="p-6">در حال بارگذاری…</div>}>
     <div data-eshragh-page={currentPageMeta.pageKey}>
+      {syncPending && (
+        <div dir="rtl" role="status" className="fixed top-2 start-2 z-[210] rounded-lg bg-amber-100 px-3 py-1 text-xs text-amber-950 shadow">
+          تغییرات در انتظار ثبت در سرور
+        </div>
+      )}
       {currentPage === 'admin' ? (
         <AdminDashboardPage
           currentUser={session.user}
@@ -1011,5 +1027,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </Suspense>
   );
 }

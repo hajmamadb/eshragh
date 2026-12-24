@@ -468,14 +468,19 @@ export const MyPage: React.FC<MyPageProps> = ({
     }
   }, [activity.profileCards, skillEvaluations]);
 
+  const activeProfileCards = useMemo(
+    () => activity.profileCards.filter((card) => !card.archivedAt),
+    [activity.profileCards]
+  );
+
   const resolvedRoleSkills = useMemo(() => {
     const reviewStore = syncedVerification.reviewStore;
     return resolveUserRoleSkills(
-      activity.profileCards.map((card) => ({ card })),
+      activeProfileCards.map((card) => ({ card })),
       catalogEntries,
       reviewStore
     );
-  }, [activity.profileCards, catalogEntries, syncedVerification.reviewStore]);
+  }, [activeProfileCards, catalogEntries, syncedVerification.reviewStore]);
 
   const [activeSheet, setActiveSheet] = useState<null | 'dm' | 'synergy' | 'report'>(null);
 
@@ -547,7 +552,7 @@ export const MyPage: React.FC<MyPageProps> = ({
       verified: boolean;
     }> = [];
 
-    for (const card of activity.profileCards) {
+    for (const card of activeProfileCards) {
       const cardHasVerifiedEnv = card.environments.some(
         (e) => e.verificationStatus === 'verified'
       );
@@ -578,7 +583,7 @@ export const MyPage: React.FC<MyPageProps> = ({
       verifiedEnvsCount: envLinks.filter((e) => e.verified).length,
       unverifiedEnvsCount: envLinks.filter((e) => !e.verified).length,
     };
-  }, [activity.profileCards]);
+  }, [activeProfileCards]);
 
   const selectedCard = useMemo(
     () => activity.profileCards.find((c) => c.id === selectedCardId) || null,
@@ -1723,7 +1728,7 @@ export const MyPage: React.FC<MyPageProps> = ({
           <div className="mt-2.5 grid w-full max-w-[270px] grid-cols-3 gap-1 text-center tabular-nums">
             <div className="flex flex-col items-center">
               <span className="text-[18px] font-extrabold leading-tight text-[#242760]">
-                {toPersianDigits(activity.profileCards.length)}
+                {toPersianDigits(activeProfileCards.length)}
               </span>
               <span className="text-[10.5px] font-medium text-[#757B8C]">فعالیت‌ها</span>
             </div>
@@ -2175,7 +2180,7 @@ export const MyPage: React.FC<MyPageProps> = ({
           ACTIVITIES GALLERY & DETAILED VIEW WITH GROWTH CHARTS
          ===================================================================== */}
       <section aria-label="فعالیت‌های صفحه من" className="px-4 pt-4 space-y-3.5">
-        {activity.profileCards.length === 0 ? (
+        {activeProfileCards.length === 0 ? (
           <div className="rounded-[14px] bg-[#F4F4F7] p-6 text-center space-y-2.5">
             <Sparkles className="mx-auto h-7 w-7 text-[#242760]" />
             <div className="text-sm font-bold text-[#242760]">
@@ -2197,7 +2202,7 @@ export const MyPage: React.FC<MyPageProps> = ({
         ) : activeTab === 'grid' ? (
           /* 3-Column Rounded Visual Grid matching Figma Photos Grid */
           <div className="grid grid-cols-3 gap-2">
-            {activity.profileCards.map((card, idx) => {
+            {activeProfileCards.map((card, idx) => {
               const grad = COVER_FALLBACK_GRADIENTS[idx % COVER_FALLBACK_GRADIENTS.length];
               const firstPlatform = card.environments[0]?.platform;
               const cardEvals = findEvaluationsForCard(card, skillEvaluations).filter((e) =>
@@ -2297,7 +2302,7 @@ export const MyPage: React.FC<MyPageProps> = ({
           /* Detailed Activity Cards + Metrics Growth Charts */
           <div className="space-y-3.5">
             {(() => {
-              const trackedEnvs = activity.profileCards.flatMap((card) =>
+              const trackedEnvs = activeProfileCards.flatMap((card) =>
                 card.environments
                   .map((env) => {
                     const m = env.metrics || card.channelMetrics;
@@ -2329,7 +2334,7 @@ export const MyPage: React.FC<MyPageProps> = ({
             })()}
 
             <div className="space-y-3">
-              {activity.profileCards.map((card) => {
+              {activeProfileCards.map((card) => {
                 const cardRoles =
                   card.detectedRoles && card.detectedRoles.length > 0
                     ? card.detectedRoles

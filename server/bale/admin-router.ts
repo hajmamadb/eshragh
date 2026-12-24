@@ -1,6 +1,8 @@
 import { randomBytes } from 'crypto';
 import express from 'express';
-import { isAuthorizedForServiceSettings } from '../admin/settings-auth';
+import { requireAccess } from '../auth/access-matrix';
+import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
+import { sendError, sendInternalError } from '../http/response';
 import { buildBaleBotUrl, isValidBaleBotToken } from './client';
 import { BaleSettings, BaleSettingsRepository, getBaleSettingsRepository } from './settings';
 
@@ -98,39 +100,30 @@ function settingsPatch(body: JsonRecord): Partial<BaleSettings> {
 }
 
 export function createBaleAdminRouter(
-  repository = getBaleSettingsRepository()
+  repository = getBaleSettingsRepository(),
+  db: EshraghCoreDatabase = getCoreDatabase()
 ): express.Router {
   const router = express.Router();
-  router.use((req, res, next) => {
-    if (!isAuthorizedForServiceSettings(req)) {
-      res.status(401).json({ message: 'توکن مدیریت تنظیمات سرویس‌ها معتبر نیست یا روی سرور تنظیم نشده است.' });
-      return;
-    }
-    next();
-  });
+  router.use(requireAccess('service_settings_admin', () => db));
 
   router.get('/', (_req, res) => res.json(publicSettings(repository)));
 
   router.put('/', (req, res) => {
     const body = asRecord(req.body);
     if (!body) {
-      res.status(400).json({ message: 'بدنهٔ درخواست تنظیمات معتبر نیست.' });
+      sendError(res, 400, 'VALIDATION_ERROR', 'بدنهٔ درخواست تنظیمات معتبر نیست.');
       return;
     }
     const validationMessage = validateSettingsBody(body);
     if (validationMessage) {
-      res.status(400).json({ message: validationMessage });
+      sendError(res, 400, 'VALIDATION_ERROR', validationMessage);
       return;
     }
     try {
       repository.save(settingsPatch(body));
       res.json(publicSettings(repository));
     } catch (error) {
-      console.error(
-        'Failed to save Bale bot settings:',
-        error instanceof Error ? error.message : 'Unknown error'
-      );
-      res.status(500).json({ message: 'ذخیرهٔ تنظیمات ربات بله انجام نشد.' });
+      sendInternalError(res, error, 'ذخیرهٔ تنظیمات ربات بله انجام نشد.', 'BALE_ADMIN_SAVE');
     }
   });
 
@@ -139,11 +132,7 @@ export function createBaleAdminRouter(
       repository.save({ webhookSecret: randomBytes(32).toString('hex') });
       res.json(publicSettings(repository));
     } catch (error) {
-      console.error(
-        'Failed to rotate Bale webhook secret:',
-        error instanceof Error ? error.message : 'Unknown error'
-      );
-      res.status(500).json({ message: 'ساخت کلید وب‌هوک جدید انجام نشد.' });
+      sendInternalError(res, error, 'ساخت کلید وب‌هوک جدید انجام نشد.', 'BALE_ADMIN_ROTATE');
     }
   });
 

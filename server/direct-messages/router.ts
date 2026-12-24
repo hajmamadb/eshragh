@@ -6,6 +6,7 @@ import {
 } from '../auth-sessions';
 import { getCoreDatabase } from '../database/core';
 import type { EshraghCoreDatabase } from '../database/core';
+import { sendError, sendInternalError } from '../http/response';
 
 function isSameOriginRequest(req: import('express').Request): boolean {
   const origin = req.get('origin');
@@ -48,10 +49,13 @@ function parseAttachment(value: unknown): DirectMessageAttachment | undefined | 
   };
 }
 
-function sendError(res: import('express').Response, error: unknown): void {
+function sendDirectDomainError(res: import('express').Response, error: unknown): void {
   const message = error instanceof Error ? error.message : 'درخواست پیام‌رسان انجام نشد.';
-  const status = /پیدا نشد/.test(message) ? 404 : 400;
-  res.status(status).json({ ok: false, message });
+  if (/پیدا نشد/.test(message)) {
+    sendError(res, 404, 'NOT_FOUND', message);
+    return;
+  }
+  sendError(res, 400, 'VALIDATION_ERROR', message);
 }
 
 export function createDirectMessagesRouter(
@@ -61,7 +65,7 @@ export function createDirectMessagesRouter(
 
   router.post('/session/logout', (req, res) => {
     if (!isSameOriginRequest(req)) {
-      return res.status(403).json({ ok: false, message: 'درخواست خروج معتبر نیست.' });
+      return sendError(res, 403, 'FORBIDDEN', 'درخواست خروج معتبر نیست.');
     }
     revokeAuthenticatedSession(req, res, db);
     return res.json({ ok: true });
@@ -70,15 +74,16 @@ export function createDirectMessagesRouter(
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!getMessagingVerifiedPhone(req, db)) {
-      res.status(401).json({
-        ok: false,
-        code: 'AUTHENTICATION_REQUIRED',
-        message: 'نشست ورود معتبر برای پیام‌رسان پیدا نشد؛ یک‌بار از حساب خارج شوید و دوباره وارد شوید.',
-      });
+      sendError(
+        res,
+        401,
+        'AUTH_REQUIRED',
+        'نشست ورود معتبر برای پیام‌رسان پیدا نشد؛ یک‌بار از حساب خارج شوید و دوباره وارد شوید.'
+      );
       return;
     }
     if (['POST', 'DELETE'].includes(req.method) && !isSameOriginRequest(req)) {
-      res.status(403).json({ ok: false, message: 'درخواست پیام‌رسان معتبر نیست.' });
+      sendError(res, 403, 'FORBIDDEN', 'درخواست پیام‌رسان معتبر نیست.');
       return;
     }
     next();
@@ -87,58 +92,63 @@ export function createDirectMessagesRouter(
   router.get('/', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
+      sendError(res, 401, 'AUTH_REQUIRED', 'نشست ورود معتبر برای پیام‌رسان پیدا نشد.');
       return;
     }
-    const threads = db.listDirectThreads(phone);
-    res.json({
-      ok: true,
-      threads,
-      unreadCount: threads.reduce((total, thread) => total + thread.unreadCount, 0),
-    });
+    try {
+      const threads = db.listDirectThreads(phone);
+      res.json({
+        ok: true,
+        threads,
+        unreadCount: threads.reduce((total, thread) => total + thread.unreadCount, 0),
+      });
+    } catch (error) {
+      sendInternalError(res, error, 'خطا در خواندن فهرست گفت‌وگوها.', 'DIRECT_MESSAGES_LIST');
+    }
   });
 
   router.post('/conversations', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
+      sendError(res, 401, 'AUTH_REQUIRED', 'نشست ورود معتبر برای پیام‌رسان پیدا نشد.');
       return;
     }
     const username = String(req.body?.peerUsername || '').trim();
     if (!username || username.length > 80) {
-      res.status(400).json({ ok: false, message: 'شناسهٔ کاربری گیرنده معتبر نیست.' });
+      sendError(res, 400, 'VALIDATION_ERROR', 'شناسهٔ کاربری گیرنده معتبر نیست.');
       return;
     }
     try {
       res.json({ ok: true, thread: db.openDirectConversation(phone, username) });
     } catch (error) {
-      sendError(res, error);
+      sendDirectDomainError(res, error);
     }
   });
 
   router.post('/:threadId/messages', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
+      sendError(res, 401, 'AUTH_REQUIRED', 'نشست ورود معتبر برای پیام‌رسان پیدا نشد.');
       return;
     }
     const threadId = String(req.params.threadId || '');
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const attachment = parseAttachment(req.body?.attachment);
     if (!/^dm-[0-9a-f-]{36}$/i.test(threadId)) {
-      res.status(400).json({ ok: false, message: 'شناسهٔ گفت‌وگو معتبر نیست.' });
+      sendError(res, 400, 'VALIDATION_ERROR', 'شناسهٔ گفت‌وگو معتبر نیست.');
       return;
     }
     if (attachment === null || Array.from(text).length > 2000 || (!text && !attachment)) {
-      res.status(400).json({ ok: false, message: 'متن یا پیوست پیام معتبر نیست.' });
+      sendError(res, 400, 'VALIDATION_ERROR', 'متن یا پیوست پیام معتبر نیست.');
       return;
     }
     if (db.countDirectMessagesSince(phone, Date.now() - 60_000) >= 30) {
-      res.status(429).json({
-        ok: false,
-        code: 'MESSAGE_RATE_LIMIT',
-        message: 'تعداد پیام‌های ارسالی در یک دقیقه از حد مجاز بیشتر است.',
-      });
+      sendError(
+        res,
+        429,
+        'RATE_LIMITED',
+        'تعداد پیام‌های ارسالی در یک دقیقه از حد مجاز بیشتر است.'
+      );
       return;
     }
     try {
@@ -147,41 +157,49 @@ export function createDirectMessagesRouter(
         thread: db.createDirectMessage(phone, threadId, text, attachment),
       });
     } catch (error) {
-      sendError(res, error);
+      sendDirectDomainError(res, error);
     }
   });
 
   router.post('/:threadId/read', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
+      sendError(res, 401, 'AUTH_REQUIRED', 'نشست ورود معتبر برای پیام‌رسان پیدا نشد.');
       return;
     }
     const threadId = String(req.params.threadId || '');
     if (!/^dm-[0-9a-f-]{36}$/i.test(threadId)) {
-      res.status(400).json({ ok: false, message: 'شناسهٔ گفت‌وگو معتبر نیست.' });
+      sendError(res, 400, 'VALIDATION_ERROR', 'شناسهٔ گفت‌وگو معتبر نیست.');
       return;
     }
-    res.json({ ok: true, changed: db.markDirectConversationRead(phone, threadId) });
+    try {
+      res.json({ ok: true, changed: db.markDirectConversationRead(phone, threadId) });
+    } catch (error) {
+      sendInternalError(res, error, 'خطا در ثبت وضعیت خواندن گفت‌وگو.', 'DIRECT_MESSAGES_READ');
+    }
   });
 
   router.delete('/:threadId', (req, res) => {
     const phone = getMessagingVerifiedPhone(req, db);
     if (!phone) {
-      res.status(401).json({ ok: false, code: 'AUTHENTICATION_REQUIRED' });
+      sendError(res, 401, 'AUTH_REQUIRED', 'نشست ورود معتبر برای پیام‌رسان پیدا نشد.');
       return;
     }
     const threadId = String(req.params.threadId || '');
     if (!/^dm-[0-9a-f-]{36}$/i.test(threadId)) {
-      res.status(400).json({ ok: false, message: 'شناسهٔ گفت‌وگو معتبر نیست.' });
+      sendError(res, 400, 'VALIDATION_ERROR', 'شناسهٔ گفت‌وگو معتبر نیست.');
       return;
     }
-    const hidden = db.hideDirectConversation(phone, threadId);
-    if (!hidden) {
-      res.status(404).json({ ok: false, message: 'گفت‌وگو پیدا نشد.' });
-      return;
+    try {
+      const hidden = db.hideDirectConversation(phone, threadId);
+      if (!hidden) {
+        sendError(res, 404, 'NOT_FOUND', 'گفت‌وگو پیدا نشد.');
+        return;
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      sendInternalError(res, error, 'خطا در حذف گفت‌وگو.', 'DIRECT_MESSAGES_DELETE');
     }
-    res.json({ ok: true });
   });
 
   return router;
