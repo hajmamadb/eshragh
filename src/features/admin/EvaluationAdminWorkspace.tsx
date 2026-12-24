@@ -54,6 +54,7 @@ import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
 import { UserPeerEvaluationsPanel } from './UserPeerEvaluationsPanel';
 import { DistributorEvaluationDesk } from './DistributorEvaluationDesk';
 import { Amin1405ReportDesk } from './Amin1405ReportDesk';
+import { SmartDossierExpertQueuePanel } from './SmartDossierExpertQueuePanel';
 import {
   ActivityRenewalNotification,
   AdminVerificationItem,
@@ -205,7 +206,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   onNotify,
 }) => {
   const [workspaceTab, setWorkspaceTab] = useState<
-    'all_entities' | 'skills' | 'distributor' | 'amin_report'
+    'all_entities' | 'smart_dossier' | 'skills' | 'distributor' | 'amin_report'
   >('all_entities');
   const [peerSummary, setPeerSummary] = useState({ evaluated: 0, total: 0 });
 
@@ -1409,6 +1410,21 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
         <button
           type="button"
           role="tab"
+          aria-selected={workspaceTab === 'smart_dossier'}
+          onClick={() => setWorkspaceTab('smart_dossier')}
+          className={`inline-flex min-h-[42px] items-center gap-2 rounded-[10px] px-4 text-xs font-bold transition-colors ${
+            workspaceTab === 'smart_dossier'
+              ? 'bg-brand-primary text-brand-surface shadow-xs'
+              : 'text-brand-text hover:bg-ui-subtle'
+          }`}
+        >
+          <Sparkles className="h-4 w-4 shrink-0" />
+          <span>پرونده هوشمند (احراز اولیه + ارزیابی وزن‌دار)</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={workspaceTab === 'skills'}
           onClick={() => setWorkspaceTab('skills')}
           className={`inline-flex min-h-[42px] items-center gap-2 rounded-[10px] px-4 text-xs font-bold transition-colors ${
@@ -1459,6 +1475,11 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
           onEvaluatedCountChange={(evaluated, total) =>
             setPeerSummary({ evaluated, total })
           }
+        />
+      ) : workspaceTab === 'smart_dossier' ? (
+        <SmartDossierExpertQueuePanel
+          reviewerName={reviewerName}
+          onNotify={onNotify}
         />
       ) : workspaceTab === 'distributor' ? (
         <DistributorEvaluationDesk

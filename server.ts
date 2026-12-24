@@ -30,6 +30,7 @@ import { createDirectMessagesRouter } from './server/direct-messages/router';
 import { createFeedbackRouter } from './server/feedback/router';
 import { getCoreDatabase } from './server/database/core';
 import { createEvaluationPolicyRouter } from './server/evaluation-policy/router';
+import { createSmartDossierRouter } from './server/smart-dossier/router';
 import { runExpiryReminderScan } from './server/evaluation-policy/expiry-dispatcher';
 import { createDiagnosticsRouter } from './server/diagnostics/router';
 import { createPasswordSessionRouter } from './server/auth/router';
@@ -117,6 +118,7 @@ app.use('/api/catalog', createCatalogRouter());
 app.use('/api/direct-messages', createDirectMessagesRouter());
 app.use('/api/feedback', createFeedbackRouter());
 app.use('/api/evaluation-policy', createEvaluationPolicyRouter());
+app.use('/api/smart-dossier', createSmartDossierRouter());
 app.get('/r/:code', (req, res) => {
   const target = getCoreDatabase().resolveShortLink(String(req.params.code || ''));
   if (!target) {

@@ -35,10 +35,12 @@ import { TsmsAdminWorkspace } from './TsmsAdminWorkspace';
 import { BaleAdminWorkspace } from './BaleAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
 import { UserEntityRolesAdminPanel } from './UserEntityRolesAdminPanel';
+import { SmartDossierCoreSettingsPanel } from './SmartDossierCoreSettingsPanel';
 
 export type CoreSettingsInnerTab =
   | 'ui_content'
   | 'entity_roles'
+  | 'smart_dossier'
   | 'ai_models'
   | 'tsms'
   | 'bale'
@@ -249,6 +251,7 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
           [
             ['ui_content', 'ویرایش متون، دکمه‌ها و لوگو (دولوپر)'],
             ['entity_roles', 'مدیریت نقش‌ها و دسترسی‌ها (Role Management)'],
+            ['smart_dossier', 'پرونده هوشمند احراز و کاتالوگ ۳۰۱ مهارت'],
             ['ai_models', 'مدل‌های هوش مصنوعی'],
             ['tsms', 'تنظیمات پیامک TSMS'],
             ['bale', 'تنظیمات ربات بله'],
@@ -1149,6 +1152,11 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
       {/* TAB: USER ENTITY ROLES & OFFICIAL EXPERTS */}
       {innerTab === 'entity_roles' && (
         <UserEntityRolesAdminPanel reviewerName={reviewerName} onNotify={onNotify} />
+      )}
+
+      {/* TAB: SMART DOSSIER 301-SKILL CATALOG & ROLE WEIGHTS */}
+      {innerTab === 'smart_dossier' && (
+        <SmartDossierCoreSettingsPanel reviewerName={reviewerName} onNotify={onNotify} />
       )}
 
       {/* TAB 8: AI MODELS */}

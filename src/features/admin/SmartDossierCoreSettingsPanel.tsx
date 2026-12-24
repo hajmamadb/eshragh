@@ -1,0 +1,882 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  FileText,
+  History,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Sliders,
+  Trash2,
+} from 'lucide-react';
+import { smartDossierService } from '../../services/smart-dossier.service';
+import {
+  DEFAULT_SMART_DOSSIER_POLICY,
+  validateWeightsSum100,
+} from '../../lib/smart-dossier-engine';
+import type {
+  AiClassificationFeedbackRecord,
+  SmartDossierPolicyConfig,
+  SmartSkillCatalogEntry,
+  WeightedCriteriaWeights,
+} from '../../types/smart-dossier';
+
+interface SmartDossierCoreSettingsPanelProps {
+  reviewerName: string;
+  onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
+}
+
+type SubTab = 'weights' | 'catalog' | 'templates_ai' | 'feedback';
+
+export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPanelProps> = ({
+  reviewerName,
+  onNotify,
+}) => {
+  const [subTab, setSubTab] = useState<SubTab>('weights');
+  const [policy, setPolicy] = useState<SmartDossierPolicyConfig>(DEFAULT_SMART_DOSSIER_POLICY);
+  const [catalog, setCatalog] = useState<SmartSkillCatalogEntry[]>([]);
+  const [feedback, setFeedback] = useState<AiClassificationFeedbackRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [changeReason, setChangeReason] = useState('');
+
+  // Skill weight override draft
+  const [overrideSkillId, setOverrideSkillId] = useState('');
+  const [overrideWeights, setOverrideWeights] = useState<WeightedCriteriaWeights>({
+    content: 30,
+    medium: 15,
+    quality: 35,
+    impact: 20,
+  });
+  const [overrideReason, setOverrideReason] = useState('');
+
+  // Catalog filter & inline editor
+  const [catRoleFilter, setCatRoleFilter] = useState('all');
+  const [catQuery, setCatQuery] = useState('');
+  const [editingSkill, setEditingSkill] = useState<SmartSkillCatalogEntry | null>(null);
+  const [savingSkill, setSavingSkill] = useState(false);
+
+  const loadAll = async () => {
+    setLoading(true);
+    try {
+      const [pol, cat, fb] = await Promise.all([
+        smartDossierService.getPolicy(),
+        smartDossierService.listCatalog(),
+        smartDossierService.listAiFeedback(),
+      ]);
+      setPolicy(pol);
+      setCatalog(cat);
+      setFeedback(fb);
+    } catch (err) {
+      onNotify(
+        'error',
+        'خطا در بارگذاری تنظیمات پرونده هوشمند',
+        err instanceof Error ? err.message : ''
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  const filteredCatalog = useMemo(() => {
+    const q = catQuery.trim().toLowerCase();
+    return catalog.filter((item) => {
+      if (catRoleFilter !== 'all' && item.role !== catRoleFilter) return false;
+      if (q) {
+        const hay = `${item.id} ${item.role} ${item.domain} ${item.specialty} ${item.tendency} ${item.userLabel} ${item.searchKeywords} ${item.synonyms}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [catalog, catRoleFilter, catQuery]);
+
+  const handleSavePolicy = async () => {
+    if (!validateWeightsSum100(policy.baseWeights)) {
+      onNotify('error', 'جمع وزن‌های پایه باید دقیقاً ۱۰۰ باشد');
+      return;
+    }
+    for (const [role, w] of Object.entries(policy.roleWeights)) {
+      if (!validateWeightsSum100(w)) {
+        onNotify('error', `جمع وزن‌های نقش «${role}» باید دقیقاً ۱۰۰ باشد`);
+        return;
+      }
+    }
+    setSaving(true);
+    try {
+      const saved = await smartDossierService.savePolicy(
+        policy,
+        reviewerName || 'سوپرادمین',
+        changeReason.trim() || undefined
+      );
+      setPolicy(saved);
+      setChangeReason('');
+      onNotify(
+        'success',
+        'تنظیمات پرونده هوشمند ذخیره شد',
+        `نسخه فعلی: ${saved.version}`
+      );
+    } catch (err) {
+      onNotify('error', 'خطا در ذخیره تنظیمات', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetPolicy = async () => {
+    if (!window.confirm('تمامی وزن‌ها، قالب‌های گزارش ۸ نقش و قواعد پرونده هوشمند به پیش‌فرض رسمی بازنشانی شوند؟')) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await smartDossierService.resetPolicy(reviewerName || 'سوپرادمین');
+      setPolicy(saved);
+      onNotify('info', 'تنظیمات پرونده هوشمند به پیش‌فرض رسمی بازنشانی شد');
+    } catch (err) {
+      onNotify('error', 'خطا در بازنشانی', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddSkillOverride = () => {
+    const sk = catalog.find((c) => c.id === overrideSkillId);
+    if (!sk) {
+      onNotify('error', 'لطفاً یک مهارت از کاتالوگ انتخاب کنید');
+      return;
+    }
+    if (!validateWeightsSum100(overrideWeights)) {
+      onNotify('error', 'جمع وزن‌های استثنای مهارت باید دقیقاً ۱۰۰ باشد');
+      return;
+    }
+    if (!overrideReason.trim()) {
+      onNotify('error', 'ذکر دلیل تعیین وزن اختصاصی برای مهارت الزامی است');
+      return;
+    }
+    const nextOv = {
+      id: `skov-${Date.now()}`,
+      skillId: sk.id,
+      skillLabel: sk.userLabel || sk.officialTitle,
+      role: sk.role,
+      weights: { ...overrideWeights },
+      reason: overrideReason.trim(),
+      version: policy.version + 1,
+      updatedAt: new Date().toISOString(),
+      updatedBy: reviewerName || 'سوپرادمین',
+    };
+    setPolicy((prev) => ({
+      ...prev,
+      skillWeightOverrides: [
+        nextOv,
+        ...prev.skillWeightOverrides.filter((item) => item.skillId !== sk.id),
+      ],
+    }));
+    setOverrideReason('');
+    onNotify('info', 'استثنای وزن مهارت اضافه شد', 'برای ثبت نهایی دکمه «ذخیره تنظیمات پرونده هوشمند» را بزنید.');
+  };
+
+  const handleSaveEditedSkill = async () => {
+    if (!editingSkill) return;
+    setSavingSkill(true);
+    try {
+      const updated = await smartDossierService.updateCatalogEntry(editingSkill.id, editingSkill);
+      setCatalog((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setEditingSkill(null);
+      onNotify('success', `مهارت ${updated.id} (${updated.userLabel}) ذخیره شد`);
+    } catch (err) {
+      onNotify('error', 'خطا در ویرایش مهارت', err instanceof Error ? err.message : '');
+    } finally {
+      setSavingSkill(false);
+    }
+  };
+
+  const handleResetCatalog = async () => {
+    if (!window.confirm('کاتالوگ مهارت‌ها به ۳۰۱ ردیف رسمی فایل اکسل بازنشانی شود؟')) return;
+    setSaving(true);
+    try {
+      const entries = await smartDossierService.resetCatalog();
+      setCatalog(entries);
+      onNotify('success', `کاتالوگ رسمی با ${entries.length} مهارت بازنشانی شد`);
+    } catch (err) {
+      onNotify('error', 'خطا در بازنشانی کاتالوگ', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+        در حال بارگذاری کاتالوگ ۳۰۱ مهارت و تنظیمات پرونده هوشمند...
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Top Action Bar */}
+      <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-extrabold text-indigo-950">
+            مدیریت پرونده هوشمند احراز و ارزیابی (کاتالوگ ۳۰۱ مهارت + وزن‌های نقش‌محور)
+          </h3>
+          <p className="text-xs text-indigo-800/80 mt-0.5">
+            نسخه سیاست: {policy.version} · تعداد مهارت‌های کاتالوگ: {catalog.length} · آخرین ویرایش: {policy.updatedBy}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleResetPolicy}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            بازنشانی پیش‌فرض
+          </button>
+          <button
+            type="button"
+            onClick={handleSavePolicy}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {saving ? 'در حال ذخیره...' : 'ذخیره تنظیمات پرونده هوشمند'}
+          </button>
+        </div>
+      </div>
+
+      {/* Sub Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            ['weights', 'جدول وزن‌های نقش/مهارت و بازه‌های سطح', Sliders],
+            ['catalog', `کاتالوگ ۳۰۱ مهارت (${catalog.length})`, BookOpen],
+            ['templates_ai', 'فرم گزارش ۸ نقش، قواعد مدارک و موتور AI', FileText],
+            ['feedback', `بازخوردهای اصلاح هوش مصنوعی (${feedback.length})`, History],
+          ] as Array<[SubTab, string, React.ElementType]>
+        ).map(([key, label, Icon]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setSubTab(key)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+              subTab === key
+                ? 'bg-slate-900 text-white'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* SUBTAB 1: WEIGHTS & LEVEL THRESHOLDS */}
+      {subTab === 'weights' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-extrabold text-slate-900">
+                جدول وزن‌های پایه و ۸ نقش رسمی (جمع هر ردیف باید دقیقاً ۱۰۰ باشد)
+              </h4>
+              <input
+                type="text"
+                value={changeReason}
+                onChange={(e) => setChangeReason(e.target.value)}
+                placeholder="دلیل تغییر وزن (برای ثبت در تاریخچه نسخه‌ها)..."
+                className="w-full sm:w-72 rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+              />
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-right border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <th className="p-2">سطح / نقش</th>
+                    <th className="p-2">محتوا</th>
+                    <th className="p-2">مدیوم</th>
+                    <th className="p-2">کیفیت / مهارت</th>
+                    <th className="p-2">اثرگذاری</th>
+                    <th className="p-2">جمع</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {/* Base Row */}
+                  {(() => {
+                    const sum =
+                      policy.baseWeights.content +
+                      policy.baseWeights.medium +
+                      policy.baseWeights.quality +
+                      policy.baseWeights.impact;
+                    return (
+                      <tr className="border-b border-slate-200 bg-indigo-50/40 font-bold">
+                        <td className="p-2 text-indigo-900">پایه سامانه</td>
+                        {(['content', 'medium', 'quality', 'impact'] as const).map((k) => (
+                          <td key={k} className="p-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={policy.baseWeights[k]}
+                              onChange={(e) =>
+                                setPolicy((p) => ({
+                                  ...p,
+                                  baseWeights: { ...p.baseWeights, [k]: Number(e.target.value) || 0 },
+                                }))
+                              }
+                              className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center"
+                            />
+                          </td>
+                        ))}
+                        <td className={`p-2 font-extrabold ${sum === 100 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {sum}
+                        </td>
+                      </tr>
+                    );
+                  })()}
+
+                  {/* 8 Roles */}
+                  {Object.entries(policy.roleWeights).map(([roleName, w]) => {
+                    const sum = w.content + w.medium + w.quality + w.impact;
+                    return (
+                      <tr key={roleName} className="border-b border-slate-100 hover:bg-slate-50">
+                        <td className="p-2 font-bold text-slate-800">{roleName}</td>
+                        {(['content', 'medium', 'quality', 'impact'] as const).map((k) => (
+                          <td key={k} className="p-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={w[k]}
+                              onChange={(e) =>
+                                setPolicy((p) => ({
+                                  ...p,
+                                  roleWeights: {
+                                    ...p.roleWeights,
+                                    [roleName]: {
+                                      ...p.roleWeights[roleName],
+                                      [k]: Number(e.target.value) || 0,
+                                    },
+                                  },
+                                }))
+                              }
+                              className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center"
+                            />
+                          </td>
+                        ))}
+                        <td className={`p-2 font-extrabold ${sum === 100 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {sum}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Skill-specific weight overrides */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <h4 className="text-xs font-extrabold text-slate-900">
+              استثنای وزن در سطح مهارت خاص (مثلاً شعر کلاسیک: محتوا ۳۰، مدیوم ۱۵، کیفیت ۳۵، اثرگذاری ۲۰)
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-6 gap-2 text-xs">
+              <select
+                value={overrideSkillId}
+                onChange={(e) => setOverrideSkillId(e.target.value)}
+                className="md:col-span-2 rounded-xl border border-slate-300 px-2.5 py-2"
+              >
+                <option value="">انتخاب مهارت از کاتالوگ...</option>
+                {catalog.map((sk) => (
+                  <option key={sk.id} value={sk.id}>
+                    {sk.id} · {sk.role} ← {sk.userLabel}
+                  </option>
+                ))}
+              </select>
+              {(['content', 'medium', 'quality', 'impact'] as const).map((k) => (
+                <input
+                  key={k}
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={overrideWeights[k]}
+                  onChange={(e) =>
+                    setOverrideWeights((prev) => ({ ...prev, [k]: Number(e.target.value) || 0 }))
+                  }
+                  placeholder={k}
+                  className="rounded-xl border border-slate-300 px-2 py-2 text-center font-bold"
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={overrideReason}
+                onChange={(e) => setOverrideReason(e.target.value)}
+                placeholder="دلیل علمی/کارشناسی جداکردن وزن این مهارت از وزن نقش..."
+                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+              <button
+                type="button"
+                onClick={handleAddSkillOverride}
+                className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                افزودن استثنای مهارت
+              </button>
+            </div>
+
+            {policy.skillWeightOverrides.length > 0 && (
+              <div className="space-y-1.5 pt-2">
+                {policy.skillWeightOverrides.map((ov) => (
+                  <div
+                    key={ov.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <strong>{ov.skillId} · {ov.skillLabel}</strong> ({ov.role}) — محتوا {ov.weights.content} / مدیوم {ov.weights.medium} / کیفیت {ov.weights.quality} / اثرگذاری {ov.weights.impact}
+                      <div className="text-[11px] text-slate-500">دلیل: {ov.reason}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPolicy((p) => ({
+                          ...p,
+                          skillWeightOverrides: p.skillWeightOverrides.filter((x) => x.id !== ov.id),
+                        }))
+                      }
+                      className="text-rose-600 hover:text-rose-800 p-1"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Level Thresholds */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <h4 className="text-xs font-extrabold text-slate-900">بازه‌های سطح نتیجه (۰ تا ۱۰۰)</h4>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="text-rose-700 font-bold">سقف احراز نشد (سطح د)</span>
+                <input
+                  type="number"
+                  value={policy.levelThresholds.rejectMax}
+                  onChange={(e) =>
+                    setPolicy((p) => ({
+                      ...p,
+                      levelThresholds: { ...p.levelThresholds, rejectMax: Number(e.target.value) || 0 },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-amber-700 font-bold">سقف متوسط (سطح ج)</span>
+                <input
+                  type="number"
+                  value={policy.levelThresholds.mediumMax}
+                  onChange={(e) =>
+                    setPolicy((p) => ({
+                      ...p,
+                      levelThresholds: { ...p.levelThresholds, mediumMax: Number(e.target.value) || 0 },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-sky-700 font-bold">سقف خوب (سطح ب)</span>
+                <input
+                  type="number"
+                  value={policy.levelThresholds.goodMax}
+                  onChange={(e) =>
+                    setPolicy((p) => ({
+                      ...p,
+                      levelThresholds: { ...p.levelThresholds, goodMax: Number(e.target.value) || 0 },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-emerald-700 font-bold">سقف عالی (سطح الف)</span>
+                <input
+                  type="number"
+                  value={policy.levelThresholds.excellentMax}
+                  onChange={(e) =>
+                    setPolicy((p) => ({
+                      ...p,
+                      levelThresholds: { ...p.levelThresholds, excellentMax: Number(e.target.value) || 100 },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Weight Change Audit History */}
+          {policy.weightHistory.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
+              <h4 className="text-xs font-extrabold text-slate-900">تاریخچه تغییرات وزن (نسخه، دلیل و تاریخ)</h4>
+              <div className="space-y-1.5 max-h-48 overflow-y-auto text-[11px]">
+                {policy.weightHistory.map((h) => (
+                  <div key={h.id} className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
+                    <strong>نسخه {h.version}</strong> · {h.target} · توسط {h.changedBy} ·{' '}
+                    <span className="text-slate-600">{h.reason}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUBTAB 2: 301-SKILL CATALOG */}
+      {subTab === 'catalog' && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute right-3 top-2.5" />
+                <input
+                  type="text"
+                  value={catQuery}
+                  onChange={(e) => setCatQuery(e.target.value)}
+                  placeholder="جستجو در ۳۰۱ مهارت (شناسه، عنوان، کلیدواژه، مترادف)..."
+                  className="w-full rounded-xl border border-slate-300 pr-8 pl-3 py-1.5 text-xs"
+                />
+              </div>
+              <select
+                value={catRoleFilter}
+                onChange={(e) => setCatRoleFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+              >
+                <option value="all">همه نقش‌ها ({catalog.length})</option>
+                {Object.keys(policy.roleWeights).map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetCatalog}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              بازنشانی ۳۰۱ مهارت رسمی
+            </button>
+          </div>
+
+          {editingSkill && (
+            <div className="rounded-xl border-2 border-indigo-400 bg-indigo-50/40 p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <strong className="text-indigo-950">
+                  ویرایش کامل مهارت {editingSkill.id} — {editingSkill.userLabel}
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => setEditingSkill(null)}
+                  className="text-slate-500 hover:text-slate-800 font-bold"
+                >
+                  بستن ✕
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {(
+                  [
+                    ['role', 'نقش'],
+                    ['domain', 'حوزه تخصص'],
+                    ['specialty', 'تخصص'],
+                    ['tendency', 'گرایش / مهارت'],
+                    ['officialTitle', 'عنوان رسمی'],
+                    ['userLabel', 'نام قابل فهم برای کاربر'],
+                    ['colloquialNames', 'نام‌های عامیانه'],
+                    ['synonyms', 'مترادف‌ها'],
+                    ['commonTypos', 'غلط‌های رایج املایی'],
+                    ['searchKeywords', 'کلیدواژه‌های جستجو'],
+                    ['followUpQuestion', 'سؤال تکمیلی رفع ابهام'],
+                    ['requiredPortfolio', 'نمونه کار مورد نیاز'],
+                  ] as Array<[keyof SmartSkillCatalogEntry, string]>
+                ).map(([field, lbl]) => (
+                  <label key={field} className="space-y-1">
+                    <span className="text-[11px] font-bold text-slate-700">{lbl}</span>
+                    <input
+                      type="text"
+                      value={String(editingSkill[field] ?? '')}
+                      onChange={(e) =>
+                        setEditingSkill((prev) =>
+                          prev ? { ...prev, [field]: e.target.value } : null
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {(
+                  [
+                    ['searchPriority', 'اولویت جستجو'],
+                    ['revisionTier', 'رده (شیت ۹)'],
+                    ['gradeAValue', 'مقدار سطح الف'],
+                    ['gradeBValue', 'مقدار سطح ب'],
+                    ['gradeCValue', 'مقدار سطح ج'],
+                  ] as Array<[keyof SmartSkillCatalogEntry, string]>
+                ).map(([field, lbl]) => (
+                  <label key={field} className="space-y-1">
+                    <span className="text-[11px] font-bold text-slate-700">{lbl}</span>
+                    <input
+                      type="number"
+                      value={editingSkill[field] === null || editingSkill[field] === undefined ? '' : Number(editingSkill[field])}
+                      onChange={(e) =>
+                        setEditingSkill((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                [field]: e.target.value === '' ? null : Number(e.target.value),
+                              }
+                            : null
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingSkill(null)}
+                  className="rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 font-semibold"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEditedSkill}
+                  disabled={savingSkill}
+                  className="rounded-xl bg-indigo-600 px-4 py-1.5 font-bold text-white hover:bg-indigo-700"
+                >
+                  {savingSkill ? 'در حال ذخیره...' : 'ذخیره تغییرات مهارت'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+            <table className="w-full text-xs text-right border-collapse">
+              <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="p-2">شناسه</th>
+                  <th className="p-2">نقش</th>
+                  <th className="p-2">مسیر (حوزه ← تخصص ← گرایش)</th>
+                  <th className="p-2">نام کاربر</th>
+                  <th className="p-2">رده / الف-ب-ج</th>
+                  <th className="p-2">عملیات</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredCatalog.slice(0, 120).map((sk) => (
+                  <tr key={sk.id} className="border-b border-slate-100 hover:bg-slate-50">
+                    <td className="p-2 font-mono font-bold text-indigo-700">{sk.id}</td>
+                    <td className="p-2 font-semibold">{sk.role}</td>
+                    <td className="p-2 text-slate-600">
+                      {sk.domain} {sk.specialty ? `← ${sk.specialty}` : ''} {sk.tendency ? `← ${sk.tendency}` : ''}
+                    </td>
+                    <td className="p-2 font-bold text-slate-900">{sk.userLabel}</td>
+                    <td className="p-2 text-[11px] text-slate-600">
+                      رده {sk.revisionTier ?? '—'} ({sk.gradeAValue ?? '—'} / {sk.gradeBValue ?? '—'} / {sk.gradeCValue ?? '—'})
+                    </td>
+                    <td className="p-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingSkill(sk)}
+                        className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-indigo-600 hover:text-white transition"
+                      >
+                        ویرایش
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {filteredCatalog.length > 120 && (
+              <p className="text-[11px] text-slate-500 p-2 text-center">
+                نمایش ۱۲۰ مورد اول از {filteredCatalog.length} مهارت — برای دیدن بقیه از فیلتر نقش یا جستجو استفاده کنید.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 3: 8 ROLE REPORT TEMPLATES, PRIVACY & AI CONFIG */}
+      {subTab === 'templates_ai' && (
+        <div className="space-y-4">
+          {/* AI & Global switches */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 text-xs">
+            <h4 className="font-extrabold text-slate-900">قواعد عمومی، حریم خصوصی و آستانه‌های هوش مصنوعی</h4>
+            <label className="block space-y-1">
+              <span className="font-bold text-slate-700">متن هشدار حریم خصوصی پیش از بارگذاری مدارک</span>
+              <input
+                type="text"
+                value={policy.privacyNoticeText}
+                onChange={(e) => setPolicy((p) => ({ ...p, privacyNoticeText: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2"
+              />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">حداقل اطمینان AI بدون سؤال تکمیلی (0..1)</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  min={0.1}
+                  max={0.99}
+                  value={policy.aiMatching.minConfidence}
+                  onChange={(e) =>
+                    setPolicy((p) => ({
+                      ...p,
+                      aiMatching: { ...p.aiMatching, minConfidence: Number(e.target.value) || 0.72 },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">حاشیه ابهام بین دو مهارت نزدیک</span>
+                <input
+                  type="number"
+                  step={0.02}
+                  min={0.02}
+                  max={0.5}
+                  value={policy.aiMatching.ambiguityMargin}
+                  onChange={(e) =>
+                    setPolicy((p) => ({
+                      ...p,
+                      aiMatching: { ...p.aiMatching, ambiguityMargin: Number(e.target.value) || 0.12 },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </label>
+              <div className="flex flex-col justify-center gap-2 pt-2">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={policy.skipInitialVerificationOnRenewal}
+                    onChange={(e) =>
+                      setPolicy((p) => ({
+                        ...p,
+                        skipInitialVerificationOnRenewal: e.target.checked,
+                      }))
+                    }
+                  />
+                  عدم نیاز به احراز اولیه مجدد در تمدید
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={policy.allowSharedMultiSkillReport}
+                    onChange={(e) =>
+                      setPolicy((p) => ({ ...p, allowSharedMultiSkillReport: e.target.checked }))
+                    }
+                  />
+                  مجاز بودن گزارش مشترک چند مهارت
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* 8 Role Report Templates */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {policy.roleReportTemplates.map((tpl, idx) => (
+              <div key={tpl.role} className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <strong className="text-indigo-900">{tpl.role}</strong>
+                  <span className="text-[11px] text-slate-500">حداقل مدرک: {tpl.minDocuments}</span>
+                </div>
+                <input
+                  type="text"
+                  value={tpl.mainReportTitle}
+                  onChange={(e) => {
+                    const next = [...policy.roleReportTemplates];
+                    next[idx] = { ...tpl, mainReportTitle: e.target.value };
+                    setPolicy((p) => ({ ...p, roleReportTemplates: next }));
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-bold"
+                />
+                <textarea
+                  rows={3}
+                  value={tpl.requiredDocuments.join('\n')}
+                  onChange={(e) => {
+                    const next = [...policy.roleReportTemplates];
+                    next[idx] = {
+                      ...tpl,
+                      requiredDocuments: e.target.value.split('\n').filter((line) => line.trim()),
+                    };
+                    setPolicy((p) => ({ ...p, roleReportTemplates: next }));
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px]"
+                />
+                <input
+                  type="text"
+                  value={tpl.verificationNote}
+                  onChange={(e) => {
+                    const next = [...policy.roleReportTemplates];
+                    next[idx] = { ...tpl, verificationNote: e.target.value };
+                    setPolicy((p) => ({ ...p, roleReportTemplates: next }));
+                  }}
+                  placeholder="توضیح احراز کارشناس..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px]"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 4: AI CLASSIFICATION FEEDBACK */}
+      {subTab === 'feedback' && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+          <h4 className="text-xs font-extrabold text-slate-900">
+            بازخوردهای اصلاح مسیر مهارت توسط کارشناسان (جهت آموزش و بهبود مدل هوش مصنوعی)
+          </h4>
+          {feedback.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+              هنوز اصلاحیه‌ای روی خروجی هوش مصنوعی ثبت نشده است. هر زمان کارشناس مسیر مهارت یک پرونده را اصلاح کند، اینجا ذخیره می‌شود.
+            </div>
+          ) : (
+            <div className="space-y-2 text-xs">
+              {feedback.map((fb) => (
+                <div key={fb.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>پرونده: {fb.caseId} · کارشناس: {fb.expertName}</span>
+                    <span>{new Date(fb.createdAt).toLocaleDateString('fa-IR')}</span>
+                  </div>
+                  <div className="text-slate-800">ورودی کاربر: «{fb.inputText}»</div>
+                  <div className="text-[11px]">
+                    <span className="text-rose-700">پیش‌بینی AI: {fb.aiPredictedSkillId} ({fb.aiPredictedPath})</span>
+                    {' ← '}
+                    <span className="text-emerald-700 font-bold">اصلاح کارشناس: {fb.expertCorrectedSkillId} ({fb.expertCorrectedPath})</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
