@@ -3729,7 +3729,7 @@ export class EshraghCoreDatabase {
     try {
       const row = this.db
         .prepare(
-          'SELECT chat_id FROM bale_user_links WHERE REPLACE(phone, "+", "") LIKE ? ORDER BY updated_at DESC LIMIT 1'
+          'SELECT chat_id FROM bale_chat_links WHERE REPLACE(phone, "+", "") LIKE ? ORDER BY linked_at DESC LIMIT 1'
         )
         .get(`%${clean.slice(-10)}`) as Record<string, unknown> | undefined;
       return row?.chat_id ? String(row.chat_id) : null;
