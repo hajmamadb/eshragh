@@ -526,8 +526,8 @@ export function buildDeterministicLinkAnalysis(params: {
         },
         {
           id: 'opt-role-answer',
-          label: 'نقش اصلی من «مرجع پاسخ» یا «متفکر رسانه» است',
-          hint: 'پاسخ‌گویی به شبهات، پژوهش یا راهبرد محتوایی',
+          label: 'نقش اصلی من «مرجع پاسخگو» یا «متفکر رسانه» است',
+          hint: 'پاسخ‌گویی تخصصی به شبهات، پژوهش یا راهبرد محتوایی',
           claimAction: 'clarify',
         },
       ],

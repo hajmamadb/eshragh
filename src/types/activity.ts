@@ -263,6 +263,11 @@ export interface ClarificationQuestion {
   itemName?: string;
   itemDefinition?: string;
   currentConfidencePercent?: number;
+  catalogPath?: string;
+  requiredReportTitle?: string;
+  requiredDocuments?: string[];
+  privacyNotice?: string;
+  allowEvidenceInput?: boolean;
   multiSelect: boolean;
   options: ClarificationOption[];
 }
@@ -276,6 +281,7 @@ export interface ClarificationAnswer {
   itemDefinition?: string;
   claimAction?: 'confirm_claim' | 'deny_claim' | 'clarify';
   selectedLabels: string[];
+  evidenceNote?: string;
 }
 
 export interface InteractiveQaOption {

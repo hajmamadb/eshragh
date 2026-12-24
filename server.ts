@@ -31,6 +31,12 @@ import { createFeedbackRouter } from './server/feedback/router';
 import { getCoreDatabase } from './server/database/core';
 import { createEvaluationPolicyRouter } from './server/evaluation-policy/router';
 import { createSmartDossierRouter } from './server/smart-dossier/router';
+import { getSmartDossierRepository } from './server/smart-dossier/database';
+import {
+  getRoleReportTemplate,
+  normalizeRoleNameCanonical,
+  searchSmartSkillCatalog,
+} from './src/lib/smart-dossier-engine';
 import { runExpiryReminderScan } from './server/evaluation-policy/expiry-dispatcher';
 import { createDiagnosticsRouter } from './server/diagnostics/router';
 import { createPasswordSessionRouter } from './server/auth/router';
@@ -1297,6 +1303,11 @@ interface SanitizedClarificationQuestionServer {
   itemName?: string;
   itemDefinition?: string;
   currentConfidencePercent?: number;
+  catalogPath?: string;
+  requiredReportTitle?: string;
+  requiredDocuments?: string[];
+  privacyNotice?: string;
+  allowEvidenceInput?: boolean;
   multiSelect: boolean;
   options: Array<{
     id: string;
@@ -1398,6 +1409,75 @@ function buildDefinitiveRequirementsServer(
   return list;
 }
 
+function enrichClarificationQuestionFromSmartDossier(
+  q: SanitizedClarificationQuestionServer,
+  fallbackRole: string
+): SanitizedClarificationQuestionServer {
+  try {
+    const repo = getSmartDossierRepository();
+    const policy = repo.getPolicy();
+    const catalog = repo.listCatalog();
+    const rawName = normalizeRoleNameCanonical(q.itemName || '');
+    const normalizedQuestion = q.question.replace(/«مرجع پاسخ»/g, '«مرجع پاسخگو»');
+    const normalizedOptions = q.options.map((o) => ({
+      ...o,
+      label: o.label.replace(/«مرجع پاسخ»/g, '«مرجع پاسخگو»'),
+    }));
+
+    if (q.itemType === 'general') {
+      return { ...q, question: normalizedQuestion, options: normalizedOptions };
+    }
+
+    const queryText = rawName || normalizedQuestion;
+    const hits = searchSmartSkillCatalog(queryText, catalog, policy, 1);
+    const matchedSkill = hits[0]?.entry;
+    const effectiveRole = normalizeRoleNameCanonical(
+      q.itemType === 'role' && rawName
+        ? rawName
+        : matchedSkill?.role || fallbackRole || 'آفرینشگر'
+    );
+    const template = getRoleReportTemplate(policy, effectiveRole);
+
+    const catalogPath = matchedSkill
+      ? [matchedSkill.role, matchedSkill.domain, matchedSkill.specialty, matchedSkill.tendency]
+          .filter(Boolean)
+          .join(' ← ')
+      : effectiveRole;
+
+    const isGenericDef =
+      !q.itemDefinition ||
+      q.itemDefinition.includes('مهارت تخصصی «') ||
+      q.itemDefinition.length < 25;
+
+    const enrichedDefinition =
+      isGenericDef && matchedSkill?.simpleDefinition
+        ? matchedSkill.simpleDefinition
+        : q.itemDefinition;
+
+    const requiredDocs = [
+      ...template.requiredDocuments,
+      ...(matchedSkill?.requiredPortfolio && !matchedSkill.requiredPortfolio.startsWith('نمونه‌کار مرتبط با')
+        ? [`نمونه‌کار: ${matchedSkill.requiredPortfolio}`]
+        : []),
+    ];
+
+    return {
+      ...q,
+      question: normalizedQuestion,
+      itemName: rawName || q.itemName,
+      itemDefinition: enrichedDefinition,
+      catalogPath,
+      requiredReportTitle: template.mainReportTitle,
+      requiredDocuments: requiredDocs.slice(0, 3),
+      privacyNotice: policy.privacyNoticeText,
+      allowEvidenceInput: true,
+      options: normalizedOptions,
+    };
+  } catch {
+    return q;
+  }
+}
+
 function buildDefinitionClarificationQuestionServer(
   itemType: 'role' | 'skill',
   itemName: string,
@@ -1405,32 +1485,36 @@ function buildDefinitionClarificationQuestionServer(
   confidencePercent: number,
   idx: number
 ): SanitizedClarificationQuestionServer {
+  const canonicalName = normalizeRoleNameCanonical(itemName);
   const typeLabel = itemType === 'role' ? 'نقش' : 'مهارت';
-  return {
-    id: `clarify-${itemType}-${idx + 1}`,
-    question: `آیا مطابق تعریف زیر، شما دارای ${typeLabel} «${itemName}» هستید؟`,
-    reason: `اطمینان فعلی هوش مصنوعی برای این ${typeLabel} (${confidencePercent}٪) کمتر از ۹۰٪ است و برای رسیدن به قطعیت نیازمند پاسخ شماست.`,
-    targetField: itemType === 'role' ? 'role' : 'skills',
-    itemType,
-    itemName,
-    itemDefinition: definition,
-    currentConfidencePercent: confidencePercent,
-    multiSelect: false,
-    options: [
-      {
-        id: `opt-confirm-${idx + 1}`,
-        label: `بله، این ${typeLabel} را دارم (مستنداتش را در داشبورد ارسال می‌کنم)`,
-        hint: 'تأیید مالکیت این نقش/مهارت و فعال‌شدن پیام ارسال مستندات در داشبورد',
-        claimAction: 'confirm_claim',
-      },
-      {
-        id: `opt-deny-${idx + 1}`,
-        label: `خیر، این ${typeLabel} در این فعالیت شامل من نمی‌شود`,
-        hint: 'عدم احراز قطعی این مورد و حذف آن از پیشنهاد نقش/مهارت',
-        claimAction: 'deny_claim',
-      },
-    ],
-  };
+  return enrichClarificationQuestionFromSmartDossier(
+    {
+      id: `clarify-${itemType}-${idx + 1}`,
+      question: `آیا مطابق تعریف زیر، شما دارای ${typeLabel} «${canonicalName}» هستید؟`,
+      reason: `اطمینان فعلی هوش مصنوعی برای این ${typeLabel} (${confidencePercent}٪) کمتر از ۹۰٪ است و برای رسیدن به قطعیت نیازمند پاسخ شماست.`,
+      targetField: itemType === 'role' ? 'role' : 'skills',
+      itemType,
+      itemName: canonicalName,
+      itemDefinition: definition,
+      currentConfidencePercent: confidencePercent,
+      multiSelect: false,
+      options: [
+        {
+          id: `opt-confirm-${idx + 1}`,
+          label: `بله، این ${typeLabel} را دارم (مستنداتش را در میزکار ارسال می‌کنم)`,
+          hint: 'تأیید مالکیت این نقش/مهارت و فعال‌شدن چک‌لیست مدارک احراز',
+          claimAction: 'confirm_claim',
+        },
+        {
+          id: `opt-deny-${idx + 1}`,
+          label: `خیر، این ${typeLabel} در این فعالیت شامل من نمی‌شود`,
+          hint: 'عدم احراز قطعی این مورد و حذف آن از پیشنهاد نقش/مهارت',
+          claimAction: 'deny_claim',
+        },
+      ],
+    },
+    itemType === 'role' ? canonicalName : ''
+  );
 }
 
 app.post('/api/activity/analyze-links', async (req, res) => {
@@ -2812,7 +2896,11 @@ title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detect
         environments,
         needsClarification,
         ambiguitySummary,
-        clarificationQuestions: needsClarification ? sanitizedQuestions : [],
+        clarificationQuestions: needsClarification
+          ? sanitizedQuestions.map((q) =>
+              enrichClarificationQuestionFromSmartDossier(q, finalPrimaryRole)
+            )
+          : [],
         aiConfidence: finalConfidenceBand,
         aiConfidencePercent: finalConfidencePercent,
         aiReasoning:
