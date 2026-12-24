@@ -1831,21 +1831,28 @@ export const MyPage: React.FC<MyPageProps> = ({
           {/* Multi-Channel Validity & Pre-Expiry Renewal Notifications */}
           {(actionableRenewalNotifications.length > 0 || visibleInfoNotifications.length > 0) && (
             <div className="space-y-2">
-              {actionableRenewalNotifications.map((notif) => (
+              {actionableRenewalNotifications.map((notif) => {
+                const cleanMessage = (notif.messageFa || '')
+                  .replace(/https?:\/\/\S+/gi, '')
+                  .replace(/:\s*$/, '')
+                  .trim();
+                return (
                 <div
                   key={notif.id}
-                  className="rounded-[12px] border border-amber-300 bg-amber-50 p-3 text-xs space-y-2.5 shadow-2xs"
+                  className="overflow-hidden rounded-[12px] border border-amber-300 bg-amber-50 p-3 text-xs space-y-2.5 shadow-2xs"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-extrabold text-amber-950">
+                    <div className="flex items-center gap-1.5 font-extrabold text-amber-950 min-w-0">
                       <Bell className="h-4 w-4 shrink-0 text-amber-700" />
-                      <span>استعلام استمرار فعالیت ({notif.skillName})</span>
+                      <span className="truncate">استعلام استمرار فعالیت ({notif.skillName})</span>
                     </div>
                     <span className="shrink-0 rounded-full bg-amber-200/80 px-2 py-0.5 text-[9.5px] font-bold text-amber-950">
                       درون‌برنامه‌ای · پیامک · ربات
                     </span>
                   </div>
-                  <p className="text-[11.5px] leading-5 text-amber-950">{notif.messageFa}</p>
+                  <p className="text-[11.5px] leading-5 text-amber-950 break-words [overflow-wrap:anywhere]">
+                    {cleanMessage}
+                  </p>
                   <div className="flex items-center gap-2 pt-0.5">
                     <button
                       type="button"
@@ -1854,7 +1861,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                       className="flex h-9 flex-1 items-center justify-center gap-1 rounded-[9px] bg-emerald-600 px-3 text-xs font-extrabold text-white hover:bg-emerald-700 transition-colors"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      <span>بله، ادامه دارد</span>
+                      <span>اعلام وضعیت و تمدید</span>
                     </button>
                     <button
                       type="button"
@@ -1863,16 +1870,17 @@ export const MyPage: React.FC<MyPageProps> = ({
                       className="flex h-9 flex-1 items-center justify-center gap-1 rounded-[9px] border border-rose-300 bg-white px-3 text-xs font-extrabold text-rose-700 hover:bg-rose-50 transition-colors"
                     >
                       <X className="h-3.5 w-3.5" />
-                      <span>خیر، پایان یافته</span>
+                      <span>اتمام فعالیت</span>
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               {visibleInfoNotifications.map((notif) => (
                 <div
                   key={notif.id}
-                  className="rounded-[12px] border border-sky-200 bg-sky-50/85 p-3 text-xs space-y-1.5"
+                  className="overflow-hidden rounded-[12px] border border-sky-200 bg-sky-50/85 p-3 text-xs space-y-1.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-1.5 font-bold text-sky-950">
@@ -1888,7 +1896,9 @@ export const MyPage: React.FC<MyPageProps> = ({
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <p className="text-[11px] leading-5 text-sky-900">{notif.messageFa}</p>
+                  <p className="text-[11px] leading-5 text-sky-900 break-words [overflow-wrap:anywhere]">
+                    {(notif.messageFa || '').replace(/https?:\/\/\S+/gi, '').trim()}
+                  </p>
                   <div className="text-[9.5px] font-medium text-sky-700">
                     اطلاع‌رسانی‌شده در: اعلان درون نرم‌افزاری، پیامک و ربات شبکه‌های اجتماعی
                   </div>
