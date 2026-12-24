@@ -256,6 +256,33 @@ export interface RenewalSubmissionRecord {
 
 export type EvaluatorTierKey = 'A' | 'B' | 'C' | 'public';
 
+export type UserEntityRole =
+  | 'developer'
+  | 'general_manager'
+  | 'official_expert'
+  | 'activist';
+
+export interface UserEntityAssignmentRecord {
+  phone: string;
+  fullName: string;
+  entityRole: UserEntityRole;
+  note: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface PeerReviewMetaAuditItem {
+  id: string;
+  reviewId: string;
+  auditorScopeKey: string;
+  auditorName: string;
+  auditorEntityRole: UserEntityRole;
+  accuracyScore: number; // 0..100
+  verdict: 'endorsed' | 'needs_revision' | 'vetoed_from_avg' | 'rejected';
+  note: string;
+  createdAt: string;
+}
+
 export interface PeerReviewSystemConfig {
   weights: {
     A: number; // default 3
@@ -295,7 +322,13 @@ export interface UserSpecialistBadgeItem {
 
 export interface UserPeerStandingSummary {
   userKey: string;
+  entityRole: UserEntityRole;
+  entityRoleLabel: string;
   evaluatorTier: EvaluatorTierKey;
+  highestSkillGrade: 'A' | 'B' | 'C' | 'D' | 'none';
+  canEvaluateInEvaluatorBox: boolean;
+  canVetoPublicComments: boolean;
+  canAuditAndVetoAnyEvaluation: boolean;
   evaluatedCardsCount: number;
   overallWeightedScore: number | null;
   overallLevelLabel: string;

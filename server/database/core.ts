@@ -89,10 +89,13 @@ import type {
   EvaluatorTierKey,
   ExpiryNotificationSettings,
   PeerReviewCommentItem,
+  PeerReviewMetaAuditItem,
   PeerReviewSystemConfig,
   RenewalStatusChoice,
   RenewalSubmissionRecord,
   UiContentConfig,
+  UserEntityAssignmentRecord,
+  UserEntityRole,
   UserPeerStandingSummary,
 } from '../../src/types/evaluation-policy';
 import {
@@ -894,6 +897,36 @@ export class EshraghCoreDatabase {
         PRIMARY KEY (user_key, role_tag)
       );
 
+      CREATE TABLE IF NOT EXISTS user_entity_roles (
+        phone TEXT PRIMARY KEY,
+        full_name TEXT NOT NULL DEFAULT '',
+        entity_role TEXT NOT NULL CHECK (entity_role IN ('developer', 'general_manager', 'official_expert', 'activist')),
+        note TEXT NOT NULL DEFAULT '',
+        updated_by TEXT NOT NULL DEFAULT 'system',
+        updated_at TEXT NOT NULL
+      );
+
+      INSERT OR IGNORE INTO user_entity_roles (phone, full_name, entity_role, note, updated_by, updated_at)
+      VALUES
+        ('09112713098', 'محمد بختیاری', 'developer', 'توسعه‌دهنده و مالک فنی سامانه', 'system', datetime('now')),
+        ('09136548063', 'جواد رحیمی', 'general_manager', 'مدیر کل سامانه اشراق', 'system', datetime('now')),
+        ('09191963692', 'مرتضی حاجیانی', 'general_manager', 'مدیر کل سامانه اشراق', 'system', datetime('now'));
+
+      CREATE TABLE IF NOT EXISTS explore_review_meta_audits (
+        id TEXT PRIMARY KEY,
+        review_id TEXT NOT NULL,
+        auditor_scope_key TEXT NOT NULL,
+        auditor_name TEXT NOT NULL,
+        auditor_entity_role TEXT NOT NULL,
+        accuracy_score INTEGER NOT NULL DEFAULT 0,
+        verdict TEXT NOT NULL CHECK (verdict IN ('endorsed', 'needs_revision', 'vetoed_from_avg', 'rejected')),
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_review_meta_audits_rev
+        ON explore_review_meta_audits(review_id, created_at DESC);
+
       INSERT OR IGNORE INTO explore_card_reviews (
         id, target_type, target_id, target_title, activity_item_id, owner_username,
         evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
@@ -916,6 +949,16 @@ export class EshraghCoreDatabase {
          WHERE requires_action = 0 AND action_status = 'dismissed' AND responded_at = ''`
       )
       .run();
+    try {
+      this.db.exec(`ALTER TABLE explore_card_reviews ADD COLUMN veto_mode TEXT NOT NULL DEFAULT ''`);
+    } catch {
+      // column already exists
+    }
+    try {
+      this.db.exec(`ALTER TABLE explore_card_reviews ADD COLUMN evaluator_entity_role TEXT NOT NULL DEFAULT 'activist'`);
+    } catch {
+      // column already exists
+    }
   }
 
   private syncPagesRegistry(): void {
@@ -5314,20 +5357,130 @@ export class EshraghCoreDatabase {
     return merged;
   }
 
-  public resolveEvaluatorTier(scopeKey?: string, userId?: string): EvaluatorTierKey {
+  public listUserEntityRoles(): UserEntityAssignmentRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT phone, full_name, entity_role, note, updated_by, updated_at
+         FROM user_entity_roles
+         ORDER BY CASE entity_role
+           WHEN 'developer' THEN 1
+           WHEN 'general_manager' THEN 2
+           WHEN 'official_expert' THEN 3
+           ELSE 4 END, phone ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      phone: String(r.phone || ''),
+      fullName: String(r.full_name || ''),
+      entityRole: String(r.entity_role || 'activist') as UserEntityRole,
+      note: String(r.note || ''),
+      updatedBy: String(r.updated_by || ''),
+      updatedAt: String(r.updated_at || ''),
+    }));
+  }
+
+  public upsertUserEntityRole(input: {
+    phone: string;
+    fullName?: string;
+    entityRole: UserEntityRole;
+    note?: string;
+    updatedBy?: string;
+  }): UserEntityAssignmentRecord {
+    const normalized = normalizePhone(String(input.phone || ''));
+    if (!/^09\d{9}$/.test(normalized)) {
+      throw new Error('شماره موبایل معتبر ۱۱ رقمی الزامی است.');
+    }
+    const now = new Date().toISOString();
+    const updatedBy = String(input.updatedBy || 'توسعه‌دهنده').trim();
+    this.db
+      .prepare(
+        `INSERT INTO user_entity_roles (phone, full_name, entity_role, note, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(phone) DO UPDATE SET
+           full_name = CASE WHEN excluded.full_name <> '' THEN excluded.full_name ELSE user_entity_roles.full_name END,
+           entity_role = excluded.entity_role,
+           note = excluded.note,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        normalized,
+        String(input.fullName || '').trim().slice(0, 120),
+        input.entityRole,
+        String(input.note || '').trim().slice(0, 300),
+        updatedBy,
+        now
+      );
+
+    // Keep system_admins synced for developer & general_manager so admin features work seamlessly
+    if (input.entityRole === 'developer' || input.entityRole === 'general_manager') {
+      this.db
+        .prepare(
+          `INSERT INTO system_admins (phone, role, source, created_at, updated_at)
+           VALUES (?, 'root', 'entity-role', ?, ?)
+           ON CONFLICT(phone) DO UPDATE SET role = 'root', updated_at = excluded.updated_at`
+        )
+        .run(normalized, now, now);
+    }
+
+    const row = this.db
+      .prepare('SELECT * FROM user_entity_roles WHERE phone = ?')
+      .get(normalized) as Record<string, unknown>;
+    return {
+      phone: String(row.phone || ''),
+      fullName: String(row.full_name || ''),
+      entityRole: String(row.entity_role || 'activist') as UserEntityRole,
+      note: String(row.note || ''),
+      updatedBy: String(row.updated_by || ''),
+      updatedAt: String(row.updated_at || ''),
+    };
+  }
+
+  public deleteUserEntityRole(phone: string): boolean {
+    const normalized = normalizePhone(String(phone || ''));
+    if (normalized === '09112713098') {
+      throw new Error('حذف نقش توسعه‌دهنده اصلی سامانه مجاز نیست.');
+    }
+    const res = this.db.prepare('DELETE FROM user_entity_roles WHERE phone = ?').run(normalized);
+    return Number(res.changes || 0) > 0;
+  }
+
+  public resolveUserEntityRole(scopeKey?: string, userId?: string): UserEntityRole {
     const raw = String(scopeKey || '').trim();
     const digits = raw.replace(/\D/g, '');
     const normalizedPhone = digits.length >= 10 ? normalizePhone(digits) : '';
 
-    // 1. System admins are automatically Grade-A evaluators
     if (normalizedPhone) {
+      const roleRow = this.db
+        .prepare('SELECT entity_role FROM user_entity_roles WHERE phone = ?')
+        .get(normalizedPhone) as { entity_role?: string } | undefined;
+      if (roleRow?.entity_role) {
+        return roleRow.entity_role as UserEntityRole;
+      }
       const adminRow = this.db
         .prepare('SELECT role FROM system_admins WHERE phone = ?')
         .get(normalizedPhone) as { role?: string } | undefined;
-      if (adminRow?.role) return 'A';
+      if (adminRow?.role) return 'general_manager';
     }
+    if (userId) {
+      const acc = this.db
+        .prepare('SELECT phone FROM user_accounts_state WHERE user_id = ?')
+        .get(userId) as { phone?: string } | undefined;
+      if (acc?.phone) {
+        const p = normalizePhone(String(acc.phone));
+        const roleRow = this.db
+          .prepare('SELECT entity_role FROM user_entity_roles WHERE phone = ?')
+          .get(p) as { entity_role?: string } | undefined;
+        if (roleRow?.entity_role) return roleRow.entity_role as UserEntityRole;
+      }
+    }
+    return 'activist';
+  }
 
-    // 2. Check highest active official skill evaluation grade (A > B > C)
+  public getHighestSkillGradeForUser(scopeKey?: string, userId?: string): 'A' | 'B' | 'C' | 'D' | 'none' {
+    const raw = String(scopeKey || '').trim();
+    const digits = raw.replace(/\D/g, '');
+    const normalizedPhone = digits.length >= 10 ? normalizePhone(digits) : '';
     const clauses: string[] = [];
     const params: string[] = [];
     if (userId && userId.trim()) {
@@ -5338,21 +5491,57 @@ export class EshraghCoreDatabase {
       clauses.push('user_phone LIKE ?');
       params.push(`%${normalizedPhone.slice(-10)}`);
     }
-    if (clauses.length > 0) {
-      const rows = this.db
-        .prepare(
-          `SELECT grade FROM skill_evaluations_store
-           WHERE (${clauses.join(' OR ')})
-             AND grade IN ('A', 'B', 'C')
-             AND lifecycle_status NOT IN ('stagnant_closed')`
-        )
-        .all(...params) as Array<{ grade?: string }>;
-      const grades = new Set(rows.map((r) => String(r.grade || '')));
-      if (grades.has('A')) return 'A';
-      if (grades.has('B')) return 'B';
-      if (grades.has('C')) return 'C';
-    }
+    if (clauses.length === 0) return 'none';
+    const rows = this.db
+      .prepare(
+        `SELECT grade FROM skill_evaluations_store
+         WHERE (${clauses.join(' OR ')})
+           AND grade IN ('A', 'B', 'C', 'D')
+           AND lifecycle_status NOT IN ('stagnant_closed')`
+      )
+      .all(...params) as Array<{ grade?: string }>;
+    const grades = new Set(rows.map((r) => String(r.grade || '')));
+    if (grades.has('A')) return 'A';
+    if (grades.has('B')) return 'B';
+    if (grades.has('C')) return 'C';
+    if (grades.has('D')) return 'D';
+    return 'none';
+  }
 
+  private getHighestSkillGradeByOwnerUsername(ownerUsername?: string): 'A' | 'B' | 'C' | 'D' | 'none' {
+    const clean = String(ownerUsername || '').trim().toLowerCase();
+    if (!clean) return 'none';
+    const accs = this.db
+      .prepare('SELECT user_id, phone, social_profile_json FROM user_accounts_state')
+      .all() as Array<{ user_id?: string; phone?: string; social_profile_json?: string }>;
+    for (const acc of accs) {
+      let uname = '';
+      try {
+        const sp = acc.social_profile_json ? JSON.parse(acc.social_profile_json) : {};
+        uname = String(sp.username || '').trim().toLowerCase();
+      } catch {
+        uname = '';
+      }
+      if (uname && uname === clean) {
+        return this.getHighestSkillGradeForUser(acc.phone ? `phone_${acc.phone}` : '', acc.user_id);
+      }
+    }
+    return 'none';
+  }
+
+  public resolveEvaluatorTier(scopeKey?: string, userId?: string): EvaluatorTierKey {
+    const entityRole = this.resolveUserEntityRole(scopeKey, userId);
+    if (
+      entityRole === 'developer' ||
+      entityRole === 'general_manager' ||
+      entityRole === 'official_expert'
+    ) {
+      return 'A';
+    }
+    const highest = this.getHighestSkillGradeForUser(scopeKey, userId);
+    // Activists with Grade A or Grade B can evaluate lower levels; Grade C & D only get public star/comment!
+    if (highest === 'A') return 'A';
+    if (highest === 'B') return 'B';
     return 'public';
   }
 
@@ -5440,6 +5629,12 @@ export class EshraghCoreDatabase {
       )
       .all() as Array<Record<string, unknown>>;
 
+    const auditRows = this.db
+      .prepare(
+        `SELECT * FROM explore_review_meta_audits ORDER BY created_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
     const commentsByReview = new Map<string, PeerReviewCommentItem[]>();
     for (const c of commentRows) {
       const rid = String(c.review_id || '');
@@ -5454,6 +5649,24 @@ export class EshraghCoreDatabase {
         createdAt: String(c.created_at || ''),
       });
       commentsByReview.set(rid, list);
+    }
+
+    const auditsByReview = new Map<string, PeerReviewMetaAuditItem[]>();
+    for (const a of auditRows) {
+      const rid = String(a.review_id || '');
+      const list = auditsByReview.get(rid) || [];
+      list.push({
+        id: String(a.id || ''),
+        reviewId: rid,
+        auditorScopeKey: String(a.auditor_scope_key || ''),
+        auditorName: String(a.auditor_name || 'کارشناس رسمی'),
+        auditorEntityRole: (String(a.auditor_entity_role || 'official_expert') as UserEntityRole),
+        accuracyScore: Number(a.accuracy_score || 0),
+        verdict: (String(a.verdict || 'endorsed') as PeerReviewMetaAuditItem['verdict']),
+        note: String(a.note || ''),
+        createdAt: String(a.created_at || ''),
+      });
+      auditsByReview.set(rid, list);
     }
 
     const grouped: Record<string, Array<any>> = {};
@@ -5484,6 +5697,7 @@ export class EshraghCoreDatabase {
         evaluatorUsername: String(r.evaluator_username || ''),
         reviewBox: r.review_box === 'evaluator' ? 'evaluator' : 'public',
         evaluatorTier: (String(r.evaluator_tier || 'public') as EvaluatorTierKey),
+        evaluatorEntityRole: (String(r.evaluator_entity_role || 'activist') as UserEntityRole),
         weight: Number(r.weight || 1),
         roleTag: String(r.role_tag || ''),
         scores: {
@@ -5495,10 +5709,12 @@ export class EshraghCoreDatabase {
         totalScore: Number(r.total_score || 0),
         note: String(r.note || ''),
         vetoed: Boolean(r.vetoed),
+        vetoMode: String(r.veto_mode || (r.vetoed ? 'exclude_from_avg' : '')),
         vetoedBy: String(r.vetoed_by || ''),
         vetoedAt: String(r.vetoed_at || ''),
         vetoReason: String(r.veto_reason || ''),
         comments: commentsByReview.get(id) || [],
+        metaAudits: auditsByReview.get(id) || [],
         createdAt: String(r.created_at || ''),
         updatedAt: String(r.updated_at || ''),
       });
@@ -5528,13 +5744,33 @@ export class EshraghCoreDatabase {
     note?: string;
   }) {
     const config = this.getPeerReviewSystemConfig();
+    const entityRole = this.resolveUserEntityRole(
+      input.evaluatorScopeKey,
+      input.evaluatorUserId
+    );
     const resolvedTier = this.resolveEvaluatorTier(
       input.evaluatorScopeKey,
       input.evaluatorUserId
     );
     const requestedBox = input.reviewBox === 'evaluator' ? 'evaluator' : 'public';
-    if (requestedBox === 'evaluator' && resolvedTier === 'public') {
-      throw new Error('ثبت نقد و بررسی در باکس ارزیابان فقط برای ارزیابان سطح الف، ب یا ج مجاز است.');
+    if (requestedBox === 'evaluator') {
+      if (resolvedTier === 'public') {
+        throw new Error(
+          'کنشگران سطح ج، سطح د و کاربران عادی دسترسی ارزیابی تخصصی ندارند و فقط می‌توانند در بخش نظرات عمومی (۱ تا ۵ ستاره و نظر) مشارکت کنند.'
+        );
+      }
+      // Hierarchical lower-level check for activist evaluators (A evaluates < A; B evaluates < B)
+      if (entityRole === 'activist') {
+        const targetOwnerGrade = this.getHighestSkillGradeByOwnerUsername(input.ownerUsername);
+        const rankMap: Record<string, number> = { A: 4, B: 3, C: 2, D: 1, none: 0 };
+        const evaluatorRank = rankMap[resolvedTier] || 0;
+        const ownerRank = rankMap[targetOwnerGrade] || 0;
+        if (ownerRank >= evaluatorRank) {
+          throw new Error(
+            `کنشگران سطح ${resolvedTier === 'A' ? 'الف' : 'ب'} فقط مجاز به ارزیابی سطوح پایین‌تر از خود هستند.`
+          );
+        }
+      }
     }
 
     const effectiveBox: 'evaluator' | 'public' =
@@ -5564,10 +5800,10 @@ export class EshraghCoreDatabase {
         `INSERT INTO explore_card_reviews (
           id, target_type, target_id, target_title, activity_item_id, owner_username,
           evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
-          review_box, evaluator_tier, weight, role_tag,
+          review_box, evaluator_tier, evaluator_entity_role, weight, role_tag,
           quantity_score, quality_score, content_score, environment_score, total_score,
-          note, vetoed, vetoed_by, vetoed_at, veto_reason, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', '', ?, ?)`
+          note, vetoed, veto_mode, vetoed_by, vetoed_at, veto_reason, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', '', '', ?, ?)`
       )
       .run(
         recordId,
@@ -5582,6 +5818,7 @@ export class EshraghCoreDatabase {
         (input.evaluatorUsername || '').trim().slice(0, 120),
         effectiveBox,
         effectiveTier,
+        entityRole,
         weight,
         roleTag,
         quantity,
@@ -5758,44 +5995,165 @@ export class EshraghCoreDatabase {
     reviewId: string,
     payload: {
       vetoed: boolean;
+      vetoMode?: 'exclude_from_avg' | 'rejected' | 'none';
       actorScopeKey: string;
       actorUserId?: string;
       actorName: string;
       reason?: string;
     }
   ): { ok: boolean; targetKey: string } {
+    const entityRole = this.resolveUserEntityRole(payload.actorScopeKey, payload.actorUserId);
     const tier = this.resolveEvaluatorTier(payload.actorScopeKey, payload.actorUserId);
-    if (tier !== 'A') {
-      throw new Error('فقط ارزیابان سطح الف مجاز به وتو کردن نظرات و امتیازات عمومی هستند.');
-    }
+    const isOfficialAuthority =
+      entityRole === 'developer' ||
+      entityRole === 'general_manager' ||
+      entityRole === 'official_expert';
+
     const row = this.db
       .prepare('SELECT id, target_type, target_id, review_box FROM explore_card_reviews WHERE id = ?')
       .get(reviewId) as Record<string, unknown> | undefined;
     if (!row) {
       throw new Error('نظر یا ارزیابی مورد نظر یافت نشد.');
     }
-    if (row.review_box !== 'public') {
-      throw new Error('قابلیت وتو مخصوص نظرات و امتیازات عمومی کاربران است.');
+
+    if (row.review_box === 'evaluator' && !isOfficialAuthority) {
+      throw new Error(
+        'وتو یا رد کامل ارزیابی‌های تخصصی فقط برای کارشناس رسمی، مدیر کل و توسعه‌دهنده مجاز است.'
+      );
+    }
+    if (row.review_box === 'public' && !isOfficialAuthority && tier !== 'A') {
+      throw new Error('فقط ارزیابان سطح الف، کارشناس رسمی و مدیران مجاز به وتوی نظرات عمومی هستند.');
     }
 
+    const mode = payload.vetoed
+      ? payload.vetoMode === 'rejected'
+        ? 'rejected'
+        : 'exclude_from_avg'
+      : '';
     const now = new Date().toISOString();
     this.db
       .prepare(
         `UPDATE explore_card_reviews
-         SET vetoed = ?, vetoed_by = ?, vetoed_at = ?, veto_reason = ?, updated_at = ?
+         SET vetoed = ?, veto_mode = ?, vetoed_by = ?, vetoed_at = ?, veto_reason = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
         payload.vetoed ? 1 : 0,
+        mode,
         payload.vetoed ? payload.actorName : '',
         payload.vetoed ? now : '',
-        payload.vetoed ? String(payload.reason || 'وتو توسط ارزیاب سطح الف').trim().slice(0, 300) : '',
+        payload.vetoed
+          ? String(
+              payload.reason ||
+                (mode === 'rejected'
+                  ? 'رد کامل ارزیابی توسط کارشناس رسمی'
+                  : 'وتو و حذف از معدل کارت')
+            )
+              .trim()
+              .slice(0, 300)
+          : '',
         now,
         reviewId
       );
 
     return {
       ok: true,
+      targetKey: `${String(row.target_type)}:${String(row.target_id)}`,
+    };
+  }
+
+  public auditPeerEvaluation(
+    reviewId: string,
+    payload: {
+      auditorScopeKey: string;
+      auditorUserId?: string;
+      auditorName: string;
+      accuracyScore: number;
+      verdict: 'endorsed' | 'needs_revision' | 'vetoed_from_avg' | 'rejected';
+      note?: string;
+    }
+  ): { audit: PeerReviewMetaAuditItem; targetKey: string } {
+    const entityRole = this.resolveUserEntityRole(
+      payload.auditorScopeKey,
+      payload.auditorUserId
+    );
+    if (
+      entityRole !== 'developer' &&
+      entityRole !== 'general_manager' &&
+      entityRole !== 'official_expert'
+    ) {
+      throw new Error(
+        'ارزیابیِ ارزیابی‌های انجام‌شده فقط در اختیار کارشناس رسمی، مدیر کل و توسعه‌دهنده است.'
+      );
+    }
+    const row = this.db
+      .prepare('SELECT id, target_type, target_id FROM explore_card_reviews WHERE id = ?')
+      .get(reviewId) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('ارزیابی مورد نظر یافت نشد.');
+    }
+
+    const id = `aud_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const now = new Date().toISOString();
+    const score = Math.max(0, Math.min(100, Math.round(Number(payload.accuracyScore) || 0)));
+    const note = String(payload.note || '').trim().slice(0, 1000);
+
+    this.db
+      .prepare(
+        `INSERT INTO explore_review_meta_audits (
+          id, review_id, auditor_scope_key, auditor_name, auditor_entity_role,
+          accuracy_score, verdict, note, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        reviewId,
+        payload.auditorScopeKey.trim().slice(0, 120),
+        payload.auditorName.trim().slice(0, 120),
+        entityRole,
+        score,
+        payload.verdict,
+        note,
+        now
+      );
+
+    // If verdict is vetoed_from_avg or rejected, apply it immediately to the review
+    if (payload.verdict === 'vetoed_from_avg' || payload.verdict === 'rejected') {
+      this.vetoPeerEvaluation(reviewId, {
+        vetoed: true,
+        vetoMode: payload.verdict === 'rejected' ? 'rejected' : 'exclude_from_avg',
+        actorScopeKey: payload.auditorScopeKey,
+        actorUserId: payload.auditorUserId,
+        actorName: payload.auditorName,
+        reason:
+          note ||
+          (payload.verdict === 'rejected'
+            ? 'رد کامل ارزیابی توسط کارشناس رسمی'
+            : 'وتو و حذف از معدل توسط کارشناس رسمی'),
+      });
+    } else if (payload.verdict === 'endorsed') {
+      // Un-veto if previously vetoed and now officially endorsed
+      this.db
+        .prepare(
+          `UPDATE explore_card_reviews
+           SET vetoed = 0, veto_mode = '', vetoed_by = '', vetoed_at = '', veto_reason = '', updated_at = ?
+           WHERE id = ?`
+        )
+        .run(now, reviewId);
+    }
+
+    return {
+      audit: {
+        id,
+        reviewId,
+        auditorScopeKey: payload.auditorScopeKey,
+        auditorName: payload.auditorName,
+        auditorEntityRole: entityRole,
+        accuracyScore: score,
+        verdict: payload.verdict,
+        note,
+        createdAt: now,
+      },
       targetKey: `${String(row.target_type)}:${String(row.target_id)}`,
     };
   }
@@ -5807,7 +6165,19 @@ export class EshraghCoreDatabase {
   }): UserPeerStandingSummary {
     const config = this.getPeerReviewSystemConfig();
     const userKey = String(params.userKey || params.scopeKey || '').trim();
+    const entityRole = this.resolveUserEntityRole(params.scopeKey, params.userId);
+    const highestSkillGrade = this.getHighestSkillGradeForUser(params.scopeKey, params.userId);
     const evaluatorTier = this.resolveEvaluatorTier(params.scopeKey, params.userId);
+    const entityRoleLabelMap: Record<UserEntityRole, string> = {
+      developer: 'توسعه‌دهنده سامانه',
+      general_manager: 'مدیر کل',
+      official_expert: 'کارشناس رسمی ارزیابی',
+      activist: 'کنشگر',
+    };
+    const isOfficialAuthority =
+      entityRole === 'developer' ||
+      entityRole === 'general_manager' ||
+      entityRole === 'official_expert';
 
     // Compute weighted score per card owned by this user
     const ownerReviews = (userKey
@@ -5897,7 +6267,13 @@ export class EshraghCoreDatabase {
 
     return {
       userKey,
+      entityRole,
+      entityRoleLabel: entityRoleLabelMap[entityRole],
       evaluatorTier,
+      highestSkillGrade,
+      canEvaluateInEvaluatorBox: isOfficialAuthority || evaluatorTier === 'A' || evaluatorTier === 'B',
+      canVetoPublicComments: isOfficialAuthority || evaluatorTier === 'A',
+      canAuditAndVetoAnyEvaluation: isOfficialAuthority,
       evaluatedCardsCount: cardScores.length,
       overallWeightedScore,
       overallLevelLabel,
@@ -5906,7 +6282,7 @@ export class EshraghCoreDatabase {
       dailyCommentPointsCap: config.publicCommentDailyCap,
       specialistBadges,
       canCreateSpecialistActivity:
-        evaluatorTier === 'A' || specialistBadges.some((b) => b.granted),
+        isOfficialAuthority || evaluatorTier === 'A' || specialistBadges.some((b) => b.granted),
     };
   }
 

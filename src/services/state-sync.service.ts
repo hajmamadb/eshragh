@@ -637,6 +637,18 @@ export interface ExplorePeerEvaluationComment {
   createdAt: string;
 }
 
+export interface ExplorePeerEvaluationMetaAudit {
+  id: string;
+  reviewId: string;
+  auditorScopeKey: string;
+  auditorName: string;
+  auditorEntityRole: 'developer' | 'general_manager' | 'official_expert' | 'activist';
+  accuracyScore: number;
+  verdict: 'endorsed' | 'needs_revision' | 'vetoed_from_avg' | 'rejected';
+  note: string;
+  createdAt: string;
+}
+
 export interface ExplorePeerEvaluationRecord {
   id: string;
   targetType: 'product' | 'environment' | 'activity' | 'user';
@@ -650,6 +662,7 @@ export interface ExplorePeerEvaluationRecord {
   evaluatorUsername: string;
   reviewBox?: 'evaluator' | 'public';
   evaluatorTier?: 'A' | 'B' | 'C' | 'public';
+  evaluatorEntityRole?: 'developer' | 'general_manager' | 'official_expert' | 'activist';
   weight?: number;
   roleTag?: string;
   scores: {
@@ -661,10 +674,12 @@ export interface ExplorePeerEvaluationRecord {
   totalScore: number;
   note: string;
   vetoed?: boolean;
+  vetoMode?: 'exclude_from_avg' | 'rejected' | '';
   vetoedBy?: string;
   vetoedAt?: string;
   vetoReason?: string;
   comments?: ExplorePeerEvaluationComment[];
+  metaAudits?: ExplorePeerEvaluationMetaAudit[];
   ownerPointsDelta?: number;
   reviewerPointsDelta?: number;
   badgeGranted?: { roleTag: string; distinctCardCount: number; granted: boolean } | null;
@@ -866,6 +881,7 @@ export async function vetoPeerEvaluationInDb(
   reviewId: string,
   payload: {
     vetoed: boolean;
+    vetoMode?: 'exclude_from_avg' | 'rejected' | 'none';
     actorScopeKey: string;
     actorUserId?: string;
     actorName: string;
@@ -906,6 +922,51 @@ export async function vetoPeerEvaluationInDb(
   }
 }
 
+export async function auditPeerEvaluationInDb(
+  reviewId: string,
+  payload: {
+    auditorScopeKey: string;
+    auditorUserId?: string;
+    auditorName: string;
+    accuracyScore: number;
+    verdict: 'endorsed' | 'needs_revision' | 'vetoed_from_avg' | 'rejected';
+    note?: string;
+  }
+): Promise<{
+  ok: boolean;
+  targetKey?: string;
+  evaluationsForTarget?: ExplorePeerEvaluationRecord[];
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `/api/state/explore-evaluations/${encodeURIComponent(reviewId)}/audit`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'خطا در ثبت ارزیابیِ ارزیابی' };
+    }
+    if (data.targetKey && Array.isArray(data.evaluationsForTarget)) {
+      cachedExplorePeerEvaluations = {
+        ...cachedExplorePeerEvaluations,
+        [data.targetKey]: data.evaluationsForTarget,
+      };
+    }
+    return {
+      ok: true,
+      targetKey: data.targetKey,
+      evaluationsForTarget: data.evaluationsForTarget,
+    };
+  } catch {
+    return { ok: false, error: 'ارتباط با سرور برقرار نشد.' };
+  }
+}
+
 export async function fetchUserPeerStandingFromDb(params: {
   userKey?: string;
   scopeKey?: string;
@@ -913,7 +974,13 @@ export async function fetchUserPeerStandingFromDb(params: {
 }): Promise<{
   standing: {
     userKey: string;
+    entityRole: 'developer' | 'general_manager' | 'official_expert' | 'activist';
+    entityRoleLabel: string;
     evaluatorTier: 'A' | 'B' | 'C' | 'public';
+    highestSkillGrade: 'A' | 'B' | 'C' | 'D' | 'none';
+    canEvaluateInEvaluatorBox: boolean;
+    canVetoPublicComments: boolean;
+    canAuditAndVetoAnyEvaluation: boolean;
     evaluatedCardsCount: number;
     overallWeightedScore: number | null;
     overallLevelLabel: string;

@@ -537,22 +537,24 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
     }
   });
 
-  // Grade-A Evaluator Veto / Un-veto on a public user evaluation
+  // Veto / Reject an evaluation (Official Expert/GM/Developer on ANY review; Grade-A activist on public)
   router.post('/explore-evaluations/:reviewId/veto', (req, res) => {
     try {
       const reviewId = decodeURIComponent(req.params.reviewId || '').trim();
       const body = (req.body || {}) as {
         vetoed?: boolean;
+        vetoMode?: 'exclude_from_avg' | 'rejected' | 'none';
         actorScopeKey?: string;
         actorUserId?: string;
         actorName?: string;
         reason?: string;
       };
       if (!reviewId || !body.actorScopeKey || !body.actorName) {
-        return res.status(400).json({ error: 'مشخصات ارزیاب سطح الف برای وتو الزامی است.' });
+        return res.status(400).json({ error: 'مشخصات ارزیاب یا کارشناس برای وتو الزامی است.' });
       }
       const resVeto = db.vetoPeerEvaluation(reviewId, {
         vetoed: body.vetoed !== false,
+        vetoMode: body.vetoMode,
         actorScopeKey: String(body.actorScopeKey),
         actorUserId: body.actorUserId,
         actorName: String(body.actorName),
@@ -567,6 +569,43 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
     } catch (error) {
       return res.status(403).json({
         error: error instanceof Error ? error.message : 'خطا در اجرای وتو.',
+      });
+    }
+  });
+
+  // Official Expert / General Manager / Developer: Meta-evaluate (audit) an existing evaluation
+  router.post('/explore-evaluations/:reviewId/audit', (req, res) => {
+    try {
+      const reviewId = decodeURIComponent(req.params.reviewId || '').trim();
+      const body = (req.body || {}) as {
+        auditorScopeKey?: string;
+        auditorUserId?: string;
+        auditorName?: string;
+        accuracyScore?: number;
+        verdict?: 'endorsed' | 'needs_revision' | 'vetoed_from_avg' | 'rejected';
+        note?: string;
+      };
+      if (!reviewId || !body.auditorScopeKey || !body.auditorName || !body.verdict) {
+        return res.status(400).json({ error: 'مشخصات کارشناس رسمی و نتیجه بررسی الزامی است.' });
+      }
+      const result = db.auditPeerEvaluation(reviewId, {
+        auditorScopeKey: String(body.auditorScopeKey),
+        auditorUserId: body.auditorUserId,
+        auditorName: String(body.auditorName),
+        accuracyScore: Number(body.accuracyScore ?? 80),
+        verdict: body.verdict,
+        note: body.note,
+      });
+      const allGrouped = db.listExplorePeerEvaluations();
+      return res.json({
+        ok: true,
+        audit: result.audit,
+        targetKey: result.targetKey,
+        evaluationsForTarget: allGrouped[result.targetKey] || [],
+      });
+    } catch (error) {
+      return res.status(403).json({
+        error: error instanceof Error ? error.message : 'خطا در ثبت ارزیابیِ ارزیابی.',
       });
     }
   });

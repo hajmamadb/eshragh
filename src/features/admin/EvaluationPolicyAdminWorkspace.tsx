@@ -34,9 +34,11 @@ import { AiModelsAdminWorkspace } from './AiModelsAdminWorkspace';
 import { TsmsAdminWorkspace } from './TsmsAdminWorkspace';
 import { BaleAdminWorkspace } from './BaleAdminWorkspace';
 import { GamificationAdminWorkspace } from './gamification/GamificationAdminWorkspace';
+import { UserEntityRolesAdminPanel } from './UserEntityRolesAdminPanel';
 
 export type CoreSettingsInnerTab =
   | 'ui_content'
+  | 'entity_roles'
   | 'ai_models'
   | 'tsms'
   | 'bale'
@@ -246,6 +248,7 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
         {(
           [
             ['ui_content', 'ویرایش متون، دکمه‌ها و لوگو (دولوپر)'],
+            ['entity_roles', 'موجودیت‌های کاربری و کارشناسان رسمی'],
             ['ai_models', 'مدل‌های هوش مصنوعی'],
             ['tsms', 'تنظیمات پیامک TSMS'],
             ['bale', 'تنظیمات ربات بله'],
@@ -1141,6 +1144,11 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
       {/* TAB 7: DYNAMIC UI TEXTS, BUTTONS & CHARTER (DEVELOPER) */}
       {innerTab === 'ui_content' && (
         <UiContentAdminPanel reviewerName={reviewerName} onNotify={onNotify} />
+      )}
+
+      {/* TAB: USER ENTITY ROLES & OFFICIAL EXPERTS */}
+      {innerTab === 'entity_roles' && (
+        <UserEntityRolesAdminPanel reviewerName={reviewerName} onNotify={onNotify} />
       )}
 
       {/* TAB 8: AI MODELS */}

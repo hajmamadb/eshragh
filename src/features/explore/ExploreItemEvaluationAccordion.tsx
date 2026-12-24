@@ -18,6 +18,7 @@ import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
 import { toPersianDigits } from '../../lib/normalization';
 import {
   addPeerReviewCommentInDb,
+  auditPeerEvaluationInDb,
   ExplorePeerEvaluationRecord,
   fetchUserPeerStandingFromDb,
   submitExplorePeerEvaluation,
@@ -201,6 +202,17 @@ export const ExploreItemEvaluationAccordion: React.FC<
 }) => {
   const [activeBoxTab, setActiveBoxTab] = useState<'evaluator' | 'public'>('evaluator');
   const [myTier, setMyTier] = useState<'A' | 'B' | 'C' | 'public'>('public');
+  const [myEntityRoleLabel, setMyEntityRoleLabel] = useState('کنشگر');
+  const [canEvaluateInBox, setCanEvaluateInBox] = useState(false);
+  const [canVetoPublic, setCanVetoPublic] = useState(false);
+  const [canAuditAny, setCanAuditAny] = useState(false);
+  const [auditOpenId, setAuditOpenId] = useState<string | null>(null);
+  const [auditScore, setAuditScore] = useState<number>(85);
+  const [auditVerdict, setAuditVerdict] = useState<
+    'endorsed' | 'needs_revision' | 'vetoed_from_avg' | 'rejected'
+  >('endorsed');
+  const [auditNote, setAuditNote] = useState('');
+  const [auditingId, setAuditingId] = useState<string | null>(null);
   const [roleTagOptions, setRoleTagOptions] = useState<string[]>([
     'آفرینشگر و طراح گرافیک',
     'توزیع‌گر و مدیر رسانه',
@@ -236,6 +248,10 @@ export const ExploreItemEvaluationAccordion: React.FC<
     }).then((res) => {
       if (!mounted || !res) return;
       setMyTier(res.standing.evaluatorTier);
+      setMyEntityRoleLabel(res.standing.entityRoleLabel || 'کنشگر');
+      setCanEvaluateInBox(Boolean(res.standing.canEvaluateInEvaluatorBox));
+      setCanVetoPublic(Boolean(res.standing.canVetoPublicComments));
+      setCanAuditAny(Boolean(res.standing.canAuditAndVetoAnyEvaluation));
       setDailyCapInfo({
         used: res.standing.dailyCommentPointsUsed,
         cap: res.standing.dailyCommentPointsCap,
@@ -246,7 +262,7 @@ export const ExploreItemEvaluationAccordion: React.FC<
       if (res.config?.weights) {
         setWeightsInfo(res.config.weights);
       }
-      if (res.standing.evaluatorTier === 'public') {
+      if (!res.standing.canEvaluateInEvaluatorBox) {
         setActiveBoxTab('public');
       }
     });
@@ -267,11 +283,41 @@ export const ExploreItemEvaluationAccordion: React.FC<
 
   if (!isOpen) return null;
 
-  const isOfficialEvaluator = myTier === 'A' || myTier === 'B' || myTier === 'C';
-  const isGradeA = myTier === 'A';
+  const isOfficialEvaluator = canEvaluateInBox;
+  const isGradeA = canVetoPublic;
   const formTotal = scores.quantity + scores.quality + scores.content + scores.environment;
   const formTier = getScoreTierLabel(formTotal);
   const targetKey = `${targetType}:${targetId}`;
+
+  const handleSubmitMetaAudit = async (reviewId: string) => {
+    setAuditingId(reviewId);
+    const res = await auditPeerEvaluationInDb(reviewId, {
+      auditorScopeKey: evaluator.scopeKey,
+      auditorUserId: evaluator.userId,
+      auditorName: evaluator.fullName,
+      accuracyScore: auditScore,
+      verdict: auditVerdict,
+      note: auditNote,
+    });
+    setAuditingId(null);
+    if (!res.ok) {
+      onNotify('error', 'خطا در ثبت ارزیابیِ ارزیابی', res.error);
+      return;
+    }
+    if (res.evaluationsForTarget) {
+      onEvaluationsUpdated(targetKey, res.evaluationsForTarget);
+    }
+    setAuditOpenId(null);
+    setAuditNote('');
+    onNotify(
+      'success',
+      auditVerdict === 'rejected'
+        ? 'ارزیابی به‌طور کامل رد و از معدل حذف شد'
+        : auditVerdict === 'vetoed_from_avg'
+        ? 'ارزیابی وتو شد و در متوسط امتیاز لحاظ نمی‌شود'
+        : 'ارزیابیِ کارشناس رسمی ثبت شد'
+    );
+  };
 
   const handleSubmitReview = async (e: React.FormEvent, box: 'evaluator' | 'public') => {
     e.preventDefault();
@@ -474,16 +520,30 @@ export const ExploreItemEvaluationAccordion: React.FC<
                 return (
                   <div
                     key={rev.id}
-                    className="rounded-xl border border-indigo-200 bg-white p-3 space-y-2 text-xs"
+                    className={`rounded-xl border p-3 space-y-2 text-xs ${
+                      rev.vetoed
+                        ? 'border-rose-300 bg-rose-50/50 opacity-85'
+                        : 'border-indigo-200 bg-white'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <strong className="text-slate-900">{rev.evaluatorName}</strong>
+                        <strong className={rev.vetoed ? 'line-through text-slate-500' : 'text-slate-900'}>
+                          {rev.evaluatorName}
+                        </strong>
                         <span
                           className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${tMeta.cls}`}
                         >
                           {tMeta.label} (×{toPersianDigits(rev.weight || tMeta.weightFallback)})
                         </span>
+                        {rev.vetoed && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-300 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                            <ShieldAlert className="h-3 w-3" />
+                            {rev.vetoMode === 'rejected'
+                              ? `رد کامل‌شده (${rev.vetoedBy})`
+                              : `وتو از معدل (${rev.vetoedBy})`}
+                          </span>
+                        )}
                         {rev.roleTag && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                             <Tag className="h-2.5 w-2.5" />
@@ -491,12 +551,125 @@ export const ExploreItemEvaluationAccordion: React.FC<
                           </span>
                         )}
                       </div>
-                      <span className="rounded-lg bg-indigo-50 px-2 py-0.5 text-xs font-black text-indigo-800 tabular-nums">
-                        {toPersianDigits(rev.totalScore)} / ۱۰۰
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-lg px-2 py-0.5 text-xs font-black tabular-nums ${
+                            rev.vetoed
+                              ? 'bg-rose-100 text-rose-700 line-through'
+                              : 'bg-indigo-50 text-indigo-800'
+                          }`}
+                        >
+                          {toPersianDigits(rev.totalScore)} / ۱۰۰
+                        </span>
+                        {canAuditAny && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAuditOpenId(auditOpenId === rev.id ? null : rev.id);
+                              setAuditVerdict(rev.vetoed ? 'endorsed' : 'vetoed_from_avg');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-purple-300 bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-800 hover:bg-purple-100"
+                          >
+                            <ShieldAlert className="h-3 w-3" />
+                            ارزیابیِ ارزیابی / وتو
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    {rev.note && <p className="text-slate-700 leading-5">{rev.note}</p>}
+                    {rev.note && (
+                      <p className={`leading-5 ${rev.vetoed ? 'line-through text-slate-500' : 'text-slate-700'}`}>
+                        {rev.note}
+                      </p>
+                    )}
+
+                    {/* Official Expert Meta-Audits History */}
+                    {rev.metaAudits && rev.metaAudits.length > 0 && (
+                      <div className="rounded-lg border border-purple-200 bg-purple-50/50 p-2 space-y-1 text-[11px]">
+                        {rev.metaAudits.map((aud) => (
+                          <div key={aud.id} className="flex flex-wrap items-center justify-between gap-1 text-purple-900">
+                            <span>
+                              <strong>{aud.auditorName}</strong> (دقت: {toPersianDigits(aud.accuracyScore)}/۱۰۰ ·{' '}
+                              {aud.verdict === 'rejected'
+                                ? 'رد کامل'
+                                : aud.verdict === 'vetoed_from_avg'
+                                ? 'وتو از معدل'
+                                : aud.verdict === 'needs_revision'
+                                ? 'نیازمند اصلاح'
+                                : 'تأیید کارشناس رسمی'}
+                              ){aud.note ? `: ${aud.note}` : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Official Expert / GM / Developer Meta-Audit Inline Panel */}
+                    {canAuditAny && auditOpenId === rev.id && (
+                      <div className="rounded-xl border border-purple-300 bg-purple-50/70 p-2.5 space-y-2 text-[11px]">
+                        <div className="font-bold text-purple-900">
+                          ارزیابیِ ارزیابی توسط {myEntityRoleLabel} (تأیید، وتو از معدل یا رد کامل):
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <label className="space-y-0.5">
+                            <span className="text-slate-600">امتیاز دقت ارزیاب (۰ تا ۱۰۰)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={auditScore}
+                              onChange={(e) => setAuditScore(Number(e.target.value))}
+                              className="w-full rounded-lg border border-purple-200 bg-white px-2.5 py-1 font-bold"
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-slate-600">تصمیم نهایی روی این ارزیابی</span>
+                            <select
+                              value={auditVerdict}
+                              onChange={(e) =>
+                                setAuditVerdict(
+                                  e.target.value as
+                                    | 'endorsed'
+                                    | 'needs_revision'
+                                    | 'vetoed_from_avg'
+                                    | 'rejected'
+                                )
+                              }
+                              className="w-full rounded-lg border border-purple-200 bg-white px-2.5 py-1 font-bold"
+                            >
+                              <option value="endorsed">تأیید ارزیابی (لحاظ در معدل)</option>
+                              <option value="needs_revision">نیازمند اصلاح</option>
+                              <option value="vetoed_from_avg">وتو (حذف از متوسط امتیاز کارت)</option>
+                              <option value="rejected">رد کامل ارزیابی</option>
+                            </select>
+                          </label>
+                        </div>
+                        <input
+                          type="text"
+                          placeholder="توضیح یا دلیل کارشناس رسمی..."
+                          value={auditNote}
+                          onChange={(e) => setAuditNote(e.target.value)}
+                          className="w-full rounded-lg border border-purple-200 bg-white px-2.5 py-1.5"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAuditOpenId(null)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-600"
+                          >
+                            انصراف
+                          </button>
+                          <button
+                            type="button"
+                            disabled={auditingId === rev.id}
+                            onClick={() => void handleSubmitMetaAudit(rev.id)}
+                            className="rounded-lg bg-purple-700 px-3 py-1 font-bold text-white hover:bg-purple-800 disabled:opacity-50"
+                          >
+                            {auditingId === rev.id ? 'در حال ثبت...' : 'ثبت تصمیم کارشناس رسمی'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap gap-2 text-[10px] text-slate-400">
                       <span>کمیت: {toPersianDigits(rev.scores.quantity)}</span>
@@ -622,7 +795,7 @@ export const ExploreItemEvaluationAccordion: React.FC<
             </form>
           ) : (
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900">
-              ثبت نقد در این باکس مخصوص ارزیابان رسمی سامانه (سطوح الف، ب و ج) است. شما می‌توانید زیر نقدها دیدگاه ثبت کنید یا در تب «نظرات عمومی» امتیاز دهید.
+              نقش فعلی شما: <strong>{myEntityRoleLabel}</strong> — ثبت ارزیابی تخصصی مخصوص کارشناسان رسمی، مدیران و کنشگران سطح الف و ب (برای ارزیابی سطوح پایین‌تر) است. کنشگران سطح ج و د و سایر کاربران می‌توانند در تب «نظرات عمومی» امتیاز ستاره‌ای (۱ تا ۵) و دیدگاه ثبت کنند.
             </div>
           )}
         </div>

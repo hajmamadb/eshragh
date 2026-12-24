@@ -8,6 +8,8 @@ import type {
   MonthlyHourAllocation,
   PeerReviewSystemConfig,
   RenewalSubmissionRecord,
+  UserEntityAssignmentRecord,
+  UserEntityRole,
 } from '../types/evaluation-policy';
 
 export interface EvaluationPolicyBundle {
@@ -274,6 +276,46 @@ export async function savePeerReviewSystemConfig(
     throw new Error(data.error || 'خطا در ذخیره تنظیمات ضرایب ارزیابان');
   }
   return data.config;
+}
+
+export async function fetchUserEntityRoles(): Promise<UserEntityAssignmentRecord[]> {
+  const res = await fetch('/api/evaluation-policy/entity-roles', { cache: 'no-store' });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در دریافت موجودیت‌های کاربری');
+  }
+  return data.items || [];
+}
+
+export async function upsertUserEntityRole(payload: {
+  phone: string;
+  fullName?: string;
+  entityRole: UserEntityRole;
+  note?: string;
+  updatedBy?: string;
+}): Promise<UserEntityAssignmentRecord> {
+  const res = await fetch('/api/evaluation-policy/entity-roles', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در ذخیره موجودیت کاربری');
+  }
+  return data.item;
+}
+
+export async function deleteUserEntityRole(phone: string): Promise<boolean> {
+  const res = await fetch(
+    `/api/evaluation-policy/entity-roles/${encodeURIComponent(phone)}`,
+    { method: 'DELETE' }
+  );
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در حذف نقش موجودیت کاربری');
+  }
+  return true;
 }
 
 export async function reviewRenewalSubmission(

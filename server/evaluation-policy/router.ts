@@ -9,6 +9,7 @@ import type {
   ExpiryNotificationSettings,
   PeerReviewSystemConfig,
   UiContentConfig,
+  UserEntityRole,
 } from '../../src/types/evaluation-policy';
 
 export function createEvaluationPolicyRouter(): Router {
@@ -320,6 +321,62 @@ export function createEvaluationPolicyRouter(): Router {
       res.status(400).json({
         ok: false,
         error: error instanceof Error ? error.message : 'خطا در ذخیره متون رابط کاربری',
+      });
+    }
+  });
+
+  // GET /api/evaluation-policy/entity-roles — List Developer, General Managers, Official Experts
+  router.get('/entity-roles', (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, items: db.listUserEntityRoles() });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در دریافت موجودیت‌های کاربری',
+      });
+    }
+  });
+
+  // PUT /api/evaluation-policy/entity-roles — Assign Developer / General Manager / Official Expert / Activist
+  router.put('/entity-roles', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        phone?: string;
+        fullName?: string;
+        entityRole?: UserEntityRole;
+        note?: string;
+        updatedBy?: string;
+      };
+      if (!body.phone || !body.entityRole) {
+        res.status(400).json({ ok: false, error: 'شماره موبایل و نوع موجودیت کاربری الزامی است.' });
+        return;
+      }
+      const item = db.upsertUserEntityRole({
+        phone: String(body.phone),
+        fullName: body.fullName,
+        entityRole: body.entityRole,
+        note: body.note,
+        updatedBy: body.updatedBy,
+      });
+      res.json({ ok: true, item });
+    } catch (error) {
+      res.status(400).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در ثبت موجودیت کاربری',
+      });
+    }
+  });
+
+  // DELETE /api/evaluation-policy/entity-roles/:phone — Reset user back to Activist
+  router.delete('/entity-roles/:phone', (req: Request, res: Response) => {
+    try {
+      const phone = decodeURIComponent(req.params.phone || '').trim();
+      const ok = db.deleteUserEntityRole(phone);
+      res.json({ ok });
+    } catch (error) {
+      res.status(400).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در حذف نقش موجودیت کاربری',
       });
     }
   });
