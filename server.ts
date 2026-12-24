@@ -28,6 +28,7 @@ import { dispatchBaleNotificationOutbox } from './server/bale/notification-outbo
 import { createCatalogRouter } from './server/catalog/router';
 import { createDirectMessagesRouter } from './server/direct-messages/router';
 import { createFeedbackRouter } from './server/feedback/router';
+import { getCoreDatabase } from './server/database/core';
 import { createEvaluationPolicyRouter } from './server/evaluation-policy/router';
 import { runExpiryReminderScan } from './server/evaluation-policy/expiry-dispatcher';
 import { createDiagnosticsRouter } from './server/diagnostics/router';
@@ -116,6 +117,14 @@ app.use('/api/catalog', createCatalogRouter());
 app.use('/api/direct-messages', createDirectMessagesRouter());
 app.use('/api/feedback', createFeedbackRouter());
 app.use('/api/evaluation-policy', createEvaluationPolicyRouter());
+app.get('/r/:code', (req, res) => {
+  const target = getCoreDatabase().resolveShortLink(String(req.params.code || ''));
+  if (!target) {
+    res.redirect(302, '/my-page');
+    return;
+  }
+  res.redirect(302, target);
+});
 app.use('/api/gamification', createGamificationRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());
 app.use('/api/role-documents', createRoleDocumentsRouter());

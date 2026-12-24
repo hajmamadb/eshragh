@@ -930,6 +930,16 @@ export class EshraghCoreDatabase {
       CREATE INDEX IF NOT EXISTS idx_review_meta_audits_rev
         ON explore_review_meta_audits(review_id, created_at DESC);
 
+      CREATE TABLE IF NOT EXISTS short_links (
+        code TEXT PRIMARY KEY,
+        target_url TEXT NOT NULL,
+        clicks INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_short_links_target
+        ON short_links(target_url);
+
       INSERT OR IGNORE INTO explore_card_reviews (
         id, target_type, target_id, target_title, activity_item_id, owner_username,
         evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
@@ -7499,6 +7509,49 @@ export class EshraghCoreDatabase {
       generatedAt: new Date().toISOString(),
       users,
     };
+  }
+
+  public createOrGetShortLink(targetUrl: string): string {
+    const cleanTarget = String(targetUrl || '').trim();
+    if (!cleanTarget) return '';
+    const existing = this.db
+      .prepare('SELECT code FROM short_links WHERE target_url = ? LIMIT 1')
+      .get(cleanTarget) as { code?: string } | undefined;
+    if (existing?.code) return existing.code;
+
+    const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const bytes = crypto.randomBytes(6);
+      let code = '';
+      for (let i = 0; i < 6; i++) {
+        code += alphabet[bytes[i] % alphabet.length];
+      }
+      const collision = this.db
+        .prepare('SELECT code FROM short_links WHERE code = ?')
+        .get(code);
+      if (!collision) {
+        this.db
+          .prepare('INSERT INTO short_links (code, target_url, clicks, created_at) VALUES (?, ?, 0, ?)')
+          .run(code, cleanTarget, new Date().toISOString());
+        return code;
+      }
+    }
+    const fallback = crypto.randomBytes(4).toString('hex');
+    this.db
+      .prepare('INSERT OR REPLACE INTO short_links (code, target_url, clicks, created_at) VALUES (?, ?, 0, ?)')
+      .run(fallback, cleanTarget, new Date().toISOString());
+    return fallback;
+  }
+
+  public resolveShortLink(code: string): string | null {
+    const clean = String(code || '').trim().toLowerCase();
+    if (!/^[a-z0-9_-]{4,16}$/.test(clean)) return null;
+    const row = this.db
+      .prepare('SELECT target_url FROM short_links WHERE code = ?')
+      .get(clean) as { target_url?: string } | undefined;
+    if (!row?.target_url) return null;
+    this.db.prepare('UPDATE short_links SET clicks = clicks + 1 WHERE code = ?').run(clean);
+    return row.target_url;
   }
 
   public getUnifiedDatabaseOverview(): UnifiedDatabaseOverview {

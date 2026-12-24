@@ -94,9 +94,17 @@ export async function runExpiryReminderScan(options?: {
 
       const base = (settings.baseActionUrl || 'https://masalname.ir/my-page').replace(/\/$/, '');
       const sep = base.includes('?') ? '&' : '?';
-      const actionUrl = `${base}${sep}renewalItem=${encodeURIComponent(itemId)}${
+      const fullActionUrl = `${base}${sep}renewalItem=${encodeURIComponent(itemId)}${
         cardId ? `&renewalCard=${encodeURIComponent(cardId)}` : ''
       }`;
+      let origin = 'https://masalname.ir';
+      try {
+        origin = new URL(base).origin;
+      } catch {
+        origin = 'https://masalname.ir';
+      }
+      const shortCode = db.createOrGetShortLink(fullActionUrl);
+      const actionUrl = shortCode ? `${origin}/r/${shortCode}` : fullActionUrl;
       const remainingText =
         remainingDays <= 0
           ? 'اعتبار این نقش‌ـ‌مهارت امروز به پایان رسیده است'
