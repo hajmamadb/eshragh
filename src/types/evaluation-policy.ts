@@ -305,3 +305,29 @@ export interface UserPeerStandingSummary {
   specialistBadges: UserSpecialistBadgeItem[];
   canCreateSpecialistActivity: boolean;
 }
+
+export interface UiContentConfig {
+  brandLogoUrl: string;
+  brandTitleImageUrl: string;
+  authLoginTabLabel: string;
+  authRegisterTabLabel: string;
+  authLoginButtonLabel: string;
+  authOtherMethodsTitle: string;
+  authBaleButtonLabel: string;
+  authOtpButtonLabel: string;
+  authGovGatewayButtonLabel: string;
+  authHawzahButtonLabel: string;
+  authRegisterCharterTitle: string;
+  authRegisterCharterText: string;
+  authRegisterCharterMoreLabel: string;
+  authRegisterCharterLessLabel: string;
+  authRegisterCharterCheckboxLabel: string;
+  authRegisterSubmitLabel: string;
+  authRegisterOtherMethodsTitle: string;
+  authRegisterGovButtonLabel: string;
+  authRegisterHawzahButtonLabel: string;
+  authShahkarFallbackNotice: string;
+  authShahkarDocUploadLabel: string;
+  updatedBy: string;
+  updatedAt: string;
+}

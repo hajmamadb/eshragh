@@ -46,20 +46,8 @@ export const ActivityCoverPreview: React.FC<ActivityCoverPreviewProps> = ({
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-brand-primary/65 via-brand-primary/15 to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-brand-primary/35 via-transparent to-transparent"
       />
-
-      <button
-        type="button"
-        onClick={handleOpen}
-        aria-label={`بزرگ‌نمایی تصویر شاخص ${title}`}
-        className={`absolute bottom-2 end-2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-[10px] border border-brand-surface/25 bg-brand-primary/80 text-brand-surface backdrop-blur-sm transition-colors duration-200 hover:bg-brand-primary ${
-          compact ? 'px-2' : 'px-3'
-        }`}
-      >
-        <Maximize2 className="h-4 w-4 shrink-0" />
-        {!compact && <span className="text-[11px] font-bold">بزرگ‌نمایی</span>}
-      </button>
     </div>
   );
 };

@@ -697,11 +697,20 @@ export const MyPage: React.FC<MyPageProps> = ({
       return;
     }
 
-    const cleanUser = editUsername
-      .trim()
-      .replace(/^@+/, '')
+    const rawUserInput = editUsername.trim().replace(/^@+/, '');
+    const cleanUser = rawUserInput
+      .replace(/\s+/g, '_')
       .replace(/[^A-Za-z0-9._-]/g, '')
       .slice(0, 32);
+
+    if (rawUserInput && cleanUser.length < 3) {
+      onNotify(
+        'error',
+        'نام کاربری معتبر نیست',
+        'نام کاربری باید حداقل ۳ کاراکتر با حروف انگلیسی، عدد، نقطه یا زیرخط (_) باشد.'
+      );
+      return;
+    }
 
     onUpdateProfile?.({
       firstName: cleanFirst || user?.firstName || 'کاربر',
@@ -709,15 +718,18 @@ export const MyPage: React.FC<MyPageProps> = ({
       province: cleanProvince,
     });
 
-    setSocial((prev) => ({
-      ...prev,
+    const nextSocial = {
+      ...social,
       username: cleanUser || buildDefaultUsername(user),
       bio: cleanBio,
       groups: editGroups,
-    }));
+    };
+    writeScopedStorage(STORAGE_KEYS.SOCIAL_PROFILE, nextSocial, accountScopeKey);
+    setSocial(nextSocial);
+    setEditUsername(nextSocial.username);
     setScreenView('profile');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    onNotify('success', 'تغییرات پروفایل با موفقیت ذخیره شد');
+    onNotify('success', 'تغییرات پروفایل و نام کاربری با موفقیت ذخیره شد');
   };
 
   const handleAddGroup = () => {

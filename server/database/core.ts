@@ -92,6 +92,7 @@ import type {
   PeerReviewSystemConfig,
   RenewalStatusChoice,
   RenewalSubmissionRecord,
+  UiContentConfig,
   UserPeerStandingSummary,
 } from '../../src/types/evaluation-policy';
 import {
@@ -5155,6 +5156,81 @@ export class EshraghCoreDatabase {
     }
 
     return profiles;
+  }
+
+  public getDefaultUiContentConfig(): UiContentConfig {
+    return {
+      brandLogoUrl: '/assets/logo-eshragh.svg',
+      brandTitleImageUrl: '/assets/title-eshragh.png',
+      authLoginTabLabel: 'ورود',
+      authRegisterTabLabel: 'ثبت‌نام',
+      authLoginButtonLabel: 'ورود به سامانه',
+      authOtherMethodsTitle: 'مسیرهای دیگر ورود',
+      authBaleButtonLabel: 'ورود با بله',
+      authOtpButtonLabel: 'رمز یک‌بارمصرف پیامکی',
+      authGovGatewayButtonLabel: 'درگاه دولت من',
+      authHawzahButtonLabel: 'مرکز خدمات حوزه',
+      authRegisterCharterTitle: 'معرفی اشراق و امضای عهدنامه',
+      authRegisterCharterText:
+        'شبکه کنشگری رسانه‌ای اشراق بستری برای شناسایی، هم‌افزایی، ارزیابی حرفه‌ای و شبکه‌سازی کنشگران، آفرینشگران، توزیع‌گران و پژوهشگران فضای مجازی در راستای جهاد تبیین و ترویج معارف دینی است.\nعضویت در شبکه اشراق به معنای تعهد به اصالت محتوا، صداقت در ارائه مستندات و آثار، رعایت اخلاق حرفه‌ای رسانه‌ای، پایبندی به قوانین جمهوری اسلامی ایران و مشارکت فعال در هم‌افزایی شبکه‌ای است.\nبا امضای این عهدنامه متعهد می‌شوید اطلاعات هویتی و شواهد فعالیت‌های خود را به‌درستی ثبت کرده و در جهت ارتقای کیفی جریان رسانه‌ای مؤمن و انقلابی همکاری نمایید.',
+      authRegisterCharterMoreLabel: 'بیشتر...',
+      authRegisterCharterLessLabel: 'بستن متن',
+      authRegisterCharterCheckboxLabel: 'موارد ذکر شده را مطالعه کردم و عهدنامه را امضا می‌کنم.',
+      authRegisterSubmitLabel: 'تطبیق شاهکار و ادامه',
+      authRegisterOtherMethodsTitle: 'ثبت‌نام از مسیرهای دیگر',
+      authRegisterGovButtonLabel: 'ثبت‌نام از درگاه دولت',
+      authRegisterHawzahButtonLabel: 'ثبت‌نام از درگاه مرکز خدمات حوزه',
+      authShahkarFallbackNotice:
+        'تطبیق خودکار شاهکار انجام نشد؛ لطفاً مشخصات هویتی خود را کامل کرده و تصویر یکی از مدارک هویتی (صفحه نخست شناسنامه یا کارت ملی) را جهت احراز بارگذاری نمایید.',
+      authShahkarDocUploadLabel: 'بارگذاری تصویر مدرک هویتی (صفحه نخست شناسنامه یا کارت ملی) — الزامی',
+      updatedBy: 'سیستم',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public getUiContentConfig(): UiContentConfig {
+    const defaults = this.getDefaultUiContentConfig();
+    const row = this.db
+      .prepare('SELECT payload_json, updated_by, updated_at FROM evaluation_policy_store WHERE policy_key = ?')
+      .get('ui_content_config') as Record<string, unknown> | undefined;
+    if (!row || typeof row.payload_json !== 'string') return defaults;
+    try {
+      const parsed = JSON.parse(row.payload_json) as Partial<UiContentConfig>;
+      return {
+        ...defaults,
+        ...parsed,
+        updatedBy: String(row.updated_by || parsed.updatedBy || defaults.updatedBy),
+        updatedAt: String(row.updated_at || parsed.updatedAt || defaults.updatedAt),
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveUiContentConfig(
+    input: Partial<UiContentConfig>,
+    updatedBy: string
+  ): UiContentConfig {
+    const current = this.getUiContentConfig();
+    const now = new Date().toISOString();
+    const merged: UiContentConfig = {
+      ...current,
+      ...input,
+      updatedBy: updatedBy || 'دولوپر',
+      updatedAt: now,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO evaluation_policy_store (policy_key, version, payload_json, updated_by, updated_at)
+         VALUES ('ui_content_config', 1, ?, ?, ?)
+         ON CONFLICT(policy_key) DO UPDATE SET
+           version = evaluation_policy_store.version + 1,
+           payload_json = excluded.payload_json,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .run(JSON.stringify(merged), merged.updatedBy, now);
+    return merged;
   }
 
   public getDefaultPeerReviewSystemConfig(): PeerReviewSystemConfig {

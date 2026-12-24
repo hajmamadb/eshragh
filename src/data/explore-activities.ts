@@ -46,6 +46,7 @@ export interface ExploreActivityItem {
   ownerIdentityVerified?: boolean;
   ownerUsername: string;
   ownerInitials: string;
+  ownerAvatarDataUrl?: string;
   ownerProvince: string;
   ownerCity: string;
   ownerGroup: string;

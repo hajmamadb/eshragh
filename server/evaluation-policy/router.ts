@@ -8,6 +8,7 @@ import type {
   EvaluationPolicyConfig,
   ExpiryNotificationSettings,
   PeerReviewSystemConfig,
+  UiContentConfig,
 } from '../../src/types/evaluation-policy';
 
 export function createEvaluationPolicyRouter(): Router {
@@ -289,6 +290,36 @@ export function createEvaluationPolicyRouter(): Router {
       res.status(400).json({
         ok: false,
         error: error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات ضرایب ارزیابان',
+      });
+    }
+  });
+
+  // GET /api/evaluation-policy/ui-content — Dynamic UI texts, button labels, logos & charter
+  router.get('/ui-content', (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, content: db.getUiContentConfig() });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در خواندن متون و تنظیمات رابط کاربری',
+      });
+    }
+  });
+
+  // PUT /api/evaluation-policy/ui-content — Developer/Super Admin updates any UI text or label
+  router.put('/ui-content', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        content?: Partial<UiContentConfig>;
+        updatedBy?: string;
+      };
+      const payload = body.content ?? (req.body as Partial<UiContentConfig>);
+      const saved = db.saveUiContentConfig(payload, String(body.updatedBy || 'دولوپر'));
+      res.json({ ok: true, content: saved });
+    } catch (error) {
+      res.status(400).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در ذخیره متون رابط کاربری',
       });
     }
   });

@@ -341,7 +341,16 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       username?: string;
       groups?: string[];
       followersCount?: number;
+      avatarDataUrl?: string;
     }>(STORAGE_KEYS.SOCIAL_PROFILE, {}, accountScopeKey);
+
+    const avatarByUserKey = new Map<string, string>();
+    for (const p of dbProfiles) {
+      if (p.avatarDataUrl) {
+        if (p.userId) avatarByUserKey.set(p.userId, p.avatarDataUrl);
+        if (p.username) avatarByUserKey.set(p.username.toLowerCase(), p.avatarDataUrl);
+      }
+    }
 
     const ownerUsername =
       socialMeta.username?.trim() ||
@@ -349,12 +358,17 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     const ownerGroup = socialMeta.groups?.[0] || '';
     const ownerProvince = user?.province || 'ثبت نشده';
     const ownerCity = user?.province || 'ثبت نشده';
+    const ownAvatar =
+      socialMeta.avatarDataUrl ||
+      (user?.id ? avatarByUserKey.get(user.id) : undefined) ||
+      avatarByUserKey.get(ownerUsername.toLowerCase());
 
     const ownItems: ExploreActivityItem[] = activity.profileCards.map((card) => ({
       id: `own-${card.id}`,
       ownerFullName: currentUserFullName,
       ownerUsername,
       ownerInitials: currentUserInitials,
+      ownerAvatarDataUrl: ownAvatar,
       ownerProvince,
       ownerCity,
       ownerGroup,
@@ -374,6 +388,9 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     for (const entry of dbCommunityEntries) {
       if (user?.id && entry.userId === user.id) continue;
       if (entry.username.toLowerCase() === ownerUsername.toLowerCase()) continue;
+      const entryAvatar =
+        avatarByUserKey.get(entry.userId) ||
+        avatarByUserKey.get(entry.username.toLowerCase());
       for (const card of entry.profileCards || []) {
         if (!card?.id || ownCardIds.has(card.id)) continue;
         dbOtherItems.push({
@@ -382,6 +399,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           ownerIdentityVerified: entry.identityVerified,
           ownerUsername: entry.username,
           ownerInitials: entry.initials,
+          ownerAvatarDataUrl: entryAvatar,
           ownerProvince: entry.province,
           ownerCity: entry.province,
           ownerGroup: entry.groups[0] || '',
@@ -405,6 +423,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     currentUserInitials,
     accountScopeKey,
     dbCommunityEntries,
+    dbProfiles,
   ]);
 
   const filteredItems = useMemo(() => {
@@ -1091,9 +1110,17 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                     }}
                     className="flex w-full items-center gap-1.5 min-w-0 text-start"
                   >
-                    <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-gradient text-[10px] font-bold text-brand-surface">
-                      {item.ownerInitials}
-                    </span>
+                    {item.ownerAvatarDataUrl ? (
+                      <img
+                        src={item.ownerAvatarDataUrl}
+                        alt={item.ownerFullName}
+                        className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-ui-border"
+                      />
+                    ) : (
+                      <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-gradient text-[10px] font-bold text-brand-surface">
+                        {item.ownerInitials}
+                      </span>
+                    )}
                     <span className="text-[11px] font-bold text-brand-text truncate">
                       {item.ownerFullName}
                     </span>
@@ -1175,9 +1202,17 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                     >
                       {/* Circular Profile Avatar */}
                       <div className="relative shrink-0">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-gradient text-xs font-bold text-brand-surface">
-                          {item.ownerInitials}
-                        </div>
+                        {item.ownerAvatarDataUrl ? (
+                          <img
+                            src={item.ownerAvatarDataUrl}
+                            alt={item.ownerFullName}
+                            className="h-10 w-10 rounded-full object-cover ring-1 ring-ui-border"
+                          />
+                        ) : (
+                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-gradient text-xs font-bold text-brand-surface">
+                            {item.ownerInitials}
+                          </div>
+                        )}
                       </div>
 
                       {/* Profile ID & City inside Folder Tab */}

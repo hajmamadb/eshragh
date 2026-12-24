@@ -30,6 +30,7 @@ import {
   SEMINARY_LEVELS,
 } from '../../data/activity-catalog';
 import { toPersianDigits } from '../../lib/normalization';
+import { useUiContent } from '../../hooks/useUiContent';
 import {
   FOREIGN_UNIQUE_CODE_LENGTH,
   IRAN_MOBILE_LENGTH,
@@ -124,6 +125,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     mode?: 'live' | 'sandbox';
     message: string;
   } | null>(null);
+  const [shahkarFallbackActive, setShahkarFallbackActive] = useState(false);
+  const [identityDocDataUrl, setIdentityDocDataUrl] = useState('');
+  const [identityDocFileName, setIdentityDocFileName] = useState('');
+  const [charterExpanded, setCharterExpanded] = useState(false);
+  const uiContent = useUiContent();
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [province, setProvince] = useState('تهران');
@@ -350,10 +356,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     setIsVerifyingShahkar(false);
 
     if (!verification.matched) {
-      setRegError(verification.message);
+      setShahkarFallbackActive(true);
+      setRegError(null);
+      setRegStep(2);
       return;
     }
 
+    setShahkarFallbackActive(false);
     setShahkarResult({
       trackingId: verification.trackingId,
       mode: verification.mode,
@@ -376,6 +385,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
     }
     if (!province) {
       setRegError('لطفاً استان محل سکونت را انتخاب کنید.');
+      return;
+    }
+    if (shahkarFallbackActive && !identityDocDataUrl) {
+      setRegError('در حالت عدم تطبیق شاهکار، بارگذاری تصویر مدرک هویتی (صفحه نخست شناسنامه یا کارت ملی) الزامی است.');
       return;
     }
     if (!acceptedTerms) {
@@ -469,185 +482,105 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
   return (
     <div className="mobile-viewport-canvas">
       <div className="mobile-app-frame flex flex-col">
-        {/* Mobile Brand Header (brand-gradient allowed on header per PRD 10.1) */}
-        <header className="bg-brand-gradient px-4 pt-6 pb-10 text-brand-surface">
-          <EshraghLogo size="md" showTagline variant="onBrand" />
-          <h1 className="mt-4 text-lg font-bold text-brand-surface text-balance">
-            پنجره ورود کنشگران رسانه‌ای
-          </h1>
-          <p className="mt-1 text-xs font-normal text-brand-surface/90">
-            معرفی محیط‌های فعالیت، پایش رشد و مدیریت نقش‌ها و مهارت‌ها در بستر موبایل
-          </p>
+        {/* Clean White Brand Header (focused visual hierarchy per 2 Dey feedback) */}
+        <header className="bg-white border-b border-ui-border px-4 pt-5 pb-4 flex items-center justify-center gap-3">
+          <img
+            src={uiContent.brandLogoUrl}
+            alt="لوگوی اشراق"
+            className="h-11 w-11 object-contain shrink-0"
+          />
+          <img
+            src={uiContent.brandTitleImageUrl}
+            alt="شبکه کنشگری رسانه‌ای اشراق"
+            className="h-9 max-w-[200px] object-contain"
+          />
         </header>
 
-        {/* Main Mobile Card */}
-        <main className="flex-1 px-4 -mt-5 pb-8 motion-enter">
-          <div className="rounded-[16px] border border-ui-border bg-brand-surface p-4 shadow-sm">
-            {/* Segmented Auth Tabs (48px touch targets) */}
-            <div
-              role="tablist"
-              aria-label="حالت ورود یا ثبت‌نام"
-              className="grid grid-cols-2 gap-1.5 rounded-[12px] border border-ui-border bg-ui-subtle p-1"
+        {/* Main Mobile Container */}
+        <main className="flex-1 px-4 pt-4 pb-8 motion-enter space-y-3">
+          {/* Segmented Auth Tabs OUTSIDE & ABOVE the main card */}
+          <div
+            role="tablist"
+            aria-label="حالت ورود یا ثبت‌نام"
+            className="grid grid-cols-2 gap-1.5 rounded-[12px] border border-ui-border bg-ui-subtle p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'login'}
+              onClick={() => {
+                setActiveTab('login');
+                setLoginError(null);
+              }}
+              className={`min-h-[46px] rounded-[9px] px-3 text-sm font-bold transition-colors duration-200 whitespace-nowrap ${
+                activeTab === 'login'
+                  ? 'bg-brand-surface text-brand-primary shadow-xs'
+                  : 'text-status-gray font-medium hover:text-brand-primary'
+              }`}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'login'}
-                onClick={() => {
-                  setActiveTab('login');
-                  setLoginError(null);
-                }}
-                className={`min-h-[48px] rounded-[8px] px-3 text-sm font-bold transition-colors duration-200 whitespace-nowrap ${
-                  activeTab === 'login'
-                    ? 'bg-brand-surface text-brand-primary shadow-xs'
-                    : 'text-status-gray font-medium hover:text-brand-primary'
-                }`}
-              >
-                ورود به اشراق
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'register'}
-                onClick={() => {
-                  setActiveTab('register');
-                  setRegError(null);
-                }}
-                className={`min-h-[48px] rounded-[8px] px-3 text-sm font-bold transition-colors duration-200 whitespace-nowrap ${
-                  activeTab === 'register'
-                    ? 'bg-brand-surface text-brand-primary shadow-xs'
-                    : 'text-status-gray font-medium hover:text-brand-primary'
-                }`}
-              >
-                ایجاد حساب کاربری
-              </button>
-            </div>
+              {uiContent.authLoginTabLabel}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'register'}
+              onClick={() => {
+                setActiveTab('register');
+                setRegError(null);
+              }}
+              className={`min-h-[46px] rounded-[9px] px-3 text-sm font-bold transition-colors duration-200 whitespace-nowrap ${
+                activeTab === 'register'
+                  ? 'bg-brand-surface text-brand-primary shadow-xs'
+                  : 'text-status-gray font-medium hover:text-brand-primary'
+              }`}
+            >
+              {uiContent.authRegisterTabLabel}
+            </button>
+          </div>
 
+          <div className="rounded-[16px] border border-ui-border bg-brand-surface p-4 shadow-sm">
             {/* LOGIN TAB */}
             {activeTab === 'login' && (
-              <div className="mt-4">
+              <div>
                 {loginMode === 'password' && (
                   <form onSubmit={handlePasswordLoginSubmit} className="space-y-4">
-                    {/* Nationality Switch */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-base font-bold text-brand-primary">خوش آمدید</h2>
-                        <div className="inline-flex rounded-[8px] border border-ui-border bg-ui-subtle p-0.5 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLoginNationality('iranian');
-                              setLoginError(null);
-                            }}
-                            className={`min-h-[36px] rounded-[6px] px-3 font-medium transition-colors duration-200 whitespace-nowrap ${
-                              loginNationality === 'iranian'
-                                ? 'bg-brand-surface text-brand-primary font-bold shadow-xs'
-                                : 'text-status-gray'
-                            }`}
-                          >
-                            ایرانی
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLoginNationality('foreign');
-                              setLoginError(null);
-                            }}
-                            className={`min-h-[36px] rounded-[6px] px-3 font-medium transition-colors duration-200 whitespace-nowrap ${
-                              loginNationality === 'foreign'
-                                ? 'bg-brand-surface text-brand-primary font-bold shadow-xs'
-                                : 'text-status-gray'
-                            }`}
-                          >
-                            اتباع (کد یکتا)
-                          </button>
-                        </div>
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <label
+                          htmlFor="login-phone"
+                          className="text-xs font-bold text-brand-primary"
+                        >
+                          شماره همراه (نام کاربری)
+                        </label>
+                        <bdi
+                          dir="ltr"
+                          className="text-xs font-normal text-status-gray tabular-nums"
+                        >
+                          {toPersianDigits(loginPhone.length)} /{' '}
+                          {toPersianDigits(IRAN_MOBILE_LENGTH)}
+                        </bdi>
                       </div>
-                      <p className="text-xs font-normal text-status-gray">
-                        {loginNationality === 'iranian'
-                          ? 'با شماره همراه یا یکی از درگاه‌های رسمی زیر وارد شوید.'
-                          : 'ورود کاربر اتباع صرفاً از طریق کد یکتای ۱۲ رقمی انجام می‌شود.'}
-                      </p>
+                      <div className="relative">
+                        <Phone className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
+                        <input
+                          id="login-phone"
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={IRAN_MOBILE_LENGTH}
+                          dir="ltr"
+                          value={loginPhone}
+                          onChange={(e) => {
+                            setLoginNationality('iranian');
+                            setLoginPhone(
+                              sanitizeDigitsOnly(e.target.value, IRAN_MOBILE_LENGTH)
+                            );
+                            setLoginError(null);
+                          }}
+                          placeholder="09XXXXXXXXX"
+                          className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-center text-sm font-normal text-brand-text placeholder:text-status-gray/60 tabular-nums"
+                        />
+                      </div>
                     </div>
-
-                    {loginNationality === 'iranian' ? (
-                      <div>
-                        <div className="mb-1.5 flex items-center justify-between">
-                          <label
-                            htmlFor="login-phone"
-                            className="text-xs font-bold text-brand-primary"
-                          >
-                            شماره همراه
-                          </label>
-                          <bdi
-                            dir="ltr"
-                            className="text-xs font-normal text-status-gray tabular-nums"
-                          >
-                            {toPersianDigits(loginPhone.length)} /{' '}
-                            {toPersianDigits(IRAN_MOBILE_LENGTH)}
-                          </bdi>
-                        </div>
-                        <div className="relative">
-                          <Phone className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
-                          <input
-                            id="login-phone"
-                            type="tel"
-                            inputMode="numeric"
-                            maxLength={IRAN_MOBILE_LENGTH}
-                            dir="ltr"
-                            value={loginPhone}
-                            onChange={(e) => {
-                              setLoginPhone(
-                                sanitizeDigitsOnly(e.target.value, IRAN_MOBILE_LENGTH)
-                              );
-                              setLoginError(null);
-                            }}
-                            placeholder="09XXXXXXXXX"
-                            className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-center text-sm font-normal text-brand-text placeholder:text-status-gray/60 tabular-nums"
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <div className="mb-1.5 flex items-center justify-between">
-                          <label
-                            htmlFor="login-foreign-unique"
-                            className="text-xs font-bold text-brand-primary"
-                          >
-                            کد یکتای اتباع (۱۲ رقمی)
-                          </label>
-                          <bdi
-                            dir="ltr"
-                            className="text-xs font-normal text-status-gray tabular-nums"
-                          >
-                            {toPersianDigits(loginForeignUniqueCode.length)} /{' '}
-                            {toPersianDigits(FOREIGN_UNIQUE_CODE_LENGTH)}
-                          </bdi>
-                        </div>
-                        <div className="relative">
-                          <Globe className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
-                          <input
-                            id="login-foreign-unique"
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={FOREIGN_UNIQUE_CODE_LENGTH}
-                            dir="ltr"
-                            value={loginForeignUniqueCode}
-                            onChange={(e) => {
-                              setLoginForeignUniqueCode(
-                                sanitizeDigitsOnly(
-                                  e.target.value,
-                                  FOREIGN_UNIQUE_CODE_LENGTH
-                                )
-                              );
-                              setLoginError(null);
-                            }}
-                            placeholder="991234567890"
-                            className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-end text-sm font-normal text-brand-text placeholder:text-status-gray/60 tabular-nums"
-                          />
-                        </div>
-                      </div>
-                    )}
 
                     <div>
                       <div className="mb-1.5 flex items-center justify-between">
@@ -657,18 +590,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                         >
                           رمز عبور
                         </label>
-                        {loginNationality === 'iranian' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLoginMode('forgot');
-                              setLoginError(null);
-                            }}
-                            className="text-xs font-medium text-brand-primary underline underline-offset-4"
-                          >
-                            فراموشی رمز عبور
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLoginMode('forgot');
+                            setLoginError(null);
+                          }}
+                          className="text-xs font-medium text-brand-primary underline underline-offset-4"
+                        >
+                          فراموشی رمز عبور
+                        </button>
                       </div>
                       <div className="relative">
                         <Lock className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
@@ -735,11 +666,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                       type="submit"
                       className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface active:scale-[0.99] transition-transform duration-200"
                     >
-                      <span>
-                        {loginNationality === 'iranian'
-                          ? 'ورود به سامانه'
-                          : 'ورود با کد یکتای اتباع'}
-                      </span>
+                      <span>{uiContent.authLoginButtonLabel}</span>
                       <ArrowLeft className="h-4 w-4" />
                     </button>
 
@@ -757,83 +684,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                         )}
                         ورود سریع با اثر انگشت یا Passkey
                       </button>
-                    )}
-
-                    {loginNationality === 'iranian' ? (
-                      <>
-                        <div className="relative py-1">
-                          <div className="absolute inset-0 flex items-center">
-                            <div className="w-full border-t border-ui-border" />
-                          </div>
-                          <div className="relative flex justify-center">
-                            <span className="bg-brand-surface px-3 text-xs font-normal text-status-gray">
-                              یا مسیرهای ورود جایگزین
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* 4 Alternative Login Buttons in 2 Rows × 2 Columns */}
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <button
-                            type="button"
-                            disabled={isRequestingOtp}
-                            onClick={() => {
-                              setLoginError(null);
-                              setLoginBotUrl(null);
-                              if (!validateIranianMobile(loginPhone)) {
-                                void sendLoginOtp('sms', 'login_otp');
-                              } else {
-                                setLoginMode('otp');
-                              }
-                            }}
-                            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap disabled:opacity-60"
-                          >
-                            <Smartphone className="h-4 w-4 shrink-0 text-brand-tertiary" />
-                            <span className="truncate">رمز یک‌بارمصرف</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isRequestingOtp}
-                            onClick={() => {
-                              setLoginError(null);
-                              setLoginBotUrl(null);
-                              if (!validateIranianMobile(loginPhone)) {
-                                void sendLoginOtp('bale', 'login_otp');
-                              } else {
-                                setLoginMode('bale_otp');
-                              }
-                            }}
-                            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap disabled:opacity-60"
-                          >
-                            <Send className="h-4 w-4 shrink-0 text-brand-tertiary" />
-                            <span className="truncate">ورود با بله</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setActiveSsoProvider('gov_sso')}
-                            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap"
-                          >
-                            <Landmark className="h-4 w-4 shrink-0 text-brand-tertiary" />
-                            <span className="truncate">درگاه یکپارچه دولت</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setActiveSsoProvider('howzeh_sso')}
-                            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap"
-                          >
-                            <BookOpen className="h-4 w-4 shrink-0 text-brand-tertiary" />
-                            <span className="truncate">مرکز خدمات حوزه</span>
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="rounded-[12px] border border-ui-border bg-ui-subtle px-3.5 py-2.5 text-xs font-normal text-brand-text">
-                        حساب‌های اتباع تنها با کد یکتای ۱۲ رقمی احراز می‌شوند. اگر هنوز ثبت‌نام
-                        نکرده‌اید، از تب «ایجاد حساب کاربری» اقدام کنید.
-                      </div>
                     )}
                   </form>
                 )}
@@ -988,150 +838,171 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
 
                 {regStep === 1 && (
                   <form onSubmit={handleRegStep1Continue} className="space-y-4">
-                    <div>
-                      <span className="block text-xs font-bold text-brand-primary mb-2">
-                        ملیت
-                      </span>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <SelectableTile
-                          compact
-                          selected={nationality === 'iranian'}
-                          onClick={() => handleNationalityChange('iranian')}
-                          title="ایرانی"
-                          icon={<IdCard className="h-4 w-4" />}
-                        />
-                        <SelectableTile
-                          compact
-                          selected={nationality === 'foreign'}
-                          onClick={() => handleNationalityChange('foreign')}
-                          title="اتباع"
-                          icon={<Globe className="h-4 w-4" />}
-                        />
-                      </div>
-                    </div>
+                    {/* Charter & Introduction Box at TOP of Registration */}
+                    <div className="rounded-[12px] border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-2">
+                      <h2 className="text-xs font-extrabold text-brand-primary">
+                        {uiContent.authRegisterCharterTitle}
+                      </h2>
+                      <p
+                        className={`text-xs leading-6 text-brand-text whitespace-pre-line ${
+                          charterExpanded ? '' : 'line-clamp-3'
+                        }`}
+                      >
+                        {uiContent.authRegisterCharterText}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setCharterExpanded((p) => !p)}
+                        className="text-xs font-bold text-brand-tertiary hover:underline"
+                      >
+                        {charterExpanded
+                          ? uiContent.authRegisterCharterLessLabel
+                          : uiContent.authRegisterCharterMoreLabel}
+                      </button>
 
-                    <div>
-                      <span className="block text-xs font-bold text-brand-primary mb-1.5">
-                        نوع شناسه هویتی
-                      </span>
-                      <div className="flex min-h-[48px] items-center justify-between rounded-[12px] border border-ui-border bg-ui-subtle px-3.5 text-xs font-medium text-brand-primary">
-                        <span>
-                          {nationality === 'iranian'
-                            ? 'کد ملی (شهروند ایرانی)'
-                            : 'کد یکتای اتباع (تنها شناسه مجاز)'}
-                        </span>
-                        <span className="text-[11px] font-normal text-status-gray">
-                          {nationality === 'iranian' ? '۱۰ رقم عددی' : '۱۲ رقم عددی'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <label
-                          htmlFor="identifier-value"
-                          className="text-xs font-bold text-brand-primary"
-                        >
-                          {identifierLabel}
-                        </label>
-                        <bdi
-                          dir="ltr"
-                          className="text-xs font-normal text-status-gray tabular-nums"
-                        >
-                          {toPersianDigits(identifierValue.length)} /{' '}
-                          {toPersianDigits(identifierMaxLength)}
-                        </bdi>
-                      </div>
-                      <input
-                        id="identifier-value"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={identifierMaxLength}
-                        dir="ltr"
-                        value={identifierValue}
-                        onChange={(e) => {
-                          setIdentifierValue(
-                            sanitizeDigitsOnly(e.target.value, identifierMaxLength)
-                          );
-                          setShahkarResult(null);
-                          setRegError(null);
-                        }}
-                        placeholder={identifierPlaceholder}
-                        className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3.5 text-end text-sm font-normal text-brand-text placeholder:text-status-gray/60 tabular-nums"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <label
-                          htmlFor="reg-phone"
-                          className="text-xs font-bold text-brand-primary"
-                        >
-                          شماره تلفن همراه (۱۱ رقمی)
-                        </label>
-                        <bdi
-                          dir="ltr"
-                          className="text-xs font-normal text-status-gray tabular-nums"
-                        >
-                          {toPersianDigits(regPhone.length)} /{' '}
-                          {toPersianDigits(IRAN_MOBILE_LENGTH)}
-                        </bdi>
-                      </div>
-                      <div className="relative">
-                        <Phone className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
+                      <label className="flex items-start gap-2.5 pt-2 border-t border-indigo-200/70 text-xs font-bold text-brand-primary cursor-pointer">
                         <input
-                          id="reg-phone"
-                          type="tel"
-                          inputMode="numeric"
-                          maxLength={IRAN_MOBILE_LENGTH}
-                          dir="ltr"
-                          value={regPhone}
+                          type="checkbox"
+                          checked={acceptedTerms}
                           onChange={(e) => {
-                            setRegPhone(
-                              sanitizeDigitsOnly(e.target.value, IRAN_MOBILE_LENGTH)
+                            setAcceptedTerms(e.target.checked);
+                            setRegError(null);
+                          }}
+                          className="mt-0.5 h-5 w-5 rounded border-ui-border-strong accent-brand-primary shrink-0"
+                        />
+                        <span>{uiContent.authRegisterCharterCheckboxLabel}</span>
+                      </label>
+                    </div>
+
+                    <fieldset
+                      disabled={!acceptedTerms}
+                      className={`space-y-4 transition-opacity ${
+                        !acceptedTerms ? 'opacity-45 pointer-events-none select-none' : ''
+                      }`}
+                    >
+                      <div>
+                        <span className="block text-xs font-bold text-brand-primary mb-2">
+                          ملیت
+                        </span>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <SelectableTile
+                            compact
+                            selected={nationality === 'iranian'}
+                            onClick={() => handleNationalityChange('iranian')}
+                            title="ایرانی"
+                            icon={<IdCard className="h-4 w-4" />}
+                          />
+                          <SelectableTile
+                            compact
+                            selected={nationality === 'foreign'}
+                            onClick={() => handleNationalityChange('foreign')}
+                            title="اتباع"
+                            icon={<Globe className="h-4 w-4" />}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <label
+                            htmlFor="identifier-value"
+                            className="text-xs font-bold text-brand-primary"
+                          >
+                            {identifierLabel}
+                          </label>
+                          <bdi
+                            dir="ltr"
+                            className="text-xs font-normal text-status-gray tabular-nums"
+                          >
+                            {toPersianDigits(identifierValue.length)} /{' '}
+                            {toPersianDigits(identifierMaxLength)}
+                          </bdi>
+                        </div>
+                        <input
+                          id="identifier-value"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={identifierMaxLength}
+                          dir="ltr"
+                          value={identifierValue}
+                          onChange={(e) => {
+                            setIdentifierValue(
+                              sanitizeDigitsOnly(e.target.value, identifierMaxLength)
                             );
                             setShahkarResult(null);
                             setRegError(null);
                           }}
-                          placeholder="09XXXXXXXXX"
-                          className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-end text-sm font-normal text-brand-text tabular-nums"
+                          placeholder={identifierPlaceholder}
+                          className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface px-3.5 text-end text-sm font-normal text-brand-text placeholder:text-status-gray/60 tabular-nums"
                         />
                       </div>
-                      <p className="mt-1.5 text-xs font-normal text-status-gray">
-                        تطبیق مالکیت شماره همراه با{' '}
-                        {nationality === 'iranian' ? 'کد ملی' : 'کد یکتا'} توسط{' '}
-                        <strong className="font-bold text-brand-primary">سامانه شاهکار</strong>{' '}
-                        الزامی است.
-                      </p>
-                    </div>
 
-                    {regError && (
-                      <div
-                        role="alert"
-                        className="flex items-start gap-2 rounded-[12px] border border-status-red/30 bg-ui-red-soft px-3.5 py-2.5 text-xs font-medium text-status-red"
-                      >
-                        <AlertCircle className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>{regError}</span>
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <label
+                            htmlFor="reg-phone"
+                            className="text-xs font-bold text-brand-primary"
+                          >
+                            شماره تلفن همراه (۱۱ رقمی)
+                          </label>
+                          <bdi
+                            dir="ltr"
+                            className="text-xs font-normal text-status-gray tabular-nums"
+                          >
+                            {toPersianDigits(regPhone.length)} /{' '}
+                            {toPersianDigits(IRAN_MOBILE_LENGTH)}
+                          </bdi>
+                        </div>
+                        <div className="relative">
+                          <Phone className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
+                          <input
+                            id="reg-phone"
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={IRAN_MOBILE_LENGTH}
+                            dir="ltr"
+                            value={regPhone}
+                            onChange={(e) => {
+                              setRegPhone(
+                                sanitizeDigitsOnly(e.target.value, IRAN_MOBILE_LENGTH)
+                              );
+                              setShahkarResult(null);
+                              setRegError(null);
+                            }}
+                            placeholder="09XXXXXXXXX"
+                            className="min-h-[48px] w-full rounded-[12px] border border-ui-border-strong bg-brand-surface ps-10 pe-3.5 text-end text-sm font-normal text-brand-text tabular-nums"
+                          />
+                        </div>
                       </div>
-                    )}
 
-                    <button
-                      type="submit"
-                      disabled={isVerifyingShahkar}
-                      className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface disabled:opacity-60"
-                    >
-                      {isVerifyingShahkar ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          <span>در حال استعلام از سامانه شاهکار...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>تطبیق شاهکار و ادامه</span>
-                          <ArrowLeft className="h-4 w-4" />
-                        </>
+                      {regError && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 rounded-[12px] border border-status-red/30 bg-ui-red-soft px-3.5 py-2.5 text-xs font-medium text-status-red"
+                        >
+                          <AlertCircle className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{regError}</span>
+                        </div>
                       )}
-                    </button>
+
+                      <button
+                        type="submit"
+                        disabled={isVerifyingShahkar || !acceptedTerms}
+                        className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface disabled:opacity-50"
+                      >
+                        {isVerifyingShahkar ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>در حال استعلام از سامانه شاهکار...</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{uiContent.authRegisterSubmitLabel}</span>
+                            <ArrowLeft className="h-4 w-4" />
+                          </>
+                        )}
+                      </button>
+                    </fieldset>
                   </form>
                 )}
 
@@ -1320,35 +1191,39 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
                       </div>
                     )}
 
-                    <div>
-                      <label className="flex min-h-[48px] items-start gap-2.5 text-xs font-normal text-brand-text cursor-pointer pt-1">
-                        <input
-                          type="checkbox"
-                          checked={acceptedTerms}
-                          onChange={(e) => {
-                            setAcceptedTerms(e.target.checked);
-                            setRegError(null);
-                          }}
-                          className="mt-1 h-5 w-5 rounded border-ui-border-strong accent-brand-primary shrink-0"
-                        />
-                        <span>
-                          <button
-                            type="button"
-                            onClick={() => setShowTermsPreview((p) => !p)}
-                            className="font-bold text-brand-primary underline underline-offset-4"
-                          >
-                            قوانین و ضوابط شبکه کنشگری اشراق
-                          </button>{' '}
-                          را مطالعه کرده و می‌پذیرم.
-                        </span>
-                      </label>
-                      {showTermsPreview && (
-                        <div className="mt-2 rounded-[12px] border border-ui-border bg-ui-subtle p-3 text-xs font-normal text-status-gray">
-                          اطلاعات ثبت‌شده برای معرفی فعالیت‌ها، پایش محیط‌ها و مدیریت نقش‌ها به کار
-                          می‌رود. تأیید نهایی مالکیت محیط‌ها و نشان‌ها بر پایه احراز انجام می‌شود.
+                    {shahkarFallbackActive && (
+                      <div className="space-y-2.5 rounded-[12px] border border-amber-300 bg-amber-50/70 p-3 text-xs">
+                        <div className="font-bold text-amber-900">
+                          {uiContent.authShahkarFallbackNotice}
                         </div>
-                      )}
-                    </div>
+                        <label className="block space-y-1.5">
+                          <span className="font-bold text-brand-primary block">
+                            {uiContent.authShahkarDocUploadLabel}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              setIdentityDocFileName(file.name);
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                setIdentityDocDataUrl(String(reader.result || ''));
+                                setRegError(null);
+                              };
+                              reader.readAsDataURL(file);
+                            }}
+                            className="w-full rounded-lg border border-amber-300 bg-white p-2 text-xs"
+                          />
+                        </label>
+                        {identityDocFileName && (
+                          <div className="text-[11px] font-bold text-emerald-700">
+                            فایل انتخاب‌شده: {identityDocFileName}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {regError && (
                       <div
@@ -1386,22 +1261,99 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
               </div>
             )}
 
-            {/* Footer Utilities */}
-            <div className="mt-5 flex flex-col gap-2 border-t border-ui-border pt-4 text-xs text-status-gray">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-status-green" />
-                <span>ذخیره‌سازی خودکار اطلاعات در دیتابیس سامانه فعال است.</span>
+          </div>
+
+          {/* Separate Box 2 for Login Alternative Pathways */}
+          {activeTab === 'login' && loginMode === 'password' && (
+            <div className="rounded-[16px] border border-ui-border bg-brand-surface p-4 shadow-sm space-y-3">
+              <div className="text-center text-xs font-bold text-status-gray">
+                {uiContent.authOtherMethodsTitle}
               </div>
-              <div className="flex items-center justify-center border-t border-ui-border/70 pt-3">
-                <span className="text-[11px] text-status-gray">
-                  نسخهٔ{' '}
-                  <bdi dir="ltr" className="font-bold text-brand-primary tabular-nums">
-                    {serverVersion}
-                  </bdi>
-                </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={isRequestingOtp}
+                  onClick={() => {
+                    setLoginError(null);
+                    setLoginBotUrl(null);
+                    if (!validateIranianMobile(loginPhone)) {
+                      void sendLoginOtp('sms', 'login_otp');
+                    } else {
+                      setLoginMode('otp');
+                    }
+                  }}
+                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap disabled:opacity-60"
+                >
+                  <Smartphone className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                  <span className="truncate">{uiContent.authOtpButtonLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isRequestingOtp}
+                  onClick={() => {
+                    setLoginError(null);
+                    setLoginBotUrl(null);
+                    if (!validateIranianMobile(loginPhone)) {
+                      void sendLoginOtp('bale', 'login_otp');
+                    } else {
+                      setLoginMode('bale_otp');
+                    }
+                  }}
+                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap disabled:opacity-60"
+                >
+                  <Send className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                  <span className="truncate">{uiContent.authBaleButtonLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSsoProvider('gov_sso')}
+                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap"
+                >
+                  <Landmark className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                  <span className="truncate">{uiContent.authGovGatewayButtonLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSsoProvider('howzeh_sso')}
+                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200 whitespace-nowrap"
+                >
+                  <BookOpen className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                  <span className="truncate">{uiContent.authHawzahButtonLabel}</span>
+                </button>
               </div>
             </div>
-          </div>
+          )}
+
+          {/* Separate Box 2 for Register Alternative Pathways */}
+          {activeTab === 'register' && regStep === 1 && (
+            <div className="rounded-[16px] border border-ui-border bg-brand-surface p-4 shadow-sm space-y-3">
+              <div className="text-center text-xs font-bold text-status-gray">
+                {uiContent.authRegisterOtherMethodsTitle}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveSsoProvider('gov_sso')}
+                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200"
+                >
+                  <Landmark className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                  <span>{uiContent.authRegisterGovButtonLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSsoProvider('howzeh_sso')}
+                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-subtle transition-colors duration-200"
+                >
+                  <BookOpen className="h-4 w-4 shrink-0 text-brand-tertiary" />
+                  <span>{uiContent.authRegisterHawzahButtonLabel}</span>
+                </button>
+              </div>
+            </div>
+          )}
         </main>
 
         <OtpVerificationModal
