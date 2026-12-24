@@ -1,11 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { KeyRound, Plus, Save, ShieldCheck, Trash2, Users } from 'lucide-react';
 import {
   deleteUserEntityRole,
+  fetchAmin1405Summary,
+  fetchRoleManagementMatrix,
   fetchUserEntityRoles,
+  saveRoleManagementMatrix,
   upsertUserEntityRole,
 } from '../../services/evaluation-policy.service';
 import type {
+  RoleManagementMatrixConfig,
+  RoleMatrixKey,
+  RolePermissionSet,
   UserEntityAssignmentRecord,
   UserEntityRole,
 } from '../../types/evaluation-policy';
@@ -21,47 +27,87 @@ const ROLE_META: Record<
 > = {
   developer: {
     label: 'توسعه‌دهنده',
-    desc: 'دسترسی کامل به کل سامانه، تنظیمات اساسی، ارزیابی، ارزیابیِ ارزیابی‌ها و وتو/رد کامل',
+    desc: 'دسترسی کامل به کل سامانه، تنظیمات اساسی + تمام اختیارات کارشناس رسمی و ارزیاب',
     badgeClass: 'bg-purple-100 text-purple-900 border-purple-300',
   },
   general_manager: {
     label: 'مدیر کل',
-    desc: 'مدیریت کامل سامانه، ارزیابی، ارزیابیِ ارزیابی‌ها و وتو/رد کامل هر ارزیابی',
+    desc: 'مدیریت کامل سامانه + تمام اختیارات کارشناس رسمی و ارزیاب (وتو، رد کامل و ارزیابیِ ارزیابی)',
     badgeClass: 'bg-indigo-100 text-indigo-900 border-indigo-300',
   },
   official_expert: {
     label: 'کارشناس رسمی',
-    desc: 'ارزیابی تخصصی همه کارت‌ها + ارزیابیِ ارزیابی‌های انجام‌شده + وتو (حذف از معدل) یا رد کامل ارزیابی',
+    desc: 'ارزیابی تخصصی همه کارت‌ها + ارزیابیِ ارزیابی‌های انجام‌شده + وتو از معدل یا رد کامل ارزیابی',
     badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
   },
   activist: {
     label: 'کنشگر',
-    desc: 'سطح الف ← ارزیابی سطوح پایین‌تر و وتو عمومی · سطح ب ← ارزیابی سطوح پایین‌تر · سطح ج و د ← فقط ستاره (۱ تا ۵) و نظر عمومی',
+    desc: 'سطح الف ← ارزیابی سطوح پایین‌تر و وتو عمومی · سطح ب ← ارزیابی سطوح پایین‌تر · سطح ج و د ← فقط ستاره و نظر عمومی',
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
   },
 };
+
+const MATRIX_ROLE_COLUMNS: Array<{ key: RoleMatrixKey; label: string }> = [
+  { key: 'developer', label: 'توسعه‌دهنده' },
+  { key: 'general_manager', label: 'مدیر کل' },
+  { key: 'official_expert', label: 'کارشناس رسمی' },
+  { key: 'activist_A', label: 'کنشگر سطح الف' },
+  { key: 'activist_B', label: 'کنشگر سطح ب' },
+  { key: 'activist_CD', label: 'کنشگر سطح ج/د' },
+];
+
+const PERMISSION_ROWS: Array<{ key: keyof RolePermissionSet; label: string }> = [
+  { key: 'canAccessAdminPanel', label: 'ورود به داشبورد مدیریت' },
+  { key: 'canEditCoreSettings', label: 'ویرایش تنظیمات اساسی، متون و فرمول‌ها' },
+  { key: 'canManageRoles', label: 'مدیریت نقش‌ها و دسترسی‌ها (Role Management)' },
+  { key: 'canVerifyStage1', label: 'احراز هویت، مالکیت و مهارت‌ها (مرحله ۱)' },
+  { key: 'canEvaluateOfficial', label: 'ارزیابی رسمی و سطح‌بندی الف/ب/ج/د' },
+  { key: 'canEvaluateCards', label: 'ثبت نقد و ارزیابی تخصصی روی کارت‌ها' },
+  { key: 'canAuditEvaluations', label: 'ارزیابیِ ارزیابی‌های انجام‌شده' },
+  { key: 'canVetoOrRejectAnyEvaluation', label: 'وتو (حذف از معدل) یا رد کامل هر ارزیابی' },
+  { key: 'canVetoPublicComments', label: 'وتوی نظرات و امتیازات عمومی کاربران' },
+  { key: 'canTagSpecialistRoles', label: 'تگ کردن نشان نقش تخصصی روی کارت‌ها' },
+  { key: 'canPublishAnnouncements', label: 'انتشار پیام‌های عمومی سامانه' },
+  { key: 'canManageUsers', label: 'مدیریت فهرست کاربران' },
+];
 
 export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps> = ({
   reviewerName,
   onNotify,
 }) => {
   const [items, setItems] = useState<UserEntityAssignmentRecord[]>([]);
+  const [matrix, setMatrix] = useState<RoleManagementMatrixConfig | null>(null);
+  const [registeredUsers, setRegisteredUsers] = useState<
+    Array<{ phone: string; fullName: string }>
+  >([]);
   const [loading, setLoading] = useState(true);
+  const [savingMatrix, setSavingMatrix] = useState(false);
+
   const [phone, setPhone] = useState('');
   const [fullName, setFullName] = useState('');
   const [entityRole, setEntityRole] = useState<UserEntityRole>('official_expert');
   const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [savingRole, setSavingRole] = useState(false);
 
   const load = async () => {
     setLoading(true);
     try {
-      const list = await fetchUserEntityRoles();
+      const [list, mat, amin] = await Promise.all([
+        fetchUserEntityRoles(),
+        fetchRoleManagementMatrix(),
+        fetchAmin1405Summary().catch(() => ({ users: [] })),
+      ]);
       setItems(list);
+      setMatrix(mat);
+      setRegisteredUsers(
+        (amin.users || [])
+          .filter((u) => Boolean(u.phone))
+          .map((u) => ({ phone: u.phone, fullName: u.fullName }))
+      );
     } catch (err) {
       onNotify(
         'error',
-        'خطا در دریافت موجودیت‌های کاربری',
+        'خطا در دریافت اطلاعات مدیریت نقش‌ها',
         err instanceof Error ? err.message : ''
       );
     } finally {
@@ -73,10 +119,38 @@ export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps>
     void load();
   }, []);
 
+  const handleTogglePermission = (roleKey: RoleMatrixKey, permKey: keyof RolePermissionSet) => {
+    if (!matrix) return;
+    setMatrix({
+      ...matrix,
+      roles: {
+        ...matrix.roles,
+        [roleKey]: {
+          ...matrix.roles[roleKey],
+          [permKey]: !matrix.roles[roleKey][permKey],
+        },
+      },
+    });
+  };
+
+  const handleSaveMatrix = async () => {
+    if (!matrix) return;
+    setSavingMatrix(true);
+    try {
+      const saved = await saveRoleManagementMatrix(matrix, reviewerName || 'توسعه‌دهنده');
+      setMatrix(saved);
+      onNotify('success', 'ماتریس مجوزهای نقش‌ها (Role Management) در دیتابیس ذخیره شد');
+    } catch (err) {
+      onNotify('error', 'خطا در ذخیره ماتریس مجوزها', err instanceof Error ? err.message : '');
+    } finally {
+      setSavingMatrix(false);
+    }
+  };
+
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!phone.trim()) return;
-    setSaving(true);
+    setSavingRole(true);
     try {
       await upsertUserEntityRole({
         phone: phone.trim(),
@@ -85,22 +159,22 @@ export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps>
         note: note.trim(),
         updatedBy: reviewerName || 'توسعه‌دهنده',
       });
-      onNotify('success', 'موجودیت کاربری ثبت و به‌روزرسانی شد');
+      onNotify('success', 'نقش کاربری با موفقیت ثبت و به‌روزرسانی شد');
       setPhone('');
       setFullName('');
       setNote('');
       await load();
     } catch (err) {
-      onNotify('error', 'خطا در ثبت موجودیت کاربری', err instanceof Error ? err.message : '');
+      onNotify('error', 'خطا در ثبت نقش کاربری', err instanceof Error ? err.message : '');
     } finally {
-      setSaving(false);
+      setSavingRole(false);
     }
   };
 
   const handleDelete = async (targetPhone: string) => {
     try {
       await deleteUserEntityRole(targetPhone);
-      onNotify('info', 'نقش به کنشگر عادی بازگردانده شد');
+      onNotify('info', 'نقش کاربر به کنشگر عادی بازگردانده شد');
       await load();
     } catch (err) {
       onNotify('error', 'حذف مجاز نیست', err instanceof Error ? err.message : '');
@@ -108,38 +182,107 @@ export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps>
   };
 
   return (
-    <div className="space-y-4" dir="rtl">
-      {/* Hierarchy Guide Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-        {(['developer', 'general_manager', 'official_expert', 'activist'] as UserEntityRole[]).map(
-          (roleKey) => {
-            const meta = ROLE_META[roleKey];
-            return (
-              <div
-                key={roleKey}
-                className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-1.5"
-              >
-                <span
-                  className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${meta.badgeClass}`}
-                >
-                  {meta.label}
-                </span>
-                <p className="text-[11px] leading-5 text-slate-600">{meta.desc}</p>
-              </div>
-            );
-          }
-        )}
-      </div>
+    <div className="space-y-5" dir="rtl">
+      {/* Section 1: Role Permission Matrix (Role Management) */}
+      {matrix && (
+        <div className="rounded-2xl border border-indigo-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <KeyRound className="h-4 w-4 text-indigo-600" />
+                ماتریس مدیریت نقش‌ها و مجوزها (Role Management)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                توسعه‌دهنده و مدیر کل به‌صورت پیش‌فرض تمام دسترسی‌های کارشناس رسمی و ارزیاب را دارند؛ تمامی مجوزها از اینجا قابل تنظیم هستند.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveMatrix}
+              disabled={savingMatrix}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingMatrix ? 'در حال ذخیره...' : 'ذخیره ماتریس دسترسی‌ها'}
+            </button>
+          </div>
 
-      {/* Assign Role Form */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-700">
+                  <th className="p-2.5">مجوز / دسترسی سیستم</th>
+                  {MATRIX_ROLE_COLUMNS.map((col) => (
+                    <th key={col.key} className="p-2.5 text-center whitespace-nowrap">
+                      {col.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {PERMISSION_ROWS.map((perm) => (
+                  <tr
+                    key={perm.key}
+                    className="border-b border-slate-100 hover:bg-slate-50/70"
+                  >
+                    <td className="p-2.5 font-semibold text-slate-800">{perm.label}</td>
+                    {MATRIX_ROLE_COLUMNS.map((col) => {
+                      const lockedDev =
+                        col.key === 'developer' &&
+                        (perm.key === 'canManageRoles' ||
+                          perm.key === 'canEditCoreSettings' ||
+                          perm.key === 'canAccessAdminPanel');
+                      return (
+                        <td key={col.key} className="p-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            disabled={lockedDev}
+                            checked={Boolean(matrix.roles[col.key]?.[perm.key])}
+                            onChange={() => handleTogglePermission(col.key, perm.key)}
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 cursor-pointer disabled:opacity-60"
+                          />
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Section 2: Assign Role to Any User */}
       <form
         onSubmit={handleAdd}
         className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
       >
         <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
           <ShieldCheck className="h-4 w-4 text-indigo-600" />
-          تخصیص یا تغییر موجودیت کاربری (توسعه‌دهنده · مدیر کل · کارشناس رسمی)
+          تخصیص نقش به کاربران (توسعه‌دهنده · مدیر کل · کارشناس رسمی · کنشگر)
         </h3>
+
+        {registeredUsers.length > 0 && (
+          <select
+            value=""
+            onChange={(e) => {
+              const u = registeredUsers.find((x) => x.phone === e.target.value);
+              if (u) {
+                setPhone(u.phone);
+                setFullName(u.fullName);
+              }
+            }}
+            className="w-full rounded-xl border border-indigo-200 bg-indigo-50/40 px-3 py-2 text-xs font-semibold text-slate-800"
+          >
+            <option value="">— انتخاب سریع از کاربران ثبت‌شده در دیتابیس —</option>
+            {registeredUsers.map((u) => (
+              <option key={u.phone} value={u.phone}>
+                {u.fullName} ({u.phone})
+              </option>
+            ))}
+          </select>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
           <input
             type="tel"
@@ -178,20 +321,20 @@ export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps>
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+            disabled={savingRole}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
-            {saving ? 'در حال ثبت...' : 'ذخیره نقش کاربری'}
+            {savingRole ? 'در حال ثبت...' : 'ذخیره نقش کاربر'}
           </button>
         </div>
       </form>
 
-      {/* Active Assigned Roles List */}
+      {/* Section 3: Active Assigned Users Table */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
         <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
           <Users className="h-4 w-4 text-indigo-600" />
-          فهرست موجودیت‌های کاربری ثبت‌شده در دیتابیس
+          کاربران دارای نقش مدیریتی و کارشناسی ثبت‌شده
         </h3>
         {loading ? (
           <div className="text-xs text-slate-500 py-4 text-center">در حال بارگذاری...</div>
@@ -202,7 +345,7 @@ export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   <th className="p-2.5">نام و نام خانوادگی</th>
                   <th className="p-2.5">شماره موبایل</th>
-                  <th className="p-2.5">موجودیت کاربری</th>
+                  <th className="p-2.5">نقش کاربری</th>
                   <th className="p-2.5">توضیحات</th>
                   <th className="p-2.5">عملیات</th>
                 </tr>

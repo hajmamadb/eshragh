@@ -271,6 +271,35 @@ export interface UserEntityAssignmentRecord {
   updatedAt: string;
 }
 
+export type RoleMatrixKey =
+  | 'developer'
+  | 'general_manager'
+  | 'official_expert'
+  | 'activist_A'
+  | 'activist_B'
+  | 'activist_CD';
+
+export interface RolePermissionSet {
+  canAccessAdminPanel: boolean;
+  canEditCoreSettings: boolean;
+  canManageRoles: boolean;
+  canVerifyStage1: boolean;
+  canEvaluateOfficial: boolean;
+  canEvaluateCards: boolean;
+  canAuditEvaluations: boolean;
+  canVetoOrRejectAnyEvaluation: boolean;
+  canVetoPublicComments: boolean;
+  canTagSpecialistRoles: boolean;
+  canPublishAnnouncements: boolean;
+  canManageUsers: boolean;
+}
+
+export interface RoleManagementMatrixConfig {
+  roles: Record<RoleMatrixKey, RolePermissionSet>;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 export interface PeerReviewMetaAuditItem {
   id: string;
   reviewId: string;

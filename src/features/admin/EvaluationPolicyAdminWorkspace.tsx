@@ -248,7 +248,7 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
         {(
           [
             ['ui_content', 'ویرایش متون، دکمه‌ها و لوگو (دولوپر)'],
-            ['entity_roles', 'موجودیت‌های کاربری و کارشناسان رسمی'],
+            ['entity_roles', 'مدیریت نقش‌ها و دسترسی‌ها (Role Management)'],
             ['ai_models', 'مدل‌های هوش مصنوعی'],
             ['tsms', 'تنظیمات پیامک TSMS'],
             ['bale', 'تنظیمات ربات بله'],

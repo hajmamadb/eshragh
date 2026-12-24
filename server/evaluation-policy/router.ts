@@ -8,6 +8,7 @@ import type {
   EvaluationPolicyConfig,
   ExpiryNotificationSettings,
   PeerReviewSystemConfig,
+  RoleManagementMatrixConfig,
   UiContentConfig,
   UserEntityRole,
 } from '../../src/types/evaluation-policy';
@@ -377,6 +378,36 @@ export function createEvaluationPolicyRouter(): Router {
       res.status(400).json({
         ok: false,
         error: error instanceof Error ? error.message : 'خطا در حذف نقش موجودیت کاربری',
+      });
+    }
+  });
+
+  // GET /api/evaluation-policy/role-matrix — Role Management Permission Matrix
+  router.get('/role-matrix', (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, matrix: db.getRoleManagementMatrix() });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در خواندن ماتریس مجوزهای نقش‌ها',
+      });
+    }
+  });
+
+  // PUT /api/evaluation-policy/role-matrix — Developer / GM updates granular permissions
+  router.put('/role-matrix', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        matrix?: Partial<RoleManagementMatrixConfig>;
+        updatedBy?: string;
+      };
+      const payload = body.matrix ?? (req.body as Partial<RoleManagementMatrixConfig>);
+      const saved = db.saveRoleManagementMatrix(payload, String(body.updatedBy || 'توسعه‌دهنده'));
+      res.json({ ok: true, matrix: saved });
+    } catch (error) {
+      res.status(400).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در ذخیره ماتریس مجوزهای نقش‌ها',
       });
     }
   });

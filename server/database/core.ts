@@ -93,6 +93,9 @@ import type {
   PeerReviewSystemConfig,
   RenewalStatusChoice,
   RenewalSubmissionRecord,
+  RoleManagementMatrixConfig,
+  RoleMatrixKey,
+  RolePermissionSet,
   UiContentConfig,
   UserEntityAssignmentRecord,
   UserEntityRole,
@@ -5357,6 +5360,187 @@ export class EshraghCoreDatabase {
     return merged;
   }
 
+  public getDefaultRoleManagementMatrix(): RoleManagementMatrixConfig {
+    return {
+      roles: {
+        developer: {
+          canAccessAdminPanel: true,
+          canEditCoreSettings: true,
+          canManageRoles: true,
+          canVerifyStage1: true,
+          canEvaluateOfficial: true,
+          canEvaluateCards: true,
+          canAuditEvaluations: true,
+          canVetoOrRejectAnyEvaluation: true,
+          canVetoPublicComments: true,
+          canTagSpecialistRoles: true,
+          canPublishAnnouncements: true,
+          canManageUsers: true,
+        },
+        general_manager: {
+          canAccessAdminPanel: true,
+          canEditCoreSettings: true,
+          canManageRoles: true,
+          canVerifyStage1: true,
+          canEvaluateOfficial: true,
+          canEvaluateCards: true,
+          canAuditEvaluations: true,
+          canVetoOrRejectAnyEvaluation: true,
+          canVetoPublicComments: true,
+          canTagSpecialistRoles: true,
+          canPublishAnnouncements: true,
+          canManageUsers: true,
+        },
+        official_expert: {
+          canAccessAdminPanel: true,
+          canEditCoreSettings: false,
+          canManageRoles: false,
+          canVerifyStage1: true,
+          canEvaluateOfficial: true,
+          canEvaluateCards: true,
+          canAuditEvaluations: true,
+          canVetoOrRejectAnyEvaluation: true,
+          canVetoPublicComments: true,
+          canTagSpecialistRoles: true,
+          canPublishAnnouncements: false,
+          canManageUsers: false,
+        },
+        activist_A: {
+          canAccessAdminPanel: false,
+          canEditCoreSettings: false,
+          canManageRoles: false,
+          canVerifyStage1: false,
+          canEvaluateOfficial: false,
+          canEvaluateCards: true,
+          canAuditEvaluations: false,
+          canVetoOrRejectAnyEvaluation: false,
+          canVetoPublicComments: true,
+          canTagSpecialistRoles: true,
+          canPublishAnnouncements: false,
+          canManageUsers: false,
+        },
+        activist_B: {
+          canAccessAdminPanel: false,
+          canEditCoreSettings: false,
+          canManageRoles: false,
+          canVerifyStage1: false,
+          canEvaluateOfficial: false,
+          canEvaluateCards: true,
+          canAuditEvaluations: false,
+          canVetoOrRejectAnyEvaluation: false,
+          canVetoPublicComments: false,
+          canTagSpecialistRoles: true,
+          canPublishAnnouncements: false,
+          canManageUsers: false,
+        },
+        activist_CD: {
+          canAccessAdminPanel: false,
+          canEditCoreSettings: false,
+          canManageRoles: false,
+          canVerifyStage1: false,
+          canEvaluateOfficial: false,
+          canEvaluateCards: false,
+          canAuditEvaluations: false,
+          canVetoOrRejectAnyEvaluation: false,
+          canVetoPublicComments: false,
+          canTagSpecialistRoles: false,
+          canPublishAnnouncements: false,
+          canManageUsers: false,
+        },
+      },
+      updatedBy: 'سیستم',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public getRoleManagementMatrix(): RoleManagementMatrixConfig {
+    const defaults = this.getDefaultRoleManagementMatrix();
+    const row = this.db
+      .prepare('SELECT payload_json, updated_by, updated_at FROM evaluation_policy_store WHERE policy_key = ?')
+      .get('role_management_matrix') as Record<string, unknown> | undefined;
+    if (!row || typeof row.payload_json !== 'string') return defaults;
+    try {
+      const parsed = JSON.parse(row.payload_json) as Partial<RoleManagementMatrixConfig>;
+      const mergedRoles: Record<RoleMatrixKey, RolePermissionSet> = {
+        developer: { ...defaults.roles.developer, ...(parsed.roles?.developer || {}) },
+        general_manager: {
+          ...defaults.roles.general_manager,
+          ...(parsed.roles?.general_manager || {}),
+        },
+        official_expert: {
+          ...defaults.roles.official_expert,
+          ...(parsed.roles?.official_expert || {}),
+        },
+        activist_A: { ...defaults.roles.activist_A, ...(parsed.roles?.activist_A || {}) },
+        activist_B: { ...defaults.roles.activist_B, ...(parsed.roles?.activist_B || {}) },
+        activist_CD: { ...defaults.roles.activist_CD, ...(parsed.roles?.activist_CD || {}) },
+      };
+      return {
+        roles: mergedRoles,
+        updatedBy: String(row.updated_by || parsed.updatedBy || defaults.updatedBy),
+        updatedAt: String(row.updated_at || parsed.updatedAt || defaults.updatedAt),
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveRoleManagementMatrix(
+    input: Partial<RoleManagementMatrixConfig>,
+    updatedBy: string
+  ): RoleManagementMatrixConfig {
+    const current = this.getRoleManagementMatrix();
+    const now = new Date().toISOString();
+    const nextRoles: Record<RoleMatrixKey, RolePermissionSet> = {
+      developer: { ...current.roles.developer, ...(input.roles?.developer || {}) },
+      general_manager: {
+        ...current.roles.general_manager,
+        ...(input.roles?.general_manager || {}),
+      },
+      official_expert: {
+        ...current.roles.official_expert,
+        ...(input.roles?.official_expert || {}),
+      },
+      activist_A: { ...current.roles.activist_A, ...(input.roles?.activist_A || {}) },
+      activist_B: { ...current.roles.activist_B, ...(input.roles?.activist_B || {}) },
+      activist_CD: { ...current.roles.activist_CD, ...(input.roles?.activist_CD || {}) },
+    };
+    // Guarantee Developer always retains core management + expert/evaluator rights
+    nextRoles.developer.canManageRoles = true;
+    nextRoles.developer.canEditCoreSettings = true;
+    nextRoles.developer.canAccessAdminPanel = true;
+
+    const merged: RoleManagementMatrixConfig = {
+      roles: nextRoles,
+      updatedBy: updatedBy || 'توسعه‌دهنده',
+      updatedAt: now,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO evaluation_policy_store (policy_key, version, payload_json, updated_by, updated_at)
+         VALUES ('role_management_matrix', 1, ?, ?, ?)
+         ON CONFLICT(policy_key) DO UPDATE SET
+           version = evaluation_policy_store.version + 1,
+           payload_json = excluded.payload_json,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .run(JSON.stringify(merged), merged.updatedBy, now);
+    return merged;
+  }
+
+  public getEffectivePermissionsForUser(scopeKey?: string, userId?: string): RolePermissionSet {
+    const matrix = this.getRoleManagementMatrix();
+    const entityRole = this.resolveUserEntityRole(scopeKey, userId);
+    if (entityRole === 'developer') return matrix.roles.developer;
+    if (entityRole === 'general_manager') return matrix.roles.general_manager;
+    if (entityRole === 'official_expert') return matrix.roles.official_expert;
+    const highest = this.getHighestSkillGradeForUser(scopeKey, userId);
+    if (highest === 'A') return matrix.roles.activist_A;
+    if (highest === 'B') return matrix.roles.activist_B;
+    return matrix.roles.activist_CD;
+  }
+
   public listUserEntityRoles(): UserEntityAssignmentRecord[] {
     const rows = this.db
       .prepare(
@@ -6265,15 +6449,17 @@ export class EshraghCoreDatabase {
       grantedAt: b.granted_at || '',
     }));
 
+    const perms = this.getEffectivePermissionsForUser(params.scopeKey, params.userId);
     return {
       userKey,
       entityRole,
       entityRoleLabel: entityRoleLabelMap[entityRole],
       evaluatorTier,
       highestSkillGrade,
-      canEvaluateInEvaluatorBox: isOfficialAuthority || evaluatorTier === 'A' || evaluatorTier === 'B',
-      canVetoPublicComments: isOfficialAuthority || evaluatorTier === 'A',
-      canAuditAndVetoAnyEvaluation: isOfficialAuthority,
+      canEvaluateInEvaluatorBox: perms.canEvaluateCards,
+      canVetoPublicComments: perms.canVetoPublicComments || perms.canVetoOrRejectAnyEvaluation,
+      canAuditAndVetoAnyEvaluation:
+        perms.canAuditEvaluations || perms.canVetoOrRejectAnyEvaluation,
       evaluatedCardsCount: cardScores.length,
       overallWeightedScore,
       overallLevelLabel,
@@ -6282,7 +6468,7 @@ export class EshraghCoreDatabase {
       dailyCommentPointsCap: config.publicCommentDailyCap,
       specialistBadges,
       canCreateSpecialistActivity:
-        isOfficialAuthority || evaluatorTier === 'A' || specialistBadges.some((b) => b.granted),
+        perms.canEvaluateOfficial || evaluatorTier === 'A' || specialistBadges.some((b) => b.granted),
     };
   }
 

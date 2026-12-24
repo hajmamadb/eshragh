@@ -8,6 +8,7 @@ import type {
   MonthlyHourAllocation,
   PeerReviewSystemConfig,
   RenewalSubmissionRecord,
+  RoleManagementMatrixConfig,
   UserEntityAssignmentRecord,
   UserEntityRole,
 } from '../types/evaluation-policy';
@@ -316,6 +317,31 @@ export async function deleteUserEntityRole(phone: string): Promise<boolean> {
     throw new Error(data.error || 'خطا در حذف نقش موجودیت کاربری');
   }
   return true;
+}
+
+export async function fetchRoleManagementMatrix(): Promise<RoleManagementMatrixConfig> {
+  const res = await fetch('/api/evaluation-policy/role-matrix', { cache: 'no-store' });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در دریافت ماتریس مجوزهای نقش‌ها');
+  }
+  return data.matrix;
+}
+
+export async function saveRoleManagementMatrix(
+  matrix: Partial<RoleManagementMatrixConfig>,
+  updatedBy: string
+): Promise<RoleManagementMatrixConfig> {
+  const res = await fetch('/api/evaluation-policy/role-matrix', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ matrix, updatedBy }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در ذخیره ماتریس مجوزهای نقش‌ها');
+  }
+  return data.matrix;
 }
 
 export async function reviewRenewalSubmission(
