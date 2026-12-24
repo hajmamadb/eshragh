@@ -68,7 +68,20 @@ export const DistributorEvaluationDesk: React.FC<DistributorEvaluationDeskProps>
   const [viewMode, setViewMode] = useState<'form' | 'bank'>('form');
   const [config, setConfig] = useState<DistributorEvalConfig>(DEFAULT_DISTRIBUTOR_EVAL_CONFIG);
   const [records, setRecords] = useState<DistributorEnvironmentEvaluationRecord[]>([]);
+  const [bankSortBy, setBankSortBy] = useState<'newest' | 'oldest' | 'score_desc' | 'score_asc' | 'audience_desc'>('newest');
   const [loadingBank, setLoadingBank] = useState(false);
+
+  const sortedBankRecords = useMemo(() => {
+    return records.slice().sort((a, b) => {
+      const tA = Date.parse(a.evaluatedAt || '') || 0;
+      const tB = Date.parse(b.evaluatedAt || '') || 0;
+      if (bankSortBy === 'oldest') return tA - tB;
+      if (bankSortBy === 'score_desc') return (b.finalScore || 0) - (a.finalScore || 0);
+      if (bankSortBy === 'score_asc') return (a.finalScore || 0) - (b.finalScore || 0);
+      if (bankSortBy === 'audience_desc') return (b.qualitativeAudience || 0) - (a.qualitativeAudience || 0);
+      return tB - tA;
+    });
+  }, [records, bankSortBy]);
   const [submitting, setSubmitting] = useState(false);
   const [detailRecord, setDetailRecord] = useState<DistributorEnvironmentEvaluationRecord | null>(
     null
@@ -701,19 +714,37 @@ export const DistributorEvaluationDesk: React.FC<DistributorEvaluationDeskProps>
         <div className="space-y-4">
           {/* 8 Search Filters */}
           <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Filter className="h-4 w-4 text-indigo-600" />
                 فیلترهای جستجوی بانک ارزیابی محیط‌ها (مطابق صفحه ۱۱ سند)
               </h3>
-              <button
-                type="button"
-                onClick={() => void loadBank()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingBank ? 'animate-spin' : ''}`} />
-                اعمال فیلتر
-              </button>
+              <div className="flex items-center gap-2">
+                <select
+                  value={bankSortBy}
+                  onChange={(e) =>
+                    setBankSortBy(
+                      e.target.value as 'newest' | 'oldest' | 'score_desc' | 'score_asc' | 'audience_desc'
+                    )
+                  }
+                  aria-label="مرتب‌سازی بانک محیط‌ها"
+                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="newest">مرتب‌سازی: جدیدترین</option>
+                  <option value="oldest">قدیمی‌ترین</option>
+                  <option value="score_desc">بالاترین امتیاز</option>
+                  <option value="score_asc">کمترین امتیاز</option>
+                  <option value="audience_desc">بیشترین مخاطب کیفی</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void loadBank()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingBank ? 'animate-spin' : ''}`} />
+                  اعمال فیلتر
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
               <input
@@ -822,7 +853,7 @@ export const DistributorEvaluationDesk: React.FC<DistributorEvaluationDeskProps>
                     </tr>
                   </thead>
                   <tbody>
-                    {records.map((rec) => (
+                    {sortedBankRecords.map((rec) => (
                       <tr key={rec.id} className="border-b border-slate-100 hover:bg-slate-50/70">
                         <td className="p-3">
                           <div className="font-bold text-slate-900">{rec.userFullName}</div>

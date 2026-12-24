@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { KeyRound, Plus, Save, ShieldCheck, Trash2, Users } from 'lucide-react';
 import {
   deleteUserEntityRole,
@@ -88,6 +88,28 @@ export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps>
   const [entityRole, setEntityRole] = useState<UserEntityRole>('official_expert');
   const [note, setNote] = useState('');
   const [savingRole, setSavingRole] = useState(false);
+  const [roleSearch, setRoleSearch] = useState('');
+  const [roleTypeFilter, setRoleTypeFilter] = useState<string>('all');
+  const [roleSortBy, setRoleSortBy] = useState<'newest' | 'oldest' | 'name_asc' | 'role'>('newest');
+
+  const displayedItems = useMemo(() => {
+    const q = roleSearch.trim().toLowerCase();
+    return items
+      .filter((it) => {
+        if (roleTypeFilter !== 'all' && it.entityRole !== roleTypeFilter) return false;
+        if (q && !`${it.fullName} ${it.phone} ${it.note}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .slice()
+      .sort((a, b) => {
+        const tA = Date.parse(a.updatedAt || '') || 0;
+        const tB = Date.parse(b.updatedAt || '') || 0;
+        if (roleSortBy === 'oldest') return tA - tB;
+        if (roleSortBy === 'name_asc') return (a.fullName || '').localeCompare(b.fullName || '', 'fa');
+        if (roleSortBy === 'role') return (a.entityRole || '').localeCompare(b.entityRole || '');
+        return tB - tA;
+      });
+  }, [items, roleSearch, roleTypeFilter, roleSortBy]);
 
   const load = async () => {
     setLoading(true);
@@ -332,10 +354,42 @@ export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps>
 
       {/* Section 3: Active Assigned Users Table */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-          <Users className="h-4 w-4 text-indigo-600" />
-          کاربران دارای نقش مدیریتی و کارشناسی ثبت‌شده
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+            <Users className="h-4 w-4 text-indigo-600" />
+            کاربران دارای نقش مدیریتی و کارشناسی ثبت‌شده ({displayedItems.length})
+          </h3>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="search"
+              value={roleSearch}
+              onChange={(e) => setRoleSearch(e.target.value)}
+              placeholder="جستجو نام یا موبایل..."
+              className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs"
+            />
+            <select
+              value={roleTypeFilter}
+              onChange={(e) => setRoleTypeFilter(e.target.value)}
+              className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
+            >
+              <option value="all">همه نقش‌ها</option>
+              <option value="developer">توسعه‌دهنده</option>
+              <option value="general_manager">مدیر کل</option>
+              <option value="official_expert">کارشناس رسمی</option>
+              <option value="activist">کنشگر</option>
+            </select>
+            <select
+              value={roleSortBy}
+              onChange={(e) => setRoleSortBy(e.target.value as 'newest' | 'oldest' | 'name_asc' | 'role')}
+              className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
+            >
+              <option value="newest">مرتب‌سازی: جدیدترین</option>
+              <option value="oldest">قدیمی‌ترین</option>
+              <option value="name_asc">نام (الف تا ی)</option>
+              <option value="role">نوع نقش</option>
+            </select>
+          </div>
+        </div>
         {loading ? (
           <div className="text-xs text-slate-500 py-4 text-center">در حال بارگذاری...</div>
         ) : (
@@ -351,7 +405,7 @@ export const UserEntityRolesAdminPanel: React.FC<UserEntityRolesAdminPanelProps>
                 </tr>
               </thead>
               <tbody>
-                {items.map((it) => {
+                {displayedItems.map((it) => {
                   const meta = ROLE_META[it.entityRole] || ROLE_META.activist;
                   return (
                     <tr key={it.phone} className="border-b border-slate-100 hover:bg-slate-50/70">

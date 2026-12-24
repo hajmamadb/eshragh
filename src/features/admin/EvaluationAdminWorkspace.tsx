@@ -224,6 +224,9 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   );
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
   const [provinceFilter, setProvinceFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<
+    'newest' | 'oldest' | 'score_desc' | 'score_asc' | 'remaining_asc' | 'name_asc'
+  >('newest');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -310,8 +313,31 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
         if (!haystack.includes(q)) return false;
       }
       return true;
+    }).slice().sort((a, b) => {
+      const recA = evaluations[a.id];
+      const recB = evaluations[b.id];
+      const timeA = Date.parse(recA?.updatedAt || a.submittedAt || '') || 0;
+      const timeB = Date.parse(recB?.updatedAt || b.submittedAt || '') || 0;
+      switch (sortBy) {
+        case 'oldest':
+          return timeA - timeB;
+        case 'score_desc':
+          return (recB?.scorePercent ?? -1) - (recA?.scorePercent ?? -1);
+        case 'score_asc':
+          return (recA?.scorePercent ?? 999) - (recB?.scorePercent ?? 999);
+        case 'remaining_asc': {
+          const remA = recA ? computeEvaluationLifecycle(recA).remainingDays ?? 9999 : 9999;
+          const remB = recB ? computeEvaluationLifecycle(recB).remainingDays ?? 9999 : 9999;
+          return remA - remB;
+        }
+        case 'name_asc':
+          return (a.userFullName || '').localeCompare(b.userFullName || '', 'fa');
+        case 'newest':
+        default:
+          return timeB - timeA;
+      }
     });
-  }, [verifiedSkillItems, evaluations, gradeFilter, provinceFilter, searchQuery]);
+  }, [verifiedSkillItems, evaluations, gradeFilter, provinceFilter, sortBy, searchQuery]);
 
   const activeItem = useMemo(() => {
     if (selectedItemId) {
@@ -1621,6 +1647,30 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
             ))}
           </select>
         )}
+
+        <select
+          value={sortBy}
+          onChange={(e) =>
+            setSortBy(
+              e.target.value as
+                | 'newest'
+                | 'oldest'
+                | 'score_desc'
+                | 'score_asc'
+                | 'remaining_asc'
+                | 'name_asc'
+            )
+          }
+          aria-label="مرتب‌سازی مهارت‌ها"
+          className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs font-medium text-brand-text focus:border-brand-primary focus:outline-none"
+        >
+          <option value="newest">مرتب‌سازی: جدیدترین</option>
+          <option value="oldest">قدیمی‌ترین</option>
+          <option value="score_desc">بالاترین امتیاز</option>
+          <option value="score_asc">کمترین امتیاز</option>
+          <option value="remaining_asc">نزدیک‌ترین زمان انقضا</option>
+          <option value="name_asc">نام کاربر (الف تا ی)</option>
+        </select>
 
         {(gradeFilter !== 'all' || provinceFilter !== 'all' || searchQuery.trim()) && (
           <button

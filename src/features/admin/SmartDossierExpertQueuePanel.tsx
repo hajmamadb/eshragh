@@ -45,6 +45,7 @@ export const SmartDossierExpertQueuePanel: React.FC<SmartDossierExpertQueuePanel
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [roleFilter, setRoleFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'score_desc' | 'score_asc' | 'confidence_desc'>('newest');
   const [searchText, setSearchText] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -103,8 +104,16 @@ export const SmartDossierExpertQueuePanel: React.FC<SmartDossierExpertQueuePanel
         if (!hay.includes(q)) return false;
       }
       return true;
+    }).slice().sort((a, b) => {
+      const tA = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+      const tB = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+      if (sortBy === 'oldest') return tA - tB;
+      if (sortBy === 'score_desc') return (b.finalScore ?? -1) - (a.finalScore ?? -1);
+      if (sortBy === 'score_asc') return (a.finalScore ?? 999) - (b.finalScore ?? 999);
+      if (sortBy === 'confidence_desc') return (b.aiConfidence || 0) - (a.aiConfidence || 0);
+      return tB - tA;
     });
-  }, [cases, statusFilter, roleFilter, searchText]);
+  }, [cases, statusFilter, roleFilter, sortBy, searchText]);
 
   const activeCase = useMemo(
     () => cases.find((c) => c.id === selectedId) || null,
@@ -259,6 +268,18 @@ export const SmartDossierExpertQueuePanel: React.FC<SmartDossierExpertQueuePanel
                   {r}
                 </option>
               ))}
+            </select>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest' | 'score_desc' | 'score_asc' | 'confidence_desc')}
+              aria-label="مرتب‌سازی پرونده‌های هوشمند"
+              className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs"
+            >
+              <option value="newest">مرتب‌سازی: جدیدترین</option>
+              <option value="oldest">قدیمی‌ترین</option>
+              <option value="score_desc">بیشترین امتیاز عملکرد</option>
+              <option value="score_asc">کمترین امتیاز عملکرد</option>
+              <option value="confidence_desc">بیشترین اطمینان AI</option>
             </select>
           </div>
 

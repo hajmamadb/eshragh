@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   CheckCircle2,
@@ -58,6 +58,32 @@ export const ExpiryNotificationsAdminPanel: React.FC<ExpiryNotificationsAdminPan
   const [newMilestone, setNewMilestone] = useState('');
   const [daysBySubId, setDaysBySubId] = useState<Record<string, number>>({});
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [subSearch, setSubSearch] = useState('');
+  const [subChoiceFilter, setSubChoiceFilter] = useState<string>('all');
+  const [subReviewFilter, setSubReviewFilter] = useState<string>('all');
+  const [subSortBy, setSubSortBy] = useState<'newest' | 'oldest' | 'status'>('newest');
+
+  const displayedSubmissions = useMemo(() => {
+    const q = subSearch.trim().toLowerCase();
+    const statusRank: Record<string, number> = { pending: 1, approved: 2, rejected: 3 };
+    return submissions
+      .filter((s) => {
+        if (subChoiceFilter !== 'all' && s.statusChoice !== subChoiceFilter) return false;
+        if (subReviewFilter !== 'all' && s.reviewStatus !== subReviewFilter) return false;
+        if (q && !`${s.actorName} ${s.skillName} ${s.activityTitle} ${s.note}`.toLowerCase().includes(q)) {
+          return false;
+        }
+        return true;
+      })
+      .slice()
+      .sort((a, b) => {
+        const tA = Date.parse(a.createdAt || '') || 0;
+        const tB = Date.parse(b.createdAt || '') || 0;
+        if (subSortBy === 'oldest') return tA - tB;
+        if (subSortBy === 'status') return (statusRank[a.reviewStatus] || 9) - (statusRank[b.reviewStatus] || 9) || tB - tA;
+        return tB - tA;
+      });
+  }, [submissions, subSearch, subChoiceFilter, subReviewFilter, subSortBy]);
 
   const loadAll = async () => {
     setLoading(true);
@@ -335,13 +361,53 @@ export const ExpiryNotificationsAdminPanel: React.FC<ExpiryNotificationsAdminPan
           </button>
         </div>
 
-        {submissions.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <input
+            type="search"
+            value={subSearch}
+            onChange={(e) => setSubSearch(e.target.value)}
+            placeholder="جستجو نام، مهارت، فعالیت..."
+            className="flex-1 min-w-[160px] rounded-xl border border-slate-300 px-3 py-1.5"
+          />
+          <select
+            value={subChoiceFilter}
+            onChange={(e) => setSubChoiceFilter(e.target.value)}
+            className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+          >
+            <option value="all">همه نوع درخواست‌ها</option>
+            <option value="renew">تمدید فعالیت</option>
+            <option value="completed">اتمام فعالیت</option>
+            <option value="unsure">مطمئن نیستم</option>
+          </select>
+          <select
+            value={subReviewFilter}
+            onChange={(e) => setSubReviewFilter(e.target.value)}
+            className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+          >
+            <option value="all">همه وضعیت‌های بررسی</option>
+            <option value="pending">در انتظار بررسی</option>
+            <option value="approved">تأییدشده</option>
+            <option value="rejected">ردشده</option>
+          </select>
+          <select
+            value={subSortBy}
+            onChange={(e) => setSubSortBy(e.target.value as 'newest' | 'oldest' | 'status')}
+            aria-label="مرتب‌سازی درخواست‌های تمدید"
+            className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+          >
+            <option value="newest">مرتب‌سازی: جدیدترین</option>
+            <option value="oldest">قدیمی‌ترین</option>
+            <option value="status">بر اساس وضعیت بررسی</option>
+          </select>
+        </div>
+
+        {displayedSubmissions.length === 0 ? (
           <div className="rounded-xl bg-slate-50 p-6 text-center text-xs text-slate-500">
-            هنوز درخواست اعلام وضعیت یا تمدیدی از سوی کاربران ثبت نشده است.
+            درخواست اعلام وضعیت یا تمدیدی با این فیلتر یافت نشد.
           </div>
         ) : (
           <div className="space-y-2.5">
-            {submissions.map((sub) => {
+            {displayedSubmissions.map((sub) => {
               const meta = CHOICE_META[sub.statusChoice];
               return (
                 <div

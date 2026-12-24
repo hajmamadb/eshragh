@@ -74,6 +74,9 @@ export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> =
   const [loading, setLoading] = useState(true);
   const [typeFilter, setTypeFilter] = useState<EntityTypeFilter>('all');
   const [statusFilter, setStatusFilter] = useState<EvalStatusFilter>('all');
+  const [sortBy, setSortBy] = useState<
+    'newest_eval' | 'oldest_eval' | 'score_desc' | 'score_asc' | 'evals_desc' | 'title_asc'
+  >('newest_eval');
   const [searchQuery, setSearchQuery] = useState('');
   const [openKey, setOpenKey] = useState<string | null>(null);
 
@@ -267,8 +270,26 @@ export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> =
         .join(' ')
         .toLowerCase()
         .includes(q);
+    }).slice().sort((a, b) => {
+      const latestA = a.evaluations.reduce((mx, e) => Math.max(mx, Date.parse(e.createdAt || '') || 0), 0);
+      const latestB = b.evaluations.reduce((mx, e) => Math.max(mx, Date.parse(e.createdAt || '') || 0), 0);
+      switch (sortBy) {
+        case 'oldest_eval':
+          return (latestA || Number.MAX_SAFE_INTEGER) - (latestB || Number.MAX_SAFE_INTEGER);
+        case 'score_desc':
+          return (b.avgScore ?? -1) - (a.avgScore ?? -1);
+        case 'score_asc':
+          return (a.avgScore ?? 999) - (b.avgScore ?? 999);
+        case 'evals_desc':
+          return b.evaluations.length - a.evaluations.length;
+        case 'title_asc':
+          return (a.title || '').localeCompare(b.title || '', 'fa');
+        case 'newest_eval':
+        default:
+          return latestB - latestA || b.evaluations.length - a.evaluations.length;
+      }
     });
-  }, [unifiedEntities, typeFilter, statusFilter, searchQuery]);
+  }, [unifiedEntities, typeFilter, statusFilter, sortBy, searchQuery]);
 
   const handleEvaluationsUpdated = (
     targetKey: string,
@@ -460,15 +481,40 @@ export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> =
             ))}
           </div>
 
-          <div className="relative w-full sm:max-w-xs">
-            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="جستجو در عنوان، فرد، ارزیاب یا توضیحات..."
-              className="h-10 w-full rounded-[10px] border border-ui-border-strong bg-brand-surface ps-9 pe-3 text-xs"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <select
+              value={sortBy}
+              onChange={(e) =>
+                setSortBy(
+                  e.target.value as
+                    | 'newest_eval'
+                    | 'oldest_eval'
+                    | 'score_desc'
+                    | 'score_asc'
+                    | 'evals_desc'
+                    | 'title_asc'
+                )
+              }
+              aria-label="مرتب‌سازی موارد ارزیابی"
+              className="h-10 rounded-[10px] border border-ui-border-strong bg-brand-surface px-2.5 text-xs font-semibold text-brand-text"
+            >
+              <option value="newest_eval">مرتب‌سازی: جدیدترین ارزیابی</option>
+              <option value="oldest_eval">قدیمی‌ترین</option>
+              <option value="score_desc">بالاترین میانگین امتیاز</option>
+              <option value="score_asc">کمترین میانگین امتیاز</option>
+              <option value="evals_desc">بیشترین تعداد ارزیابی</option>
+              <option value="title_asc">عنوان (الف تا ی)</option>
+            </select>
+            <div className="relative flex-1 sm:w-64">
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="جستجو در عنوان، فرد، ارزیاب یا توضیحات..."
+                className="h-10 w-full rounded-[10px] border border-ui-border-strong bg-brand-surface ps-9 pe-3 text-xs"
+              />
+            </div>
           </div>
         </div>
       </section>

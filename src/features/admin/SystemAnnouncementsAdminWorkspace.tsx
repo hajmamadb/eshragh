@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BellRing, Loader2, LockKeyhole, Megaphone, Send, Users } from 'lucide-react';
 import {
   AnnouncementAudienceCriteria,
@@ -40,6 +40,30 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [annSearch, setAnnSearch] = useState('');
+  const [annAudienceFilter, setAnnAudienceFilter] = useState<'all' | 'everyone' | 'filtered' | 'bale'>('all');
+  const [annSortBy, setAnnSortBy] = useState<'newest' | 'oldest' | 'most_read'>('newest');
+
+  const displayedAnnouncements = useMemo(() => {
+    const list = announcements || [];
+    const q = annSearch.trim().toLowerCase();
+    return list
+      .filter((a) => {
+        if (annAudienceFilter === 'everyone' && a.audienceMode === 'filtered') return false;
+        if (annAudienceFilter === 'filtered' && a.audienceMode !== 'filtered') return false;
+        if (annAudienceFilter === 'bale' && !a.sendViaBale) return false;
+        if (q && !`${a.title} ${a.body} ${a.createdBy}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .slice()
+      .sort((a, b) => {
+        const tA = Date.parse(a.createdAt || '') || 0;
+        const tB = Date.parse(b.createdAt || '') || 0;
+        if (annSortBy === 'oldest') return tA - tB;
+        if (annSortBy === 'most_read') return (b.readCount || 0) - (a.readCount || 0) || tB - tA;
+        return tB - tA;
+      });
+  }, [announcements, annSearch, annAudienceFilter, annSortBy]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -321,20 +345,50 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
       </section>
 
       <section className="rounded-2xl border border-ui-border bg-brand-surface p-5 sm:p-7">
-        <div className="flex items-center gap-2">
-          <BellRing className="h-5 w-5 text-brand-primary" />
-          <h2 className="text-base font-bold text-brand-primary">پیام‌های منتشرشده</h2>
-          <span className="rounded-full bg-ui-primary-soft px-2 py-0.5 text-xs font-bold text-brand-primary">
-            {toPersianDigits(announcements.length)}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BellRing className="h-5 w-5 text-brand-primary" />
+            <h2 className="text-base font-bold text-brand-primary">پیام‌های منتشرشده</h2>
+            <span className="rounded-full bg-ui-primary-soft px-2 py-0.5 text-xs font-bold text-brand-primary">
+              {toPersianDigits(displayedAnnouncements.length)}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="search"
+              value={annSearch}
+              onChange={(e) => setAnnSearch(e.target.value)}
+              placeholder="جستجو در عنوان یا متن..."
+              className="h-9 rounded-xl border border-ui-border bg-brand-bg px-3 text-xs"
+            />
+            <select
+              value={annAudienceFilter}
+              onChange={(e) => setAnnAudienceFilter(e.target.value as 'all' | 'everyone' | 'filtered' | 'bale')}
+              className="h-9 rounded-xl border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+            >
+              <option value="all">همه پیام‌ها</option>
+              <option value="everyone">مخاطب: همه کاربران</option>
+              <option value="filtered">مخاطب: انتخاب‌شده</option>
+              <option value="bale">ارسال‌شده به بله</option>
+            </select>
+            <select
+              value={annSortBy}
+              onChange={(e) => setAnnSortBy(e.target.value as 'newest' | 'oldest' | 'most_read')}
+              className="h-9 rounded-xl border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+            >
+              <option value="newest">مرتب‌سازی: جدیدترین</option>
+              <option value="oldest">قدیمی‌ترین</option>
+              <option value="most_read">بیشترین بازدید</option>
+            </select>
+          </div>
         </div>
         <div className="mt-4 space-y-3">
-          {announcements.length === 0 ? (
+          {displayedAnnouncements.length === 0 ? (
             <p className="rounded-xl bg-ui-subtle p-4 text-sm text-status-gray">
-              هنوز پیامی منتشر نشده است.
+              پیامی با این فیلتر یافت نشد.
             </p>
           ) : (
-            announcements.map((announcement) => (
+            displayedAnnouncements.map((announcement) => (
               <article
                 key={announcement.id}
                 className="rounded-xl border border-ui-border p-4"

@@ -18,6 +18,13 @@ import {
 import { ActivityDetailPage } from '../my-page/ActivityDetailPage';
 
 type ActivityCardFilter = 'all' | 'active' | 'archived';
+type ActivityCardSortKey =
+  | 'newest'
+  | 'oldest'
+  | 'title_asc'
+  | 'owner_asc'
+  | 'envs_desc'
+  | 'skills_desc';
 
 interface ActivityCardListItem {
   key: string;
@@ -362,6 +369,9 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<ActivityCardFilter>('all');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [ownerFilter, setOwnerFilter] = useState('all');
+  const [sortBy, setSortBy] = useState<ActivityCardSortKey>('newest');
   const [selectedCardKey, setSelectedCardKey] = useState<string | null>(null);
 
   const loadCards = useCallback(async (refresh = false) => {
@@ -400,11 +410,37 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
     [users]
   );
 
+  const roleOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const { card } of allCards) {
+      if (card.detectedRole) set.add(card.detectedRole);
+      for (const r of card.detectedRoles || []) {
+        if (r) set.add(r);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fa'));
+  }, [allCards]);
+
+  const ownerOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const { owner } of allCards) {
+      if (!map.has(owner.scopeKey)) {
+        map.set(owner.scopeKey, owner.fullName || owner.username || owner.phone);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1], 'fa'));
+  }, [allCards]);
+
   const filteredCards = useMemo(() => {
     const query = normalizePersianText(searchQuery);
-    return allCards.filter(({ owner, card }) => {
+    const list = allCards.filter(({ owner, card }) => {
       if (filter === 'active' && !isActiveActivityCard(card)) return false;
       if (filter === 'archived' && !card.archivedAt) return false;
+      if (ownerFilter !== 'all' && owner.scopeKey !== ownerFilter) return false;
+      if (roleFilter !== 'all') {
+        const cardRoles = [card.detectedRole, ...(card.detectedRoles || [])].filter(Boolean);
+        if (!cardRoles.includes(roleFilter)) return false;
+      }
       if (!query) return true;
       const searchable = normalizePersianText(
         [
@@ -422,7 +458,27 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
       );
       return searchable.includes(query);
     });
-  }, [allCards, filter, searchQuery]);
+
+    return list.slice().sort((left, right) => {
+      const leftTime = Date.parse(left.card.updatedAt || left.card.createdAt || '') || 0;
+      const rightTime = Date.parse(right.card.updatedAt || right.card.createdAt || '') || 0;
+      switch (sortBy) {
+        case 'oldest':
+          return leftTime - rightTime;
+        case 'title_asc':
+          return (left.card.title || '').localeCompare(right.card.title || '', 'fa');
+        case 'owner_asc':
+          return (left.owner.fullName || '').localeCompare(right.owner.fullName || '', 'fa');
+        case 'envs_desc':
+          return (right.card.environments?.length || 0) - (left.card.environments?.length || 0);
+        case 'skills_desc':
+          return (right.card.detectedSkills?.length || 0) - (left.card.detectedSkills?.length || 0);
+        case 'newest':
+        default:
+          return rightTime - leftTime;
+      }
+    });
+  }, [allCards, filter, roleFilter, ownerFilter, sortBy, searchQuery]);
 
   const selectedCard = allCards.find((item) => item.key === selectedCardKey) || null;
   const archivedCount = allCards.filter(({ card }) => Boolean(card.archivedAt)).length;
@@ -520,8 +576,8 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative min-w-0 flex-1">
+        <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap">
+          <div className="relative min-w-[200px] flex-1">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
             <input
               type="search"
@@ -532,6 +588,45 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
               className="h-10 w-full rounded-[10px] border border-ui-border bg-brand-surface ps-9 pe-3 text-xs outline-none focus:border-brand-primary"
             />
           </div>
+          <select
+            value={roleFilter}
+            onChange={(event) => setRoleFilter(event.target.value)}
+            aria-label="فیلتر نقش"
+            className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text"
+          >
+            <option value="all">همه نقش‌ها</option>
+            {roleOptions.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+          <select
+            value={ownerFilter}
+            onChange={(event) => setOwnerFilter(event.target.value)}
+            aria-label="فیلتر کاربر"
+            className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text max-w-[180px]"
+          >
+            <option value="all">همه کاربران</option>
+            {ownerOptions.map(([key, name]) => (
+              <option key={key} value={key}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value as ActivityCardSortKey)}
+            aria-label="مرتب‌سازی کارت‌های فعالیت"
+            className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text"
+          >
+            <option value="newest">مرتب‌سازی: جدیدترین</option>
+            <option value="oldest">قدیمی‌ترین</option>
+            <option value="title_asc">عنوان (الف تا ی)</option>
+            <option value="owner_asc">نام کاربر (الف تا ی)</option>
+            <option value="envs_desc">بیشترین محیط رسانه‌ای</option>
+            <option value="skills_desc">بیشترین مهارت</option>
+          </select>
           <div className="flex gap-1 rounded-[10px] bg-ui-subtle p-1">
             {([
               ['all', 'همه'],

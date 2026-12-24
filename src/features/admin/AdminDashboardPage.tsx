@@ -206,6 +206,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [provinceFilter, setProvinceFilter] = useState<string>('all');
   const [onlyWithNotes, setOnlyWithNotes] = useState(false);
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'status' | 'name_asc' | 'stage'>('newest');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('rows');
 
@@ -317,8 +318,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
         if (!haystack.includes(q)) return false;
       }
       return true;
+    }).slice().sort((a, b) => {
+      const tA = Date.parse(a.updatedAt || a.submittedAt || '') || 0;
+      const tB = Date.parse(b.updatedAt || b.submittedAt || '') || 0;
+      const statusRank: Record<string, number> = { pending: 1, needs_info: 2, verified: 3, rejected: 4 };
+      switch (sortBy) {
+        case 'oldest':
+          return tA - tB;
+        case 'status':
+          return (statusRank[a.status] || 9) - (statusRank[b.status] || 9) || tB - tA;
+        case 'name_asc':
+          return (a.userFullName || '').localeCompare(b.userFullName || '', 'fa');
+        case 'stage':
+          return (a.stage || '').localeCompare(b.stage || '', 'fa') || tB - tA;
+        case 'newest':
+        default:
+          return tB - tA;
+      }
     });
-  }, [allItems, stageFilter, statusFilter, provinceFilter, onlyWithNotes, searchQuery]);
+  }, [allItems, stageFilter, statusFilter, provinceFilter, onlyWithNotes, sortBy, searchQuery]);
 
   // Filtered dossiers for User Dossier mode
   const filteredDossiers = useMemo(() => {
@@ -1122,6 +1140,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                       استان {prov}
                     </option>
                   ))}
+                </select>
+
+                <select
+                  aria-label="مرتب‌سازی صف احراز"
+                  value={sortBy}
+                  onChange={(e) =>
+                    setSortBy(
+                      e.target.value as 'newest' | 'oldest' | 'status' | 'name_asc' | 'stage'
+                    )
+                  }
+                  className="h-11 rounded-[10px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-medium text-brand-text"
+                >
+                  <option value="newest">مرتب‌سازی: جدیدترین</option>
+                  <option value="oldest">قدیمی‌ترین</option>
+                  <option value="status">بر اساس وضعیت</option>
+                  <option value="name_asc">نام کاربر (الف تا ی)</option>
+                  <option value="stage">مرحله احراز</option>
                 </select>
 
                 <button

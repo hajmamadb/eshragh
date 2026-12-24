@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -37,6 +37,30 @@ export const Amin1405ReportDesk: React.FC<Amin1405ReportDeskProps> = ({ onNotify
   const [payTracking, setPayTracking] = useState('');
   const [payNote, setPayNote] = useState('');
   const [savingPay, setSavingPay] = useState(false);
+  const [aminSearch, setAminSearch] = useState('');
+  const [aminPayFilter, setAminPayFilter] = useState<string>('all');
+  const [aminSortBy, setAminSortBy] = useState<'hours_desc' | 'hours_asc' | 'days_desc' | 'evals_desc' | 'name_asc'>('hours_desc');
+
+  const displayedUsers = useMemo(() => {
+    const q = aminSearch.trim().toLowerCase();
+    return users
+      .filter((u) => {
+        const lastStatus = u.payments[0]?.syncStatus || 'none';
+        if (aminPayFilter !== 'all' && lastStatus !== aminPayFilter) return false;
+        if (q && !`${u.fullName} ${u.nationalCode} ${u.phone} ${u.seminaryStatus}`.toLowerCase().includes(q)) {
+          return false;
+        }
+        return true;
+      })
+      .slice()
+      .sort((a, b) => {
+        if (aminSortBy === 'hours_asc') return a.totalStandardHours - b.totalStandardHours;
+        if (aminSortBy === 'days_desc') return b.distributorAminDays - a.distributorAminDays;
+        if (aminSortBy === 'evals_desc') return b.approvedEvaluationsCount - a.approvedEvaluationsCount;
+        if (aminSortBy === 'name_asc') return (a.fullName || '').localeCompare(b.fullName || '', 'fa');
+        return b.totalStandardHours - a.totalStandardHours;
+      });
+  }, [users, aminSearch, aminPayFilter, aminSortBy]);
 
   const loadSummary = async () => {
     setLoading(true);
@@ -149,10 +173,47 @@ export const Amin1405ReportDesk: React.FC<Amin1405ReportDeskProps> = ({ onNotify
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+        <div className="p-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center gap-2 text-xs">
+          <input
+            type="search"
+            value={aminSearch}
+            onChange={(e) => setAminSearch(e.target.value)}
+            placeholder="جستجو نام، کد ملی، موبایل..."
+            className="flex-1 min-w-[180px] rounded-xl border border-slate-300 bg-white px-3 py-1.5"
+          />
+          <select
+            value={aminPayFilter}
+            onChange={(e) => setAminPayFilter(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
+          >
+            <option value="all">همه وضعیت‌های پرداخت</option>
+            <option value="none">بدون ثبت پرداخت</option>
+            <option value="pending">در انتظار ارسال</option>
+            <option value="sent">ارسال‌شده به امین</option>
+            <option value="paid">واریز و تسویه‌شده</option>
+            <option value="rejected">ردشده</option>
+          </select>
+          <select
+            value={aminSortBy}
+            onChange={(e) =>
+              setAminSortBy(
+                e.target.value as 'hours_desc' | 'hours_asc' | 'days_desc' | 'evals_desc' | 'name_asc'
+              )
+            }
+            aria-label="مرتب‌سازی گزارش امین"
+            className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
+          >
+            <option value="hours_desc">مرتب‌سازی: بیشترین ساعت استاندارد</option>
+            <option value="hours_asc">کمترین ساعت استاندارد</option>
+            <option value="days_desc">بیشترین روز امین توزیع‌گری</option>
+            <option value="evals_desc">بیشترین ارزیابی مؤثر</option>
+            <option value="name_asc">نام کاربر (الف تا ی)</option>
+          </select>
+        </div>
         {loading ? (
           <div className="p-8 text-center text-xs text-slate-500">در حال محاسبه ساعات استاندارد امین...</div>
-        ) : users.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500">کاربری برای گزارش یافت نشد.</div>
+        ) : displayedUsers.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">کاربری با این فیلتر برای گزارش یافت نشد.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs border-collapse">
@@ -169,7 +230,7 @@ export const Amin1405ReportDesk: React.FC<Amin1405ReportDeskProps> = ({ onNotify
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => {
+                {displayedUsers.map((u) => {
                   const lastPay = u.payments[0];
                   return (
                     <tr key={u.userId} className="border-b border-slate-100 hover:bg-slate-50/70">

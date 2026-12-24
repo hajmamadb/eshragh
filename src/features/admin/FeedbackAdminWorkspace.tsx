@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bug,
   Camera,
@@ -109,8 +109,26 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
 
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [pageFilter, setPageFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'priority_desc' | 'status'>('newest');
+
+  const displayedReports = useMemo(() => {
+    const priorityRank: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
+    const statusRank: Record<string, number> = { new: 1, in_review: 2, in_progress: 3, resolved: 4, rejected: 5 };
+    return reports
+      .filter((r) => priorityFilter === 'all' || r.priority === priorityFilter)
+      .slice()
+      .sort((a, b) => {
+        const tA = Date.parse(a.createdAt || '') || 0;
+        const tB = Date.parse(b.createdAt || '') || 0;
+        if (sortBy === 'oldest') return tA - tB;
+        if (sortBy === 'priority_desc') return (priorityRank[b.priority] || 0) - (priorityRank[a.priority] || 0) || tB - tA;
+        if (sortBy === 'status') return (statusRank[a.status] || 9) - (statusRank[b.status] || 9) || tB - tA;
+        return tB - tA;
+      });
+  }, [reports, priorityFilter, sortBy]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<FeedbackReportDetail | null>(null);
@@ -515,6 +533,31 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
               ))}
             </select>
 
+            <select
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              aria-label="فیلتر اولویت"
+              className="h-9 rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+            >
+              <option value="all">همه اولویت‌ها</option>
+              <option value="critical">بحرانی</option>
+              <option value="high">زیاد</option>
+              <option value="medium">متوسط</option>
+              <option value="low">کم</option>
+            </select>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest' | 'priority_desc' | 'status')}
+              aria-label="مرتب‌سازی گزارش‌ها"
+              className="h-9 rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+            >
+              <option value="newest">مرتب‌سازی: جدیدترین</option>
+              <option value="oldest">قدیمی‌ترین</option>
+              <option value="priority_desc">بالاترین اولویت</option>
+              <option value="status">بر اساس وضعیت</option>
+            </select>
+
             <button
               type="button"
               onClick={() => void loadReports()}
@@ -535,7 +578,7 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
                   <Loader2 className="h-4 w-4 animate-spin text-brand-primary" />
                   <span>در حال بارگذاری لیست گزارش‌ها...</span>
                 </div>
-              ) : reports.length === 0 ? (
+              ) : displayedReports.length === 0 ? (
                 <div className="rounded-[12px] border border-ui-border bg-brand-surface p-8 text-center space-y-2">
                   <FileText className="mx-auto h-7 w-7 text-status-gray" />
                   <div className="text-sm font-bold text-brand-primary">
@@ -546,7 +589,7 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
                   </p>
                 </div>
               ) : (
-                reports.map((item) => {
+                displayedReports.map((item) => {
                   const st = STATUS_META[item.status] || STATUS_META.new;
                   const pr = PRIORITY_META[item.priority] || PRIORITY_META.medium;
                   const isSelected = selectedId === item.id;

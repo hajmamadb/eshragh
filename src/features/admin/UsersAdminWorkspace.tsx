@@ -35,6 +35,7 @@ interface UsersAdminWorkspaceProps {
 }
 
 type UserQuickFilter = 'all' | 'with_activity' | 'without_activity' | 'shahkar_verified';
+type UserSortKey = 'newest' | 'oldest' | 'activities_desc' | 'envs_desc' | 'name_asc' | 'province_asc';
 
 function formatDateTimeFa(iso?: string): string {
   if (!iso) return '—';
@@ -64,6 +65,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [provinceFilter, setProvinceFilter] = useState('all');
   const [quickFilter, setQuickFilter] = useState<UserQuickFilter>('all');
+  const [sortBy, setSortBy] = useState<UserSortKey>('newest');
   const [selectedUser, setSelectedUser] = useState<AdminUserDirectoryEntry | null>(null);
   const [deletingScope, setDeletingScope] = useState<string | null>(null);
 
@@ -119,8 +121,26 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
         if (!hay.includes(q)) return false;
       }
       return true;
+    }).sort((a, b) => {
+      const timeA = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+      const timeB = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+      switch (sortBy) {
+        case 'oldest':
+          return timeA - timeB;
+        case 'activities_desc':
+          return (b.activitiesCount || 0) - (a.activitiesCount || 0);
+        case 'envs_desc':
+          return (b.environmentsCount || 0) - (a.environmentsCount || 0);
+        case 'name_asc':
+          return (a.fullName || '').localeCompare(b.fullName || '', 'fa');
+        case 'province_asc':
+          return (a.province || '').localeCompare(b.province || '', 'fa');
+        case 'newest':
+        default:
+          return timeB - timeA;
+      }
     });
-  }, [users, searchQuery, provinceFilter, quickFilter]);
+  }, [users, searchQuery, provinceFilter, quickFilter, sortBy]);
 
   const handleDeleteUser = async (entry: AdminUserDirectoryEntry) => {
     const confirmed = window.confirm(
@@ -289,6 +309,20 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                 {p}
               </option>
             ))}
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as UserSortKey)}
+            aria-label="مرتب‌سازی کاربران"
+            className="h-10 rounded-[10px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-medium text-brand-text"
+          >
+            <option value="newest">مرتب‌سازی: جدیدترین</option>
+            <option value="oldest">قدیمی‌ترین</option>
+            <option value="activities_desc">بیشترین کارت فعالیت</option>
+            <option value="envs_desc">بیشترین محیط رسانه‌ای</option>
+            <option value="name_asc">نام کاربر (الف تا ی)</option>
+            <option value="province_asc">استان (الف تا ی)</option>
           </select>
 
           <div className="flex items-center gap-2">
