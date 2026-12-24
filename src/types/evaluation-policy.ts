@@ -253,3 +253,55 @@ export interface RenewalSubmissionRecord {
   reviewedAt: string;
   reviewedBy: string;
 }
+
+export type EvaluatorTierKey = 'A' | 'B' | 'C' | 'public';
+
+export interface PeerReviewSystemConfig {
+  weights: {
+    A: number; // default 3
+    B: number; // default 2
+    C: number; // default 1.5
+    public: number; // default 1
+  };
+  positiveScoreThreshold: number; // default 50
+  ownerPositiveBasePoints: number; // default 10 (* weight)
+  ownerNegativePenaltyBasePoints: number; // default 5 (* weight)
+  evaluatorReviewRewardPoints: number; // default 15
+  publicCommentRewardPoints: number; // default 5
+  publicCommentDailyCap: number; // default 25
+  specialistBadgeThresholdCards: number; // default 5 distinct cards
+  specialistRoleTagOptions: string[];
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface PeerReviewCommentItem {
+  id: string;
+  reviewId: string;
+  authorScopeKey: string;
+  authorName: string;
+  authorTier: EvaluatorTierKey;
+  body: string;
+  createdAt: string;
+}
+
+export interface UserSpecialistBadgeItem {
+  roleTag: string;
+  distinctCardCount: number;
+  threshold: number;
+  granted: boolean;
+  grantedAt: string;
+}
+
+export interface UserPeerStandingSummary {
+  userKey: string;
+  evaluatorTier: EvaluatorTierKey;
+  evaluatedCardsCount: number;
+  overallWeightedScore: number | null;
+  overallLevelLabel: string;
+  totalPoints: number;
+  dailyCommentPointsUsed: number;
+  dailyCommentPointsCap: number;
+  specialistBadges: UserSpecialistBadgeItem[];
+  canCreateSpecialistActivity: boolean;
+}

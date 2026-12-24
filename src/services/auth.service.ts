@@ -357,9 +357,6 @@ function upsertRegisteredUser(profile: UserProfile, passwordMock?: string): bool
 }
 
 export function hasConfiguredPassword(profile: UserProfile): boolean {
-  if (profile.passwordSet === true) {
-    return true;
-  }
   const user = getRegisteredUsers().find(
     (entry) => getAccountScopeKey(entry.profile) === getAccountScopeKey(profile)
   );

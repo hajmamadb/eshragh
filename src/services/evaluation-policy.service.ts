@@ -6,6 +6,7 @@ import type {
   EvaluationPolicyConfig,
   ExpiryNotificationSettings,
   MonthlyHourAllocation,
+  PeerReviewSystemConfig,
   RenewalSubmissionRecord,
 } from '../types/evaluation-policy';
 
@@ -248,6 +249,31 @@ export async function fetchRenewalSubmissions(
     throw new Error(data.error || 'خطا در دریافت درخواست‌های تمدید');
   }
   return data.items || [];
+}
+
+export async function fetchPeerReviewSystemConfig(): Promise<PeerReviewSystemConfig> {
+  const res = await fetch('/api/evaluation-policy/peer-review-config', { cache: 'no-store' });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در دریافت تنظیمات ضرایب ارزیابان');
+  }
+  return data.config;
+}
+
+export async function savePeerReviewSystemConfig(
+  config: Partial<PeerReviewSystemConfig>,
+  updatedBy: string
+): Promise<PeerReviewSystemConfig> {
+  const res = await fetch('/api/evaluation-policy/peer-review-config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ config, updatedBy }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'خطا در ذخیره تنظیمات ضرایب ارزیابان');
+  }
+  return data.config;
 }
 
 export async function reviewRenewalSubmission(

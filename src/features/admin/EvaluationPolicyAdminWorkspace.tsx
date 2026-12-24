@@ -28,6 +28,7 @@ import type {
   EvaluationPolicyConfig,
 } from '../../types/evaluation-policy';
 import { ExpiryNotificationsAdminPanel } from './ExpiryNotificationsAdminPanel';
+import { PeerReviewConfigAdminPanel } from './PeerReviewConfigAdminPanel';
 
 interface EvaluationPolicyAdminWorkspaceProps {
   reviewerName: string;
@@ -40,7 +41,8 @@ type PolicyInnerTab =
   | 'skill_tiers'
   | 'dist_rubric'
   | 'dist_bonuses'
-  | 'expiry_notifications';
+  | 'expiry_notifications'
+  | 'peer_review_weights';
 
 const ENV_TYPE_LABELS: Record<DistributorEnvType, string> = {
   website: 'سایت و وبلاگ',
@@ -230,6 +232,7 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
             ['dist_rubric', 'وزن‌ها و پارامترهای ارزیابی محیط توزیع‌گری'],
             ['dist_bonuses', 'پله‌های آمار، ضرایب پلتفرم/موضوع و امین توزیع‌گری'],
             ['expiry_notifications', 'اطلاع‌رسانی انقضا (۱۰-۷-۳-۱-۰ روز) و صف تمدیدها'],
+            ['peer_review_weights', 'ضرایب ارزیابان، امتیازدهی و نشان تخصصی'],
           ] as Array<[PolicyInnerTab, string]>
         ).map(([key, label]) => (
           <button
@@ -1105,6 +1108,11 @@ export const EvaluationPolicyAdminWorkspace: React.FC<EvaluationPolicyAdminWorks
       {/* TAB 5: EXPIRY NOTIFICATIONS & RENEWAL SUBMISSIONS QUEUE */}
       {innerTab === 'expiry_notifications' && (
         <ExpiryNotificationsAdminPanel reviewerName={reviewerName} onNotify={onNotify} />
+      )}
+
+      {/* TAB 6: EVALUATOR WEIGHTS, POINTS ECONOMY & SPECIALIST BADGES */}
+      {innerTab === 'peer_review_weights' && (
+        <PeerReviewConfigAdminPanel reviewerName={reviewerName} onNotify={onNotify} />
       )}
     </div>
   );

@@ -7,6 +7,7 @@ import type {
   DistributorEvaluationInput,
   EvaluationPolicyConfig,
   ExpiryNotificationSettings,
+  PeerReviewSystemConfig,
 } from '../../src/types/evaluation-policy';
 
 export function createEvaluationPolicyRouter(): Router {
@@ -258,6 +259,36 @@ export function createEvaluationPolicyRouter(): Router {
       res.status(400).json({
         ok: false,
         error: error instanceof Error ? error.message : 'خطا در بررسی درخواست تمدید',
+      });
+    }
+  });
+
+  // GET /api/evaluation-policy/peer-review-config — Super Admin weighted review & points config
+  router.get('/peer-review-config', (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, config: db.getPeerReviewSystemConfig() });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در خواندن تنظیمات ضرایب ارزیابان',
+      });
+    }
+  });
+
+  // PUT /api/evaluation-policy/peer-review-config — Super Admin updates weights, caps & thresholds
+  router.put('/peer-review-config', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        config?: Partial<PeerReviewSystemConfig>;
+        updatedBy?: string;
+      };
+      const payload = body.config ?? (req.body as Partial<PeerReviewSystemConfig>);
+      const saved = db.savePeerReviewSystemConfig(payload, String(body.updatedBy || 'سوپرادمین'));
+      res.json({ ok: true, config: saved });
+    } catch (error) {
+      res.status(400).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات ضرایب ارزیابان',
       });
     }
   });

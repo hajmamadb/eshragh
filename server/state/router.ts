@@ -430,7 +430,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
     }
   });
 
-  // Record or update a 4-component peer evaluation for a product or environment in Explore
+  // Record a weighted peer/evaluator review for a product, environment, activity, or user
   router.post('/explore-evaluations', (req, res) => {
     try {
       const body = (req.body || {}) as {
@@ -443,6 +443,8 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         evaluatorUserId?: string;
         evaluatorName?: string;
         evaluatorUsername?: string;
+        reviewBox?: 'evaluator' | 'public';
+        roleTag?: string;
         scores?: {
           quantity?: number;
           quality?: number;
@@ -480,6 +482,8 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         evaluatorUserId: body.evaluatorUserId,
         evaluatorName: String(body.evaluatorName),
         evaluatorUsername: body.evaluatorUsername,
+        reviewBox: body.reviewBox === 'evaluator' ? 'evaluator' : 'public',
+        roleTag: body.roleTag,
         scores: {
           quantity: Number(body.scores.quantity ?? 0),
           quality: Number(body.scores.quality ?? 0),
@@ -497,11 +501,88 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         evaluationsForTarget: allGrouped[targetKey] || [evaluation],
       });
     } catch (error) {
-      return res.status(500).json({
+      return res.status(400).json({
         error:
           error instanceof Error
             ? error.message
             : 'خطا در ثبت ارزیابی در دیتابیس.',
+      });
+    }
+  });
+
+  // Add a threaded comment under an evaluator's critique
+  router.post('/explore-evaluations/:reviewId/comments', (req, res) => {
+    try {
+      const reviewId = decodeURIComponent(req.params.reviewId || '').trim();
+      const body = (req.body || {}) as {
+        authorScopeKey?: string;
+        authorUserId?: string;
+        authorName?: string;
+        body?: string;
+      };
+      if (!reviewId || !body.authorScopeKey || !body.authorName || !body.body?.trim()) {
+        return res.status(400).json({ error: 'مشخصات نویسنده و متن دیدگاه الزامی است.' });
+      }
+      const result = db.addPeerReviewComment(reviewId, {
+        authorScopeKey: String(body.authorScopeKey),
+        authorUserId: body.authorUserId,
+        authorName: String(body.authorName),
+        body: String(body.body),
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) {
+      return res.status(400).json({
+        error: error instanceof Error ? error.message : 'خطا در ثبت دیدگاه روی نقد.',
+      });
+    }
+  });
+
+  // Grade-A Evaluator Veto / Un-veto on a public user evaluation
+  router.post('/explore-evaluations/:reviewId/veto', (req, res) => {
+    try {
+      const reviewId = decodeURIComponent(req.params.reviewId || '').trim();
+      const body = (req.body || {}) as {
+        vetoed?: boolean;
+        actorScopeKey?: string;
+        actorUserId?: string;
+        actorName?: string;
+        reason?: string;
+      };
+      if (!reviewId || !body.actorScopeKey || !body.actorName) {
+        return res.status(400).json({ error: 'مشخصات ارزیاب سطح الف برای وتو الزامی است.' });
+      }
+      const resVeto = db.vetoPeerEvaluation(reviewId, {
+        vetoed: body.vetoed !== false,
+        actorScopeKey: String(body.actorScopeKey),
+        actorUserId: body.actorUserId,
+        actorName: String(body.actorName),
+        reason: body.reason,
+      });
+      const allGrouped = db.listExplorePeerEvaluations();
+      return res.json({
+        ok: true,
+        targetKey: resVeto.targetKey,
+        evaluationsForTarget: allGrouped[resVeto.targetKey] || [],
+      });
+    } catch (error) {
+      return res.status(403).json({
+        error: error instanceof Error ? error.message : 'خطا در اجرای وتو.',
+      });
+    }
+  });
+
+  // Get a user's evaluator tier, overall level from all cards, point balance & specialist badges
+  router.get('/explore-evaluations/standing', (req, res) => {
+    try {
+      const userKey = typeof req.query.userKey === 'string' ? req.query.userKey : undefined;
+      const scopeKey = typeof req.query.scopeKey === 'string' ? req.query.scopeKey : undefined;
+      const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+      const standing = db.getUserPeerStanding({ userKey, scopeKey, userId });
+      const config = db.getPeerReviewSystemConfig();
+      return res.json({ ok: true, standing, config });
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : 'خطا در دریافت وضعیت ارزیابی کاربر.',
       });
     }
   });

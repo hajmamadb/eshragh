@@ -627,6 +627,16 @@ export interface PublicExploreSkillEvaluation {
   status?: string;
 }
 
+export interface ExplorePeerEvaluationComment {
+  id: string;
+  reviewId: string;
+  authorScopeKey: string;
+  authorName: string;
+  authorTier: 'A' | 'B' | 'C' | 'public';
+  body: string;
+  createdAt: string;
+}
+
 export interface ExplorePeerEvaluationRecord {
   id: string;
   targetType: 'product' | 'environment' | 'activity' | 'user';
@@ -638,6 +648,10 @@ export interface ExplorePeerEvaluationRecord {
   evaluatorUserId: string;
   evaluatorName: string;
   evaluatorUsername: string;
+  reviewBox?: 'evaluator' | 'public';
+  evaluatorTier?: 'A' | 'B' | 'C' | 'public';
+  weight?: number;
+  roleTag?: string;
   scores: {
     quantity: number;
     quality: number;
@@ -646,6 +660,14 @@ export interface ExplorePeerEvaluationRecord {
   };
   totalScore: number;
   note: string;
+  vetoed?: boolean;
+  vetoedBy?: string;
+  vetoedAt?: string;
+  vetoReason?: string;
+  comments?: ExplorePeerEvaluationComment[];
+  ownerPointsDelta?: number;
+  reviewerPointsDelta?: number;
+  badgeGranted?: { roleTag: string; distinctCardCount: number; granted: boolean } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -762,6 +784,8 @@ export async function submitExplorePeerEvaluation(payload: {
   evaluatorUserId?: string;
   evaluatorName: string;
   evaluatorUsername?: string;
+  reviewBox?: 'evaluator' | 'public';
+  roleTag?: string;
   scores: {
     quantity: number;
     quality: number;
@@ -802,6 +826,129 @@ export async function submitExplorePeerEvaluation(payload: {
     };
   } catch {
     return { ok: false, error: 'ارتباط با سرور برای ثبت ارزیابی برقرار نشد.' };
+  }
+}
+
+export async function addPeerReviewCommentInDb(
+  reviewId: string,
+  payload: {
+    authorScopeKey: string;
+    authorUserId?: string;
+    authorName: string;
+    body: string;
+  }
+): Promise<{
+  ok: boolean;
+  comment?: ExplorePeerEvaluationComment;
+  pointsAwarded?: number;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `/api/state/explore-evaluations/${encodeURIComponent(reviewId)}/comments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'خطا در ثبت دیدگاه' };
+    }
+    return { ok: true, comment: data.comment, pointsAwarded: Number(data.pointsAwarded || 0) };
+  } catch {
+    return { ok: false, error: 'ارتباط با سرور برقرار نشد.' };
+  }
+}
+
+export async function vetoPeerEvaluationInDb(
+  reviewId: string,
+  payload: {
+    vetoed: boolean;
+    actorScopeKey: string;
+    actorUserId?: string;
+    actorName: string;
+    reason?: string;
+  }
+): Promise<{
+  ok: boolean;
+  targetKey?: string;
+  evaluationsForTarget?: ExplorePeerEvaluationRecord[];
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `/api/state/explore-evaluations/${encodeURIComponent(reviewId)}/veto`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'خطا در اعمال وتو' };
+    }
+    if (data.targetKey && Array.isArray(data.evaluationsForTarget)) {
+      cachedExplorePeerEvaluations = {
+        ...cachedExplorePeerEvaluations,
+        [data.targetKey]: data.evaluationsForTarget,
+      };
+    }
+    return {
+      ok: true,
+      targetKey: data.targetKey,
+      evaluationsForTarget: data.evaluationsForTarget,
+    };
+  } catch {
+    return { ok: false, error: 'ارتباط با سرور برقرار نشد.' };
+  }
+}
+
+export async function fetchUserPeerStandingFromDb(params: {
+  userKey?: string;
+  scopeKey?: string;
+  userId?: string;
+}): Promise<{
+  standing: {
+    userKey: string;
+    evaluatorTier: 'A' | 'B' | 'C' | 'public';
+    evaluatedCardsCount: number;
+    overallWeightedScore: number | null;
+    overallLevelLabel: string;
+    totalPoints: number;
+    dailyCommentPointsUsed: number;
+    dailyCommentPointsCap: number;
+    specialistBadges: Array<{
+      roleTag: string;
+      distinctCardCount: number;
+      threshold: number;
+      granted: boolean;
+      grantedAt: string;
+    }>;
+    canCreateSpecialistActivity: boolean;
+  };
+  config: {
+    weights: { A: number; B: number; C: number; public: number };
+    specialistBadgeThresholdCards: number;
+    specialistRoleTagOptions: string[];
+    publicCommentDailyCap: number;
+  };
+} | null> {
+  try {
+    const qs = new URLSearchParams();
+    if (params.userKey) qs.set('userKey', params.userKey);
+    if (params.scopeKey) qs.set('scopeKey', params.scopeKey);
+    if (params.userId) qs.set('userId', params.userId);
+    const res = await fetch(`/api/state/explore-evaluations/standing?${qs.toString()}`, {
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) return null;
+    return { standing: data.standing, config: data.config };
+  } catch {
+    return null;
   }
 }
 

@@ -86,9 +86,13 @@ import type {
   DistributorEvalConfig,
   DistributorEvaluationInput,
   EvaluationPolicyConfig,
+  EvaluatorTierKey,
   ExpiryNotificationSettings,
+  PeerReviewCommentItem,
+  PeerReviewSystemConfig,
   RenewalStatusChoice,
   RenewalSubmissionRecord,
+  UserPeerStandingSummary,
 } from '../../src/types/evaluation-policy';
 import {
   allocateMonthlyStandardHours,
@@ -819,6 +823,90 @@ export class EshraghCoreDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_renewal_submissions_status
         ON renewal_submissions(review_status, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS explore_card_reviews (
+        id TEXT PRIMARY KEY,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        target_title TEXT NOT NULL,
+        activity_item_id TEXT NOT NULL DEFAULT '',
+        owner_username TEXT NOT NULL DEFAULT '',
+        evaluator_scope_key TEXT NOT NULL,
+        evaluator_user_id TEXT NOT NULL DEFAULT '',
+        evaluator_name TEXT NOT NULL,
+        evaluator_username TEXT NOT NULL DEFAULT '',
+        review_box TEXT NOT NULL DEFAULT 'public' CHECK (review_box IN ('evaluator', 'public')),
+        evaluator_tier TEXT NOT NULL DEFAULT 'public' CHECK (evaluator_tier IN ('A', 'B', 'C', 'public')),
+        weight REAL NOT NULL DEFAULT 1,
+        role_tag TEXT NOT NULL DEFAULT '',
+        quantity_score INTEGER NOT NULL DEFAULT 0,
+        quality_score INTEGER NOT NULL DEFAULT 0,
+        content_score INTEGER NOT NULL DEFAULT 0,
+        environment_score INTEGER NOT NULL DEFAULT 0,
+        total_score INTEGER NOT NULL DEFAULT 0,
+        note TEXT NOT NULL DEFAULT '',
+        vetoed INTEGER NOT NULL DEFAULT 0,
+        vetoed_by TEXT NOT NULL DEFAULT '',
+        vetoed_at TEXT NOT NULL DEFAULT '',
+        veto_reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_explore_card_reviews_target
+        ON explore_card_reviews(target_type, target_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_explore_card_reviews_owner
+        ON explore_card_reviews(owner_username, role_tag);
+
+      CREATE TABLE IF NOT EXISTS explore_review_comments (
+        id TEXT PRIMARY KEY,
+        review_id TEXT NOT NULL,
+        author_scope_key TEXT NOT NULL,
+        author_name TEXT NOT NULL,
+        author_tier TEXT NOT NULL DEFAULT 'public',
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_explore_review_comments_rev
+        ON explore_review_comments(review_id, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS peer_evaluation_point_ledger (
+        id TEXT PRIMARY KEY,
+        user_key TEXT NOT NULL,
+        user_name TEXT NOT NULL DEFAULT '',
+        reason_type TEXT NOT NULL,
+        points_delta INTEGER NOT NULL,
+        ref_id TEXT NOT NULL DEFAULT '',
+        day_key TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_peer_point_ledger_user_day
+        ON peer_evaluation_point_ledger(user_key, day_key);
+
+      CREATE TABLE IF NOT EXISTS user_specialist_badges (
+        user_key TEXT NOT NULL,
+        role_tag TEXT NOT NULL,
+        distinct_card_count INTEGER NOT NULL DEFAULT 0,
+        granted_at TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (user_key, role_tag)
+      );
+
+      INSERT OR IGNORE INTO explore_card_reviews (
+        id, target_type, target_id, target_title, activity_item_id, owner_username,
+        evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
+        review_box, evaluator_tier, weight, role_tag,
+        quantity_score, quality_score, content_score, environment_score, total_score,
+        note, vetoed, vetoed_by, vetoed_at, veto_reason, created_at, updated_at
+      )
+      SELECT
+        id, target_type, target_id, target_title, activity_item_id, owner_username,
+        evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
+        'public', 'public', 1, '',
+        quantity_score, quality_score, content_score, environment_score, total_score,
+        note, 0, '', '', '', created_at, updated_at
+      FROM explore_peer_evaluations;
     `);
     this.db
       .prepare(
@@ -5069,6 +5157,167 @@ export class EshraghCoreDatabase {
     return profiles;
   }
 
+  public getDefaultPeerReviewSystemConfig(): PeerReviewSystemConfig {
+    return {
+      weights: { A: 3, B: 2, C: 1.5, public: 1 },
+      positiveScoreThreshold: 50,
+      ownerPositiveBasePoints: 10,
+      ownerNegativePenaltyBasePoints: 5,
+      evaluatorReviewRewardPoints: 15,
+      publicCommentRewardPoints: 5,
+      publicCommentDailyCap: 25,
+      specialistBadgeThresholdCards: 5,
+      specialistRoleTagOptions: [
+        'آفرینشگر و طراح گرافیک',
+        'توزیع‌گر و مدیر رسانه',
+        'مستندساز و تدوین‌گر',
+        'نویسنده و روایتگر',
+        'توسعه‌دهنده ابزار دیجیتال',
+        'پژوهشگر و محتواساز دینی',
+        'پیشران و راهبر پویش',
+      ],
+      updatedBy: 'سیستم',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public getPeerReviewSystemConfig(): PeerReviewSystemConfig {
+    const defaults = this.getDefaultPeerReviewSystemConfig();
+    const row = this.db
+      .prepare('SELECT payload_json, updated_by, updated_at FROM evaluation_policy_store WHERE policy_key = ?')
+      .get('peer_review_system') as Record<string, unknown> | undefined;
+    if (!row || typeof row.payload_json !== 'string') return defaults;
+    try {
+      const parsed = JSON.parse(row.payload_json) as Partial<PeerReviewSystemConfig>;
+      return {
+        ...defaults,
+        ...parsed,
+        weights: {
+          ...defaults.weights,
+          ...(parsed.weights || {}),
+        },
+        specialistRoleTagOptions:
+          Array.isArray(parsed.specialistRoleTagOptions) && parsed.specialistRoleTagOptions.length > 0
+            ? parsed.specialistRoleTagOptions
+            : defaults.specialistRoleTagOptions,
+        updatedBy: String(row.updated_by || parsed.updatedBy || defaults.updatedBy),
+        updatedAt: String(row.updated_at || parsed.updatedAt || defaults.updatedAt),
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public savePeerReviewSystemConfig(
+    input: Partial<PeerReviewSystemConfig>,
+    updatedBy: string
+  ): PeerReviewSystemConfig {
+    const current = this.getPeerReviewSystemConfig();
+    const now = new Date().toISOString();
+    const merged: PeerReviewSystemConfig = {
+      ...current,
+      ...input,
+      weights: {
+        ...current.weights,
+        ...(input.weights || {}),
+      },
+      updatedBy: updatedBy || 'سوپرادمین',
+      updatedAt: now,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO evaluation_policy_store (policy_key, version, payload_json, updated_by, updated_at)
+         VALUES ('peer_review_system', 1, ?, ?, ?)
+         ON CONFLICT(policy_key) DO UPDATE SET
+           version = evaluation_policy_store.version + 1,
+           payload_json = excluded.payload_json,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .run(JSON.stringify(merged), merged.updatedBy, now);
+    return merged;
+  }
+
+  public resolveEvaluatorTier(scopeKey?: string, userId?: string): EvaluatorTierKey {
+    const raw = String(scopeKey || '').trim();
+    const digits = raw.replace(/\D/g, '');
+    const normalizedPhone = digits.length >= 10 ? normalizePhone(digits) : '';
+
+    // 1. System admins are automatically Grade-A evaluators
+    if (normalizedPhone) {
+      const adminRow = this.db
+        .prepare('SELECT role FROM system_admins WHERE phone = ?')
+        .get(normalizedPhone) as { role?: string } | undefined;
+      if (adminRow?.role) return 'A';
+    }
+
+    // 2. Check highest active official skill evaluation grade (A > B > C)
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (userId && userId.trim()) {
+      clauses.push('user_id = ?');
+      params.push(userId.trim());
+    }
+    if (normalizedPhone) {
+      clauses.push('user_phone LIKE ?');
+      params.push(`%${normalizedPhone.slice(-10)}`);
+    }
+    if (clauses.length > 0) {
+      const rows = this.db
+        .prepare(
+          `SELECT grade FROM skill_evaluations_store
+           WHERE (${clauses.join(' OR ')})
+             AND grade IN ('A', 'B', 'C')
+             AND lifecycle_status NOT IN ('stagnant_closed')`
+        )
+        .all(...params) as Array<{ grade?: string }>;
+      const grades = new Set(rows.map((r) => String(r.grade || '')));
+      if (grades.has('A')) return 'A';
+      if (grades.has('B')) return 'B';
+      if (grades.has('C')) return 'C';
+    }
+
+    return 'public';
+  }
+
+  private awardPointLedger(params: {
+    userKey: string;
+    userName: string;
+    reasonType: string;
+    pointsDelta: number;
+    refId: string;
+    enforceDailyCap?: number;
+  }): number {
+    const userKey = String(params.userKey || '').trim();
+    if (!userKey || !params.pointsDelta) return 0;
+    const now = new Date().toISOString();
+    const dayKey = now.slice(0, 10);
+    let delta = Math.round(params.pointsDelta);
+
+    if (params.enforceDailyCap && params.enforceDailyCap > 0 && delta > 0) {
+      const usedRow = this.db
+        .prepare(
+          `SELECT COALESCE(SUM(points_delta), 0) AS used
+           FROM peer_evaluation_point_ledger
+           WHERE user_key = ? AND day_key = ? AND reason_type IN ('public_review', 'review_comment')`
+        )
+        .get(userKey, dayKey) as { used?: number } | undefined;
+      const used = Number(usedRow?.used || 0);
+      const remaining = Math.max(0, params.enforceDailyCap - used);
+      delta = Math.min(delta, remaining);
+      if (delta <= 0) return 0;
+    }
+
+    const id = `pts_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    this.db
+      .prepare(
+        `INSERT INTO peer_evaluation_point_ledger (id, user_key, user_name, reason_type, points_delta, ref_id, day_key, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, userKey, params.userName || '', params.reasonType, delta, params.refId || '', dayKey, now);
+    return delta;
+  }
+
   public listExplorePeerEvaluations(): Record<
     string,
     Array<{
@@ -5082,6 +5331,10 @@ export class EshraghCoreDatabase {
       evaluatorUserId: string;
       evaluatorName: string;
       evaluatorUsername: string;
+      reviewBox: 'evaluator' | 'public';
+      evaluatorTier: EvaluatorTierKey;
+      weight: number;
+      roleTag: string;
       scores: {
         quantity: number;
         quality: number;
@@ -5090,46 +5343,44 @@ export class EshraghCoreDatabase {
       };
       totalScore: number;
       note: string;
+      vetoed: boolean;
+      vetoedBy: string;
+      vetoedAt: string;
+      vetoReason: string;
+      comments: PeerReviewCommentItem[];
       createdAt: string;
       updatedAt: string;
     }>
   > {
     const rows = this.db
       .prepare(
-        `SELECT id, target_type, target_id, target_title, activity_item_id, owner_username,
-                evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
-                quantity_score, quality_score, content_score, environment_score, total_score,
-                note, created_at, updated_at
-         FROM explore_peer_evaluations
-         ORDER BY updated_at DESC`
+        `SELECT * FROM explore_card_reviews ORDER BY created_at DESC`
       )
       .all() as Array<Record<string, unknown>>;
 
-    const grouped: Record<
-      string,
-      Array<{
-        id: string;
-        targetType: 'product' | 'environment' | 'activity' | 'user';
-        targetId: string;
-        targetTitle: string;
-        activityItemId: string;
-        ownerUsername: string;
-        evaluatorScopeKey: string;
-        evaluatorUserId: string;
-        evaluatorName: string;
-        evaluatorUsername: string;
-        scores: {
-          quantity: number;
-          quality: number;
-          content: number;
-          environment: number;
-        };
-        totalScore: number;
-        note: string;
-        createdAt: string;
-        updatedAt: string;
-      }>
-    > = {};
+    const commentRows = this.db
+      .prepare(
+        `SELECT * FROM explore_review_comments ORDER BY created_at ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const commentsByReview = new Map<string, PeerReviewCommentItem[]>();
+    for (const c of commentRows) {
+      const rid = String(c.review_id || '');
+      const list = commentsByReview.get(rid) || [];
+      list.push({
+        id: String(c.id || ''),
+        reviewId: rid,
+        authorScopeKey: String(c.author_scope_key || ''),
+        authorName: String(c.author_name || 'کاربر'),
+        authorTier: (String(c.author_tier || 'public') as EvaluatorTierKey),
+        body: String(c.body || ''),
+        createdAt: String(c.created_at || ''),
+      });
+      commentsByReview.set(rid, list);
+    }
+
+    const grouped: Record<string, Array<any>> = {};
 
     for (const r of rows) {
       const targetType: 'product' | 'environment' | 'activity' | 'user' =
@@ -5142,9 +5393,10 @@ export class EshraghCoreDatabase {
               : 'product';
       const targetId = String(r.target_id || '');
       const key = `${targetType}:${targetId}`;
+      const id = String(r.id || '');
       if (!grouped[key]) grouped[key] = [];
       grouped[key].push({
-        id: String(r.id || ''),
+        id,
         targetType,
         targetId,
         targetTitle: String(r.target_title || ''),
@@ -5154,6 +5406,10 @@ export class EshraghCoreDatabase {
         evaluatorUserId: String(r.evaluator_user_id || ''),
         evaluatorName: String(r.evaluator_name || 'کاربر اشراق'),
         evaluatorUsername: String(r.evaluator_username || ''),
+        reviewBox: r.review_box === 'evaluator' ? 'evaluator' : 'public',
+        evaluatorTier: (String(r.evaluator_tier || 'public') as EvaluatorTierKey),
+        weight: Number(r.weight || 1),
+        roleTag: String(r.role_tag || ''),
         scores: {
           quantity: Number(r.quantity_score || 0),
           quality: Number(r.quality_score || 0),
@@ -5162,6 +5418,11 @@ export class EshraghCoreDatabase {
         },
         totalScore: Number(r.total_score || 0),
         note: String(r.note || ''),
+        vetoed: Boolean(r.vetoed),
+        vetoedBy: String(r.vetoed_by || ''),
+        vetoedAt: String(r.vetoed_at || ''),
+        vetoReason: String(r.veto_reason || ''),
+        comments: commentsByReview.get(id) || [],
         createdAt: String(r.created_at || ''),
         updatedAt: String(r.updated_at || ''),
       });
@@ -5180,6 +5441,8 @@ export class EshraghCoreDatabase {
     evaluatorUserId?: string;
     evaluatorName: string;
     evaluatorUsername?: string;
+    reviewBox?: 'evaluator' | 'public';
+    roleTag?: string;
     scores: {
       quantity: number;
       quality: number;
@@ -5188,6 +5451,24 @@ export class EshraghCoreDatabase {
     };
     note?: string;
   }) {
+    const config = this.getPeerReviewSystemConfig();
+    const resolvedTier = this.resolveEvaluatorTier(
+      input.evaluatorScopeKey,
+      input.evaluatorUserId
+    );
+    const requestedBox = input.reviewBox === 'evaluator' ? 'evaluator' : 'public';
+    if (requestedBox === 'evaluator' && resolvedTier === 'public') {
+      throw new Error('ثبت نقد و بررسی در باکس ارزیابان فقط برای ارزیابان سطح الف، ب یا ج مجاز است.');
+    }
+
+    const effectiveBox: 'evaluator' | 'public' =
+      requestedBox === 'evaluator' ? 'evaluator' : 'public';
+    const effectiveTier: EvaluatorTierKey =
+      effectiveBox === 'evaluator' ? resolvedTier : 'public';
+    const weight = Number(config.weights[effectiveTier] ?? 1);
+    const roleTag =
+      effectiveBox === 'evaluator' ? String(input.roleTag || '').trim().slice(0, 80) : '';
+
     const clamp = (n: number) => Math.max(0, Math.min(25, Math.round(Number(n) || 0)));
     const quantity = clamp(input.scores.quantity);
     const quality = clamp(input.scores.quality);
@@ -5195,42 +5476,22 @@ export class EshraghCoreDatabase {
     const environment = clamp(input.scores.environment);
     const totalScore = quantity + quality + content + environment;
     const now = new Date().toISOString();
-    const id = `pe-${input.targetType}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const recordId = `rev-${input.targetType}-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
 
-    const existing = this.db
-      .prepare(
-        `SELECT id, created_at FROM explore_peer_evaluations
-         WHERE target_type = ? AND target_id = ? AND evaluator_scope_key = ?`
-      )
-      .get(input.targetType, input.targetId, input.evaluatorScopeKey) as
-      | { id: string; created_at: string }
-      | undefined;
-
-    const recordId = existing?.id || id;
-    const createdAt = existing?.created_at || now;
+    const ownerKey = (input.ownerUsername || '').trim().slice(0, 120);
+    const evaluatorKey = input.evaluatorScopeKey.trim().slice(0, 120);
 
     this.db
       .prepare(
-        `INSERT INTO explore_peer_evaluations (
+        `INSERT INTO explore_card_reviews (
           id, target_type, target_id, target_title, activity_item_id, owner_username,
           evaluator_scope_key, evaluator_user_id, evaluator_name, evaluator_username,
+          review_box, evaluator_tier, weight, role_tag,
           quantity_score, quality_score, content_score, environment_score, total_score,
-          note, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(target_type, target_id, evaluator_scope_key) DO UPDATE SET
-          target_title = excluded.target_title,
-          activity_item_id = excluded.activity_item_id,
-          owner_username = excluded.owner_username,
-          evaluator_user_id = excluded.evaluator_user_id,
-          evaluator_name = excluded.evaluator_name,
-          evaluator_username = excluded.evaluator_username,
-          quantity_score = excluded.quantity_score,
-          quality_score = excluded.quality_score,
-          content_score = excluded.content_score,
-          environment_score = excluded.environment_score,
-          total_score = excluded.total_score,
-          note = excluded.note,
-          updated_at = excluded.updated_at`
+          note, vetoed, vetoed_by, vetoed_at, veto_reason, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', '', ?, ?)`
       )
       .run(
         recordId,
@@ -5238,37 +5499,338 @@ export class EshraghCoreDatabase {
         input.targetId,
         input.targetTitle.trim().slice(0, 240),
         (input.activityItemId || '').trim().slice(0, 180),
-        (input.ownerUsername || '').trim().slice(0, 120),
-        input.evaluatorScopeKey.trim().slice(0, 120),
+        ownerKey,
+        evaluatorKey,
         (input.evaluatorUserId || '').trim().slice(0, 120),
         input.evaluatorName.trim().slice(0, 120),
         (input.evaluatorUsername || '').trim().slice(0, 120),
+        effectiveBox,
+        effectiveTier,
+        weight,
+        roleTag,
         quantity,
         quality,
         content,
         environment,
         totalScore,
         (input.note || '').trim().slice(0, 1500),
-        createdAt,
+        now,
         now
       );
+
+    // 1. Points economy: Owner positive or negative delta proportional to weight
+    let ownerPointsDelta = 0;
+    if (ownerKey) {
+      if (totalScore >= config.positiveScoreThreshold) {
+        ownerPointsDelta = this.awardPointLedger({
+          userKey: ownerKey,
+          userName: ownerKey,
+          reasonType: 'card_positive_feedback',
+          pointsDelta: Math.round(config.ownerPositiveBasePoints * weight),
+          refId: recordId,
+        });
+      } else {
+        ownerPointsDelta = this.awardPointLedger({
+          userKey: ownerKey,
+          userName: ownerKey,
+          reasonType: 'card_negative_feedback',
+          pointsDelta: -Math.round(config.ownerNegativePenaltyBasePoints * weight),
+          refId: recordId,
+        });
+      }
+    }
+
+    // 2. Points economy: Evaluator reward OR public user daily-capped reward
+    const reviewerPointsDelta =
+      effectiveBox === 'evaluator'
+        ? this.awardPointLedger({
+            userKey: evaluatorKey,
+            userName: input.evaluatorName,
+            reasonType: 'evaluator_review',
+            pointsDelta: config.evaluatorReviewRewardPoints,
+            refId: recordId,
+          })
+        : this.awardPointLedger({
+            userKey: evaluatorKey,
+            userName: input.evaluatorName,
+            reasonType: 'public_review',
+            pointsDelta: config.publicCommentRewardPoints,
+            refId: recordId,
+            enforceDailyCap: config.publicCommentDailyCap,
+          });
+
+    // 3. Specialist role-tag aggregation (>= 5 distinct cards grants official specialist badge!)
+    let badgeGranted: { roleTag: string; distinctCardCount: number; granted: boolean } | null = null;
+    if (roleTag && ownerKey) {
+      const cntRow = this.db
+        .prepare(
+          `SELECT COUNT(DISTINCT COALESCE(NULLIF(activity_item_id, ''), target_id)) AS cnt
+           FROM explore_card_reviews
+           WHERE owner_username = ? AND role_tag = ? AND review_box = 'evaluator' AND vetoed = 0`
+        )
+        .get(ownerKey, roleTag) as { cnt?: number } | undefined;
+      const distinctCount = Number(cntRow?.cnt || 0);
+      const granted = distinctCount >= config.specialistBadgeThresholdCards;
+      this.db
+        .prepare(
+          `INSERT INTO user_specialist_badges (user_key, role_tag, distinct_card_count, granted_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(user_key, role_tag) DO UPDATE SET
+             distinct_card_count = excluded.distinct_card_count,
+             granted_at = CASE WHEN user_specialist_badges.granted_at <> '' THEN user_specialist_badges.granted_at ELSE excluded.granted_at END`
+        )
+        .run(ownerKey, roleTag, distinctCount, granted ? now : '');
+      badgeGranted = { roleTag, distinctCardCount: distinctCount, granted };
+    }
 
     return {
       id: recordId,
       targetType: input.targetType,
       targetId: input.targetId,
       targetTitle: input.targetTitle.trim().slice(0, 240),
-      activityItemId: (input.activityItemId || '').trim(),
-      ownerUsername: (input.ownerUsername || '').trim(),
-      evaluatorScopeKey: input.evaluatorScopeKey.trim(),
-      evaluatorUserId: (input.evaluatorUserId || '').trim(),
-      evaluatorName: input.evaluatorName.trim(),
-      evaluatorUsername: (input.evaluatorUsername || '').trim(),
+      activityItemId: (input.activityItemId || '').trim().slice(0, 180),
+      ownerUsername: ownerKey,
+      evaluatorScopeKey: evaluatorKey,
+      evaluatorUserId: (input.evaluatorUserId || '').trim().slice(0, 120),
+      evaluatorName: input.evaluatorName.trim().slice(0, 120),
+      evaluatorUsername: (input.evaluatorUsername || '').trim().slice(0, 120),
+      reviewBox: effectiveBox,
+      evaluatorTier: effectiveTier,
+      weight,
+      roleTag,
       scores: { quantity, quality, content, environment },
       totalScore,
       note: (input.note || '').trim().slice(0, 1500),
-      createdAt,
+      vetoed: false,
+      vetoedBy: '',
+      vetoedAt: '',
+      vetoReason: '',
+      comments: [] as PeerReviewCommentItem[],
+      ownerPointsDelta,
+      reviewerPointsDelta,
+      badgeGranted,
+      createdAt: now,
       updatedAt: now,
+    };
+  }
+
+  public addPeerReviewComment(
+    reviewId: string,
+    payload: {
+      authorScopeKey: string;
+      authorUserId?: string;
+      authorName: string;
+      body: string;
+    }
+  ): { comment: PeerReviewCommentItem; pointsAwarded: number } {
+    const cleanReviewId = String(reviewId || '').trim();
+    const body = String(payload.body || '').trim().slice(0, 1000);
+    if (!cleanReviewId || !body) {
+      throw new Error('شناسه نقد و متن دیدگاه الزامی است.');
+    }
+    const revExists = this.db
+      .prepare('SELECT id FROM explore_card_reviews WHERE id = ?')
+      .get(cleanReviewId);
+    if (!revExists) {
+      throw new Error('نقد و بررسی مورد نظر یافت نشد.');
+    }
+
+    const config = this.getPeerReviewSystemConfig();
+    const authorTier = this.resolveEvaluatorTier(payload.authorScopeKey, payload.authorUserId);
+    const id = `rcm_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO explore_review_comments (id, review_id, author_scope_key, author_name, author_tier, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        cleanReviewId,
+        payload.authorScopeKey.trim().slice(0, 120),
+        payload.authorName.trim().slice(0, 120),
+        authorTier,
+        body,
+        now
+      );
+
+    const pointsAwarded = this.awardPointLedger({
+      userKey: payload.authorScopeKey,
+      userName: payload.authorName,
+      reasonType: 'review_comment',
+      pointsDelta: config.publicCommentRewardPoints,
+      refId: id,
+      enforceDailyCap: config.publicCommentDailyCap,
+    });
+
+    return {
+      comment: {
+        id,
+        reviewId: cleanReviewId,
+        authorScopeKey: payload.authorScopeKey,
+        authorName: payload.authorName,
+        authorTier,
+        body,
+        createdAt: now,
+      },
+      pointsAwarded,
+    };
+  }
+
+  public vetoPeerEvaluation(
+    reviewId: string,
+    payload: {
+      vetoed: boolean;
+      actorScopeKey: string;
+      actorUserId?: string;
+      actorName: string;
+      reason?: string;
+    }
+  ): { ok: boolean; targetKey: string } {
+    const tier = this.resolveEvaluatorTier(payload.actorScopeKey, payload.actorUserId);
+    if (tier !== 'A') {
+      throw new Error('فقط ارزیابان سطح الف مجاز به وتو کردن نظرات و امتیازات عمومی هستند.');
+    }
+    const row = this.db
+      .prepare('SELECT id, target_type, target_id, review_box FROM explore_card_reviews WHERE id = ?')
+      .get(reviewId) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('نظر یا ارزیابی مورد نظر یافت نشد.');
+    }
+    if (row.review_box !== 'public') {
+      throw new Error('قابلیت وتو مخصوص نظرات و امتیازات عمومی کاربران است.');
+    }
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE explore_card_reviews
+         SET vetoed = ?, vetoed_by = ?, vetoed_at = ?, veto_reason = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        payload.vetoed ? 1 : 0,
+        payload.vetoed ? payload.actorName : '',
+        payload.vetoed ? now : '',
+        payload.vetoed ? String(payload.reason || 'وتو توسط ارزیاب سطح الف').trim().slice(0, 300) : '',
+        now,
+        reviewId
+      );
+
+    return {
+      ok: true,
+      targetKey: `${String(row.target_type)}:${String(row.target_id)}`,
+    };
+  }
+
+  public getUserPeerStanding(params: {
+    userKey?: string;
+    scopeKey?: string;
+    userId?: string;
+  }): UserPeerStandingSummary {
+    const config = this.getPeerReviewSystemConfig();
+    const userKey = String(params.userKey || params.scopeKey || '').trim();
+    const evaluatorTier = this.resolveEvaluatorTier(params.scopeKey, params.userId);
+
+    // Compute weighted score per card owned by this user
+    const ownerReviews = (userKey
+      ? this.db
+          .prepare(
+            `SELECT target_type, target_id, total_score, weight
+             FROM explore_card_reviews
+             WHERE owner_username = ? AND vetoed = 0`
+          )
+          .all(userKey)
+      : []) as Array<{
+      target_type: string;
+      target_id: string;
+      total_score: number;
+      weight: number;
+    }>;
+
+    const cardMap = new Map<string, { wSum: number; wTotal: number }>();
+    for (const r of ownerReviews) {
+      const k = `${r.target_type}:${r.target_id}`;
+      const cur = cardMap.get(k) || { wSum: 0, wTotal: 0 };
+      const w = Number(r.weight || 1);
+      cur.wSum += Number(r.total_score || 0) * w;
+      cur.wTotal += w;
+      cardMap.set(k, cur);
+    }
+
+    const cardScores = Array.from(cardMap.values())
+      .filter((c) => c.wTotal > 0)
+      .map((c) => c.wSum / c.wTotal);
+    const overallWeightedScore =
+      cardScores.length > 0
+        ? Math.round((cardScores.reduce((a, b) => a + b, 0) / cardScores.length) * 10) / 10
+        : null;
+
+    const overallLevelLabel =
+      overallWeightedScore === null
+        ? 'هنوز ارزیابی نشده'
+        : overallWeightedScore >= 81
+        ? 'سطح الف (ممتاز)'
+        : overallWeightedScore >= 61
+        ? 'سطح ب (خوب)'
+        : overallWeightedScore >= 41
+        ? 'سطح ج (متوسط)'
+        : 'نیازمند ارتقا';
+
+    const ledgerKeys = Array.from(
+      new Set([userKey, String(params.scopeKey || '').trim()].filter(Boolean))
+    );
+    let totalPoints = 0;
+    let dailyCommentPointsUsed = 0;
+    if (ledgerKeys.length > 0) {
+      const placeholders = ledgerKeys.map(() => '?').join(',');
+      const sumRow = this.db
+        .prepare(
+          `SELECT COALESCE(SUM(points_delta), 0) AS total FROM peer_evaluation_point_ledger WHERE user_key IN (${placeholders})`
+        )
+        .get(...ledgerKeys) as { total?: number } | undefined;
+      totalPoints = Number(sumRow?.total || 0);
+
+      const today = new Date().toISOString().slice(0, 10);
+      const dayRow = this.db
+        .prepare(
+          `SELECT COALESCE(SUM(points_delta), 0) AS used
+           FROM peer_evaluation_point_ledger
+           WHERE user_key IN (${placeholders}) AND day_key = ? AND reason_type IN ('public_review', 'review_comment')`
+        )
+        .get(...ledgerKeys, today) as { used?: number } | undefined;
+      dailyCommentPointsUsed = Number(dayRow?.used || 0);
+    }
+
+    const badgeRows = (userKey
+      ? this.db
+          .prepare(
+            'SELECT role_tag, distinct_card_count, granted_at FROM user_specialist_badges WHERE user_key = ? ORDER BY distinct_card_count DESC'
+          )
+          .all(userKey)
+      : []) as Array<{ role_tag: string; distinct_card_count: number; granted_at: string }>;
+
+    const specialistBadges = badgeRows.map((b) => ({
+      roleTag: b.role_tag,
+      distinctCardCount: Number(b.distinct_card_count || 0),
+      threshold: config.specialistBadgeThresholdCards,
+      granted: Number(b.distinct_card_count || 0) >= config.specialistBadgeThresholdCards,
+      grantedAt: b.granted_at || '',
+    }));
+
+    return {
+      userKey,
+      evaluatorTier,
+      evaluatedCardsCount: cardScores.length,
+      overallWeightedScore,
+      overallLevelLabel,
+      totalPoints,
+      dailyCommentPointsUsed,
+      dailyCommentPointsCap: config.publicCommentDailyCap,
+      specialistBadges,
+      canCreateSpecialistActivity:
+        evaluatorTier === 'A' || specialistBadges.some((b) => b.granted),
     };
   }
 
