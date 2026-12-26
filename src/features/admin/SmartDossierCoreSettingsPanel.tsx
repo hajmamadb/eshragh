@@ -13,11 +13,15 @@ import {
 } from 'lucide-react';
 import { smartDossierService } from '../../services/smart-dossier.service';
 import {
+  DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
   DEFAULT_SMART_DOSSIER_POLICY,
   validateWeightsSum100,
 } from '../../lib/smart-dossier-engine';
 import type {
   AiClassificationFeedbackRecord,
+  CertaintyQuestionRule,
+  CertaintyRuleScopeType,
+  SmartClarificationPlaybook,
   SmartDossierPolicyConfig,
   SmartSkillCatalogEntry,
   WeightedCriteriaWeights,
@@ -28,7 +32,7 @@ interface SmartDossierCoreSettingsPanelProps {
   onNotify: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
 }
 
-type SubTab = 'weights' | 'catalog' | 'templates_ai' | 'feedback';
+type SubTab = 'weights' | 'catalog' | 'certainty_playbook' | 'templates_ai' | 'feedback';
 
 export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPanelProps> = ({
   reviewerName,
@@ -57,6 +61,47 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
   const [catQuery, setCatQuery] = useState('');
   const [editingSkill, setEditingSkill] = useState<SmartSkillCatalogEntry | null>(null);
   const [savingSkill, setSavingSkill] = useState(false);
+
+  // Certainty playbook filter
+  const [playbookScopeFilter, setPlaybookScopeFilter] = useState<'all' | CertaintyRuleScopeType>('all');
+  const [playbookSearch, setPlaybookSearch] = useState('');
+
+  const playbook: SmartClarificationPlaybook =
+    policy.clarificationPlaybook || DEFAULT_SMART_CLARIFICATION_PLAYBOOK;
+
+  const updatePlaybook = (patch: Partial<SmartClarificationPlaybook>) => {
+    setPolicy((prev) => ({
+      ...prev,
+      clarificationPlaybook: {
+        ...(prev.clarificationPlaybook || DEFAULT_SMART_CLARIFICATION_PLAYBOOK),
+        ...patch,
+      },
+    }));
+  };
+
+  const updatePlaybookRule = (ruleId: string, patch: Partial<CertaintyQuestionRule>) => {
+    updatePlaybook({
+      rules: playbook.rules.map((r) => (r.id === ruleId ? { ...r, ...patch } : r)),
+    });
+  };
+
+  const addNewPlaybookRule = (scopeType: CertaintyRuleScopeType) => {
+    const newRule: CertaintyQuestionRule = {
+      id: `rule-${scopeType}-${Date.now()}`,
+      scopeType,
+      targetName: scopeType === 'role' ? 'آفرینشگر' : scopeType === 'domain' ? 'حوزه تخصصی جدید' : 'عنوان مهارت از کاتالوگ ۳۰۱',
+      questionText: 'در این فعالیت، کار اصلی خود شما دقیقاً کدام است؟',
+      reasonHint: 'با انتخاب کار واقعی شما، همیار هوشمند مسیر دقیق مهارت را قطعی می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: `o-${Date.now()}-1`, label: 'گزینه اول (کار واقعی کاربر)', hint: 'توضیح کوتاه' },
+        { id: `o-${Date.now()}-2`, label: 'گزینه دوم (کار واقعی کاربر)', hint: 'توضیح کوتاه' },
+      ],
+      evidencePrompt: playbook.defaultEvidencePrompt,
+      enabled: true,
+    };
+    updatePlaybook({ rules: [newRule, ...playbook.rules] });
+  };
 
   const loadAll = async () => {
     setLoading(true);
@@ -257,6 +302,7 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
           [
             ['weights', 'جدول وزن‌های نقش/مهارت و بازه‌های سطح', Sliders],
             ['catalog', `کاتالوگ ۳۰۱ مهارت (${catalog.length})`, BookOpen],
+            ['certainty_playbook', `فرآیند و سوالات قطعیت AI (${playbook.rules.length})`, Search],
             ['templates_ai', 'فرم گزارش ۸ نقش، قواعد مدارک و موتور AI', FileText],
             ['feedback', `بازخوردهای اصلاح هوش مصنوعی (${feedback.length})`, History],
           ] as Array<[SubTab, string, React.ElementType]>
@@ -843,6 +889,343 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
                 />
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 2.5: EDITABLE AI HYPOTHESIS-TO-CERTAINTY PLAYBOOK */}
+      {subTab === 'certainty_playbook' && (
+        <div className="space-y-4">
+          {/* Global AI Process Settings */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-extrabold text-slate-900">
+                  فرآیند هوش مصنوعی برای تبدیل حدسیات به قطعیات
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  قوانین زیر مستقیماً در پرامپت و فیلتر سرور همیار هوشمند ثبت فعالیت اعمال می‌شوند. پس از ویرایش، دکمه «ذخیره تنظیمات پرونده هوشمند» را بزنید.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
+                <span>حداکثر سوالات مرحله اول:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={4}
+                  value={playbook.maxQuestions}
+                  onChange={(e) =>
+                    updatePlaybook({
+                      maxQuestions: Math.max(1, Math.min(4, Number(e.target.value) || 2)),
+                    })
+                  }
+                  className="w-16 rounded-lg border border-slate-300 px-2 py-1 text-center text-xs"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playbook.forbidRoleNameQuestions}
+                  onChange={(e) => updatePlaybook({ forbidRoleNameQuestions: e.target.checked })}
+                />
+                <span>ممنوعیت پرسیدن نام نقش یا کاتالوگ از کاربر («نقش تو چیه؟»)</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playbook.preferLinkOverPlatformQuestion}
+                  onChange={(e) =>
+                    updatePlaybook({ preferLinkOverPlatformQuestion: e.target.checked })
+                  }
+                />
+                <span>دریافت لینک محیط به‌جای سؤال چندگزینه‌ای پلتفرم (ایتا/اینستا...)</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playbook.forbidExperienceQuestions}
+                  onChange={(e) => updatePlaybook({ forbidExperienceQuestions: e.target.checked })}
+                />
+                <span>حذف سوالات کلیشه‌ای سابقه فعالیت (کمتر از ۱ سال / ۱ تا ۵ سال)</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playbook.autoCrawlSubmittedLinks}
+                  onChange={(e) => updatePlaybook({ autoCrawlSubmittedLinks: e.target.checked })}
+                />
+                <span>بررسی خودکار لینک‌های ارسالی کاربر با کرالر (پلتفرم، اعضا، نرخ انتشار)</span>
+              </label>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-bold text-slate-700">
+                دستورالعمل فرآیند هوش مصنوعی (تزریق مستقیم به پرامپت سیستم):
+              </label>
+              <textarea
+                rows={4}
+                value={playbook.processPromptRules}
+                onChange={(e) => updatePlaybook({ processPromptRules: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 p-2.5 text-xs leading-6"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-bold text-slate-700">
+                متن پیش‌فرض درخواست لینک/مستندات (وقتی کاربر لینک یا فایلی نداده است):
+              </label>
+              <input
+                type="text"
+                value={playbook.defaultEvidencePrompt}
+                onChange={(e) => updatePlaybook({ defaultEvidencePrompt: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Per-Role / Domain / Skill Certainty Questions */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-extrabold text-slate-900">
+                  سوالات رسیدن به قطعیت به تفکیک نقش، حوزه تخصصی و مهارت
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  اولویت انتخاب خودکار در سرور: ابتدا قانون «مهارت»، سپس «حوزه تخصصی» و در نهایت «نقش».
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addNewPlaybookRule('skill')}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 text-[11px] font-bold text-white hover:bg-indigo-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>قانون مهارت</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addNewPlaybookRule('domain')}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-800 hover:bg-indigo-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>قانون حوزه</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addNewPlaybookRule('role')}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>قانون نقش</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={playbookSearch}
+                onChange={(e) => setPlaybookSearch(e.target.value)}
+                aria-label="جستجو در سوالات قطعیت"
+                placeholder="جستجو در عنوان نقش، حوزه، مهارت یا متن سؤال..."
+                className="h-9 flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 text-xs"
+              />
+              <select
+                value={playbookScopeFilter}
+                onChange={(e) =>
+                  setPlaybookScopeFilter(e.target.value as 'all' | CertaintyRuleScopeType)
+                }
+                aria-label="فیلتر سطح قانون"
+                className="h-9 rounded-xl border border-slate-300 px-2.5 text-xs font-semibold"
+              >
+                <option value="all">همه سطوح ({playbook.rules.length})</option>
+                <option value="skill">مهارت</option>
+                <option value="domain">حوزه تخصصی</option>
+                <option value="role">نقش</option>
+              </select>
+            </div>
+
+            <div className="space-y-3">
+              {playbook.rules
+                .filter((rule) => {
+                  if (playbookScopeFilter !== 'all' && rule.scopeType !== playbookScopeFilter) {
+                    return false;
+                  }
+                  const q = playbookSearch.trim().toLowerCase();
+                  if (q) {
+                    const hay = `${rule.targetName} ${rule.questionText} ${rule.evidencePrompt}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
+                  return true;
+                })
+                .map((rule) => (
+                  <div
+                    key={rule.id}
+                    className={`rounded-xl border p-3.5 space-y-2.5 ${
+                      rule.enabled
+                        ? 'border-slate-200 bg-slate-50/70'
+                        : 'border-slate-200 bg-slate-100/60 opacity-65'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={rule.scopeType}
+                        onChange={(e) =>
+                          updatePlaybookRule(rule.id, {
+                            scopeType: e.target.value as CertaintyRuleScopeType,
+                          })
+                        }
+                        aria-label="نوع سطح قانون"
+                        className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-bold"
+                      >
+                        <option value="skill">مهارت</option>
+                        <option value="domain">حوزه تخصصی</option>
+                        <option value="role">نقش</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={rule.targetName}
+                        onChange={(e) =>
+                          updatePlaybookRule(rule.id, { targetName: e.target.value })
+                        }
+                        placeholder="نام نقش، حوزه یا مهارت دقیق..."
+                        className="h-8 flex-1 min-w-[160px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900"
+                      />
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={rule.multiSelect}
+                          onChange={(e) =>
+                            updatePlaybookRule(rule.id, { multiSelect: e.target.checked })
+                          }
+                        />
+                        <span>چندانتخابی</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={rule.enabled}
+                          onChange={(e) =>
+                            updatePlaybookRule(rule.id, { enabled: e.target.checked })
+                          }
+                        />
+                        <span>فعال</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePlaybook({
+                            rules: playbook.rules.filter((r) => r.id !== rule.id),
+                          })
+                        }
+                        aria-label={`حذف قانون ${rule.targetName}`}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={rule.questionText}
+                        onChange={(e) =>
+                          updatePlaybookRule(rule.id, { questionText: e.target.value })
+                        }
+                        placeholder="متن سؤال رفتاری برای رسیدن به قطعیت..."
+                        className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={rule.reasonHint}
+                        onChange={(e) =>
+                          updatePlaybookRule(rule.id, { reasonHint: e.target.value })
+                        }
+                        placeholder="توضیح کوتاه زیر سؤال..."
+                        className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-600">
+                          گزینه‌های رفتاری ({rule.options.length}):
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePlaybookRule(rule.id, {
+                              options: [
+                                ...rule.options,
+                                { id: `o-${Date.now()}`, label: '', hint: '' },
+                              ],
+                            })
+                          }
+                          className="text-[11px] font-bold text-indigo-700 hover:underline"
+                        >
+                          + افزودن گزینه
+                        </button>
+                      </div>
+                      {rule.options.map((opt, oIdx) => (
+                        <div key={opt.id || oIdx} className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={opt.label}
+                            onChange={(e) => {
+                              const nextOpts = [...rule.options];
+                              nextOpts[oIdx] = { ...opt, label: e.target.value };
+                              updatePlaybookRule(rule.id, { options: nextOpts });
+                            }}
+                            placeholder="متن گزینه..."
+                            className="h-8 flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-2 text-[11px]"
+                          />
+                          <input
+                            type="text"
+                            value={opt.hint || ''}
+                            onChange={(e) => {
+                              const nextOpts = [...rule.options];
+                              nextOpts[oIdx] = { ...opt, hint: e.target.value };
+                              updatePlaybookRule(rule.id, { options: nextOpts });
+                            }}
+                            placeholder="راهنمای کوتاه (اختیاری)"
+                            className="h-8 flex-1 min-w-[140px] rounded-lg border border-slate-200 bg-white px-2 text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updatePlaybookRule(rule.id, {
+                                options: rule.options.filter((_, i) => i !== oIdx),
+                              })
+                            }
+                            aria-label="حذف گزینه"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-bold text-slate-600">
+                        متن درخواست لینک/مستندات اختصاصی این نقش/حوزه/مهارت:
+                      </span>
+                      <input
+                        type="text"
+                        value={rule.evidencePrompt}
+                        onChange={(e) =>
+                          updatePlaybookRule(rule.id, { evidencePrompt: e.target.value })
+                        }
+                        className="h-9 w-full rounded-lg border border-indigo-200 bg-white px-2.5 text-[11px]"
+                      />
+                    </div>
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
       )}

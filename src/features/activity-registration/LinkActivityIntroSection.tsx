@@ -1929,13 +1929,13 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
             )}
           </div>
 
-          {/* 3. Media Attachments & Cover Image Box (Directly below Links — stays 3 fields total) */}
+          {/* 3. Media Attachments Box */}
           <div className="space-y-2">
             <div className="rounded-[12px] border border-ui-border bg-ui-subtle p-3 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-brand-primary">
                   <Paperclip className="h-4 w-4 text-brand-tertiary" />
-                  <span>پیوست فایل و تصویر شاخص</span>
+                  <span>پیوست فایل</span>
                   <span className="font-normal text-status-gray">(اختیاری)</span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -1962,11 +1962,11 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               {expandedHelps.attachments && (
                 <div className="rounded-[12px] border border-ui-border bg-brand-surface p-3 text-[11px] space-y-2 motion-enter">
                   <div className="font-bold text-brand-primary">
-                    نحوه ارسال نمونه‌کار و تصویر شاخص:
+                    نحوه ارسال نمونه‌کار و پیوست‌ها:
                   </div>
                   <p className="text-brand-text leading-6">
-                    می‌توانید تصویر شاخص کارت و تا ۶ فایل از آثار تولیدی یا گزارش فعالیت خود را
-                    پیوست کنید تا همیار هوشمند کارت دقیق‌تری پیشنهاد دهد.
+                    می‌توانید تا ۶ فایل از آثار تولیدی یا گزارش فعالیت خود را پیوست کنید تا همیار
+                    هوشمند کارت دقیق‌تری پیشنهاد دهد.
                   </p>
                   <div className="space-y-1 border-t border-ui-border pt-2">
                     <div className="font-bold text-brand-primary">نمونه‌های درست:</div>
@@ -1984,57 +1984,9 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               )}
 
               <p className="text-[11px] font-normal text-status-gray">
-                می‌توانید تصویر شاخص کارت و فایل‌های نمونه‌کار (تصویر، ویدئو، صوت یا سند) را بارگذاری
-                کنید تا همیار هوشمند پیشنهادهای دقیق‌تری ارائه دهد.
+                می‌توانید فایل‌های نمونه‌کار (تصویر، ویدئو، صوت یا سند) را بارگذاری کنید تا همیار
+                هوشمند پیشنهادهای دقیق‌تری ارائه دهد.
               </p>
-
-              {/* Featured Cover Image Uploader inside Block 3 */}
-              <input
-                ref={coverInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleCoverImageSelected}
-                className="sr-only"
-                aria-label="انتخاب تصویر شاخص فعالیت"
-              />
-
-              {coverImageDataUrl ? (
-                <div className="flex items-center gap-2.5 rounded-[12px] border border-brand-primary/25 bg-brand-surface p-2">
-                  <img
-                    src={coverImageDataUrl}
-                    alt="تصویر شاخص فعالیت"
-                    className="h-14 w-20 shrink-0 rounded-[8px] object-cover border border-ui-border"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-brand-primary">تصویر شاخص کارت</div>
-                    <div className="text-[11px] text-status-gray">روی کارت فعالیت نمایش داده می‌شود</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => coverInputRef.current?.click()}
-                    className="min-h-[36px] rounded-[8px] border border-ui-border px-2.5 text-[11px] font-bold text-brand-primary"
-                  >
-                    تغییر
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCoverImageDataUrl(null)}
-                    aria-label="حذف تصویر شاخص"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-status-gray hover:bg-ui-red-soft hover:text-status-red"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => coverInputRef.current?.click()}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors duration-200"
-                >
-                  <ImageIcon className="h-4 w-4 text-brand-gold" />
-                  <span>انتخاب تصویر شاخص کارت (اختیاری)</span>
-                </button>
-              )}
 
               <input
                 ref={fileInputRef}
@@ -2099,6 +2051,56 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
                 </div>
               )}
             </div>
+          </div>
+
+          {/* 4. Featured Cover Image (Separate block below Attachments) */}
+          <div className="space-y-2">
+            <input
+              ref={coverInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleCoverImageSelected}
+              className="sr-only"
+              aria-label="انتخاب تصویر شاخص فعالیت"
+            />
+
+            {coverImageDataUrl ? (
+              <div className="flex items-center gap-2.5 rounded-[12px] border border-brand-primary/25 bg-brand-surface p-2.5">
+                <img
+                  src={coverImageDataUrl}
+                  alt="تصویر شاخص فعالیت"
+                  className="h-14 w-20 shrink-0 rounded-[8px] object-cover border border-ui-border"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold text-brand-primary">تصویر شاخص فعالیت</div>
+                  <div className="text-[11px] text-status-gray">روی کارت فعالیت نمایش داده می‌شود</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => coverInputRef.current?.click()}
+                  className="min-h-[36px] rounded-[8px] border border-ui-border px-2.5 text-[11px] font-bold text-brand-primary"
+                >
+                  تغییر
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCoverImageDataUrl(null)}
+                  aria-label="حذف تصویر شاخص"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-status-gray hover:bg-ui-red-soft hover:text-status-red"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => coverInputRef.current?.click()}
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[12px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors duration-200"
+              >
+                <ImageIcon className="h-4 w-4 text-brand-gold" />
+                <span>تصویر شاخص فعالیت (اختیاری)</span>
+              </button>
+            )}
           </div>
 
           {errorMsg && (

@@ -113,6 +113,39 @@ export interface SmartAiMatchingConfig {
   };
 }
 
+export type CertaintyRuleScopeType = 'role' | 'domain' | 'skill';
+
+export interface CertaintyQuestionOptionRule {
+  id: string;
+  label: string;
+  hint?: string;
+  mapsToRole?: string;
+  mapsToSkill?: string;
+}
+
+export interface CertaintyQuestionRule {
+  id: string;
+  scopeType: CertaintyRuleScopeType;
+  targetName: string;
+  questionText: string;
+  reasonHint: string;
+  multiSelect: boolean;
+  options: CertaintyQuestionOptionRule[];
+  evidencePrompt: string;
+  enabled: boolean;
+}
+
+export interface SmartClarificationPlaybook {
+  maxQuestions: number;
+  forbidRoleNameQuestions: boolean;
+  forbidExperienceQuestions: boolean;
+  preferLinkOverPlatformQuestion: boolean;
+  autoCrawlSubmittedLinks: boolean;
+  processPromptRules: string;
+  defaultEvidencePrompt: string;
+  rules: CertaintyQuestionRule[];
+}
+
 export interface SmartDossierPolicyConfig {
   version: number;
   updatedAt: string;
@@ -128,6 +161,7 @@ export interface SmartDossierPolicyConfig {
   privacyNoticeText: string;
   allowSharedMultiSkillReport: boolean;
   skipInitialVerificationOnRenewal: boolean;
+  clarificationPlaybook?: SmartClarificationPlaybook;
 }
 
 export interface AiSmartSkillAlternative {

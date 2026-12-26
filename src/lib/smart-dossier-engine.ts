@@ -1,7 +1,9 @@
 import type {
   AiSmartSkillAlternative,
   AiSmartSkillOutput,
+  CertaintyQuestionRule,
   RoleReportTemplate,
+  SmartClarificationPlaybook,
   SmartDossierEvaluationResult,
   SmartDossierLevelThresholds,
   SmartDossierPolicyConfig,
@@ -9,6 +11,191 @@ import type {
   SmartWeightedIndicatorScores,
   WeightedCriteriaWeights,
 } from '../types/smart-dossier';
+
+export const DEFAULT_SMART_CLARIFICATION_PLAYBOOK: SmartClarificationPlaybook = {
+  maxQuestions: 2,
+  forbidRoleNameQuestions: true,
+  forbidExperienceQuestions: true,
+  preferLinkOverPlatformQuestion: true,
+  autoCrawlSubmittedLinks: true,
+  processPromptRules: [
+    'هرگز از کاربر نپرسید «نقش شما چیست؟» یا «آیا نقش/مهارت X از کاتالوگ ۳۰۱ را دارید؟». کاربر نیازی به دانستن نام رسمی نقش‌ها ندارد.',
+    'بر اساس توضیح ولو کوتاه و مبهم کاربر و نزدیک‌ترین مهارت‌های کاتالوگ ۳۰۱، فرضیه‌های محتمل را در ذهن حدس بزنید و فقط با ۱ تا ۲ سؤال رفتاری و روزمره درباره کار واقعی و خروجی ملموس کاربر، حدس را به یقین تبدیل کنید.',
+    'به‌جای سؤال چندگزینه‌ای درباره پلتفرم (ایتا/اینستاگرام/سایت...)، در صورت نبود لینک، لینک محیط فعالیت را مستقیماً دریافت کنید تا کرالر به‌صورت خودکار پلتفرم، تعداد مخاطبان، نرخ انتشار و بازه زمانی را استخراج کند.',
+    'سوالات کلیشه‌ای مثل مدت سابقه فعالیت نپرسید و بدون تأیید کارشناس مهارت جدید خارج از کاتالوگ ۳۰۱ نسازید.',
+  ].join('\n'),
+  defaultEvidencePrompt:
+    'با دریافت لینک محیط فعالیت، همیار هوشمند به‌طور خودکار پلتفرم، تعداد مخاطبان، نرخ انتشار و بازه زمانی فعالیت شما را بررسی و استخراج می‌کند.',
+  rules: [
+    {
+      id: 'rule-skill-maddah',
+      scopeType: 'skill',
+      targetName: 'مداح و سراینده',
+      questionText: 'در فعالیت مداحی، کار اصلی خود شما دقیقاً کدام است؟',
+      reasonHint: 'با انتخاب کار واقعی خود، همیار هوشمند مسیر دقیق مهارت شما را قطعی می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'm1', label: 'خودم مداحی، نوحه‌خوانی یا سرودن شعر آیینی انجام می‌دهم', hint: 'اجرا یا سرایش مستقیم اثر', mapsToRole: 'آفرینشگر', mapsToSkill: 'مداح و سراینده' },
+        { id: 'm2', label: 'صوت و کلیپ مداحی را در کانال یا صفحه منتشر و مدیریت می‌کنم', hint: 'نشر و رساندن محتوا به مخاطب', mapsToRole: 'توزیعگر' },
+        { id: 'm3', label: 'ضبط، میکس، تدوین یا طراحی پوستر و محتوای مراسم را انجام می‌دهم', hint: 'تولید فنی و گرافیکی آثار', mapsToRole: 'آفرینشگر' },
+        { id: 'm4', label: 'برنامه‌ریزی، هماهنگی هیئت و مدیریت برگزاری مراسم را بر عهده دارم', hint: 'راهبری و سازمان‌دهی هیئت', mapsToRole: 'پیشران' },
+      ],
+      evidencePrompt: 'لینک کانال/صفحه هیئت یا یک نمونه صوت/ویدئو/پوستر از اجرا را وارد کنید تا همیار هوشمند پلتفرم، مخاطبان و بازه فعالیت را خودکار استخراج کند.',
+      enabled: true,
+    },
+    {
+      id: 'rule-domain-audio',
+      scopeType: 'domain',
+      targetName: 'هنرهای شنیداری',
+      questionText: 'در این فعالیت صوتی، بخش اصلی کار خود شما کدام است؟',
+      reasonHint: 'انتخاب خروجی واقعی شما به تشخیص دقیق‌تر تخصص کمک می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'au1', label: 'اجرا، گویندگی، روایتگری یا خوانش اثر صوتی', hint: 'تولید مستقیم صوت و اجرا', mapsToRole: 'آفرینشگر' },
+        { id: 'au2', label: 'ضبط، صدابرداری، میکس، مسترینگ یا تدوین صوت', hint: 'آماده‌سازی فنی اثر صوتی', mapsToRole: 'آفرینشگر' },
+        { id: 'au3', label: 'انتشار و مدیریت کانال یا پادگیر برای شنیده‌شدن آثار', hint: 'توزیع و جذب مخاطب', mapsToRole: 'توزیعگر' },
+      ],
+      evidencePrompt: 'لینک کانال/پادگیر یا یک فایل کوتاه نمونه صوت را اضافه کنید تا جزئیات انتشار و مخاطبان خودکار بررسی شود.',
+      enabled: true,
+    },
+    {
+      id: 'rule-domain-literature',
+      scopeType: 'domain',
+      targetName: 'متون ادبی',
+      questionText: 'خروجی اصلی نوشتاری شما معمولاً در چه قالبی است؟',
+      reasonHint: 'مشخص‌کردن قالب نوشته باعث ثبت دقیق مهارت در شناسنامه شما می‌شود.',
+      multiSelect: true,
+      options: [
+        { id: 'lit1', label: 'شعر، داستان، خاطره یا یادداشت ادبی', hint: 'تولید متن ادبی و داستانی', mapsToRole: 'آفرینشگر' },
+        { id: 'lit2', label: 'فیلمنامه، نمایشنامه یا سناریوی پادکست و کلیپ', hint: 'نگارش متن نمایشی و رسانه‌ای', mapsToRole: 'آفرینشگر' },
+        { id: 'lit3', label: 'خبر، گزارش، مصاحبه یا یادداشت تحلیلی', hint: 'تولید محتوای خبری و تحلیلی', mapsToRole: 'آفرینشگر' },
+        { id: 'lit4', label: 'پژوهش، مقاله راهبردی یا ایده‌پردازی کمپین', hint: 'تولید سند تحلیلی و راهبردی', mapsToRole: 'متفکر رسانه' },
+      ],
+      evidencePrompt: 'لینک صفحه/کانال انتشار یا یک فایل PDF/متن از نمونه نوشته را اضافه کنید تا آمار و سابقه انتشار بررسی شود.',
+      enabled: true,
+    },
+    {
+      id: 'rule-role-creator',
+      scopeType: 'role',
+      targetName: 'آفرینشگر',
+      questionText: 'در این فعالیت، خروجی اصلی که خودتان تولید یا اجرا می‌کنید چیست؟',
+      reasonHint: 'پاسخ شما به تفکیک دقیق تولید اثر از نشر یا مدیریت کمک می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'cr1', label: 'خودم اثر را خلق، اجرا، طراحی یا تدوین می‌کنم', hint: 'متن، صوت، تصویر، ویدئو، پوستر یا اجرا', mapsToRole: 'آفرینشگر' },
+        { id: 'cr2', label: 'علاوه بر تولید، کانال یا صفحه انتشار را هم مدیریت می‌کنم', hint: 'تولید + انتشار و جذب مخاطب', mapsToRole: 'توزیعگر' },
+        { id: 'cr3', label: 'ایده‌پردازی، طراحی مفهومی یا مدیریت تیم تولید بر عهده من است', hint: 'راهبری یا طراحی راهبردی اثر', mapsToRole: 'پیشران' },
+      ],
+      evidencePrompt: 'لینک انتشار اثر یا یک نمونه کوتاه فایل (تصویر، صوت، ویدئو یا PDF) را وارد کنید تا جزئیات فعالیت خودکار استخراج شود.',
+      enabled: true,
+    },
+    {
+      id: 'rule-role-distributor',
+      scopeType: 'role',
+      targetName: 'توزیعگر',
+      questionText: 'در این محیط رسانه‌ای، کار اصلی خود شما کدام است؟',
+      reasonHint: 'با یک انتخاب مشخص می‌شود فعالیت شما بیشتر نشر و مدیریت کانال است یا تولید محتوا.',
+      multiSelect: true,
+      options: [
+        { id: 'ds1', label: 'انتشار منظم، مدیریت کانال/صفحه و رشد مخاطبان', hint: 'ادمین، مدیر انتشار یا بازنشر هدفمند', mapsToRole: 'توزیعگر' },
+        { id: 'ds2', label: 'محتوای اصلی کانال را هم خودم تولید می‌کنم', hint: 'تولید اختصاصی اثر + انتشار', mapsToRole: 'آفرینشگر' },
+        { id: 'ds3', label: 'گفت‌وگو، پاسخ به کامنت/دایرکت و مدیریت گروه مخاطبان', hint: 'تعامل مستقیم با مخاطبان', mapsToRole: 'تعاملگر' },
+      ],
+      evidencePrompt: 'لینک کانال، صفحه یا سایت را وارد کنید تا همیار هوشمند به‌صورت خودکار پلتفرم، تعداد اعضا، میانگین انتشار و تاریخ شروع فعالیت را استخراج کند.',
+      enabled: true,
+    },
+    {
+      id: 'rule-role-tech',
+      scopeType: 'role',
+      targetName: 'فناور',
+      questionText: 'در این فعالیت فنی، خروجی ملموس خود شما چیست؟',
+      reasonHint: 'مشخص‌کردن نوع خروجی فنی، مهارت دقیق شما را ثبت می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'tc1', label: 'توسعه وب‌سایت، اپلیکیشن، نرم‌افزار یا ربات و هوش مصنوعی', hint: 'کدنویسی و ساخت محصول فنی', mapsToRole: 'فناور' },
+        { id: 'tc2', label: 'زیرساخت، سرور، امنیت، دیتا یا پشتیبانی فنی سامانه‌ها', hint: 'عملیات و نگهداری فنی', mapsToRole: 'فناور' },
+        { id: 'tc3', label: 'طراحی رابط کاربری (UI/UX) یا مدیریت محصول و تیم فنی', hint: 'طراحی محصول یا راهبری تیم', mapsToRole: 'پیشران' },
+      ],
+      evidencePrompt: 'لینک محصول، سایت، مخزن کد (گیت‌هاب) یا یک اسکرین‌شات از محیط کار را وارد کنید تا مشخصات پروژه بررسی شود.',
+      enabled: true,
+    },
+    {
+      id: 'rule-role-thinker',
+      scopeType: 'role',
+      targetName: 'متفکر رسانه',
+      questionText: 'خروجی اصلی فعالیت فکری یا پژوهشی شما کدام است؟',
+      reasonHint: 'انتخاب نوع خروجی، مسیر دقیق پژوهش یا راهبرد رسانه را مشخص می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'th1', label: 'تحلیل، پژوهش، مقاله یا گزارش راهبردی رسانه‌ای', hint: 'تولید سند تحلیلی و پژوهشی', mapsToRole: 'متفکر رسانه' },
+        { id: 'th2', label: 'ایده‌پردازی، طراحی کمپین یا نقشه اقدام محتوایی', hint: 'طراحی خط‌مشی و سناریوی کلان', mapsToRole: 'متفکر رسانه' },
+        { id: 'th3', label: 'آموزش، تدریس یا ترویج سواد و بینش رسانه‌ای', hint: 'برگزاری دوره یا تولید محتوای آموزشی', mapsToRole: 'متفکر رسانه' },
+      ],
+      evidencePrompt: 'لینک انتشار تحلیل/پژوهش یا یک فایل PDF نمونه را وارد کنید تا موضوع و بازه فعالیت خودکار استخراج شود.',
+      enabled: true,
+    },
+    {
+      id: 'rule-role-responder',
+      scopeType: 'role',
+      targetName: 'مرجع پاسخگو',
+      questionText: 'پاسخ‌گویی شما بیشتر به چه شکلی انجام می‌شود؟',
+      reasonHint: 'مشخص‌کردن شیوه پاسخ‌گویی به تشخیص دقیق مهارت کمک می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'rs1', label: 'پاسخ‌گویی مستقیم به پرسش‌ها و شبهات مخاطبان در گفت‌وگو و پیام', hint: 'دایرکت، سامانه پاسخگویی یا گروه', mapsToRole: 'مرجع پاسخگو' },
+        { id: 'rs2', label: 'تولید محتوای پاسخ به شبهات (متن، ویدئو یا صوت)', hint: 'تولید محتوای تخصصی پاسخ‌محور', mapsToRole: 'آفرینشگر' },
+        { id: 'rs3', label: 'مناظره، لایو پرسش و پاسخ یا گفت‌وگوی تعاملی زنده', hint: 'تعامل زنده با مخاطبان', mapsToRole: 'تعاملگر' },
+      ],
+      evidencePrompt: 'لینک صفحه/کانال پاسخ‌گویی یا یک اسکرین‌شات (با پوشاندن نام و شماره مخاطب) اضافه کنید تا حوزه پاسخ‌ها دقیق ثبت شود.',
+      enabled: true,
+    },
+    {
+      id: 'rule-role-interactor',
+      scopeType: 'role',
+      targetName: 'تعاملگر',
+      questionText: 'شیوه اصلی تعامل شما با مخاطبان در این فعالیت چیست؟',
+      reasonHint: 'این انتخاب نوع تعامل و مهارت دقیق شما را مشخص می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'in1', label: 'گفت‌وگوی فردبه‌فرد، دایرکت و همراهی با مخاطبان', hint: 'ارتباط مستقیم و اقناعی', mapsToRole: 'تعاملگر' },
+        { id: 'in2', label: 'مدیریت گروه، گردانندگی لایو یا گفت‌وگوی جمعی', hint: 'هدایت فضای گفت‌وگو و اجتماع', mapsToRole: 'تعاملگر' },
+        { id: 'in3', label: 'اتصال افراد و مجموعه‌ها به یکدیگر و شبکه‌سازی', hint: 'ارتباط‌سازی میان کنشگران', mapsToRole: 'سفیر' },
+      ],
+      evidencePrompt: 'لینک گروه/صفحه یا یک اسکرین‌شات (بدون اطلاعات خصوصی مخاطبان) وارد کنید تا جزئیات فعالیت بررسی شود.',
+      enabled: true,
+    },
+    {
+      id: 'rule-role-ambassador',
+      scopeType: 'role',
+      targetName: 'سفیر',
+      questionText: 'در این فعالیت ارتباطی، اقدام اصلی شما کدام است؟',
+      reasonHint: 'مشخص‌کردن نوع شبکه‌سازی، مسیر دقیق مهارت شما را ثبت می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'am1', label: 'ایجاد ارتباط و هماهنگی میان مجموعه‌ها، مساجد، تشکل‌ها یا افراد مؤثر', hint: 'شبکه‌سازی و اتصال نهادی/مردمی', mapsToRole: 'سفیر' },
+        { id: 'am2', label: 'نمایندگی، ترویج و معرفی یک جریان یا حرکت فرهنگی در فضاهای جدید', hint: 'سفارت و گسترش شبکه', mapsToRole: 'سفیر' },
+        { id: 'am3', label: 'مدیریت مستقیم پروژه و هماهنگی تیم اجرایی', hint: 'راهبری عملیات و تیم', mapsToRole: 'پیشران' },
+      ],
+      evidencePrompt: 'لینک خبر/گزارش یا توضیح کوتاه یکی از ارتباطات و نتایج قابل مشاهده را وارد کنید.',
+      enabled: true,
+    },
+    {
+      id: 'rule-role-leader',
+      scopeType: 'role',
+      targetName: 'پیشران',
+      questionText: 'در این پروژه یا مجموعه، مسئولیت اصلی خود شما چیست؟',
+      reasonHint: 'انتخاب نقش اجرایی واقعی شما، مهارت مدیریتی دقیق را مشخص می‌کند.',
+      multiSelect: true,
+      options: [
+        { id: 'ld1', label: 'مدیریت پروژه، زمان‌بندی، تقسیم وظایف و هماهنگی اعضای تیم', hint: 'راهبری پروژه و تیم اجرایی', mapsToRole: 'پیشران' },
+        { id: 'ld2', label: 'تهیه‌کنندگی، مدیریت تولید یا راه‌اندازی جریان رسانه‌ای', hint: 'مدیریت تولید و عملیات رسانه‌ای', mapsToRole: 'پیشران' },
+        { id: 'ld3', label: 'علاوه بر مدیریت، خودم مستقیماً اثر تولید یا کانال را اداره می‌کنم', hint: 'راهبری همراه با تولید یا انتشار', mapsToRole: 'آفرینشگر' },
+      ],
+      evidencePrompt: 'لینک خروجی پروژه، کانال/سایت مجموعه یا یک گزارش کوتاه از تیم و نتیجه پروژه را وارد کنید.',
+      enabled: true,
+    },
+  ],
+};
 
 export const DEFAULT_SMART_DOSSIER_POLICY: SmartDossierPolicyConfig = {
   version: 1,
@@ -175,7 +362,42 @@ export const DEFAULT_SMART_DOSSIER_POLICY: SmartDossierPolicyConfig = {
     'توجه: پیش از بارگذاری اسکرین‌شات یا فایل، نام‌های حساس، شماره تماس و اطلاعات خصوصی مخاطبان را بپوشانید.',
   allowSharedMultiSkillReport: true,
   skipInitialVerificationOnRenewal: true,
+  clarificationPlaybook: DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
 };
+
+export function resolveCertaintyQuestionRule(
+  policy: SmartDossierPolicyConfig,
+  context: { role?: string; domain?: string; skill?: string }
+): CertaintyQuestionRule | null {
+  const playbook = policy.clarificationPlaybook || DEFAULT_SMART_CLARIFICATION_PLAYBOOK;
+  const enabledRules = (playbook.rules || []).filter((r) => r.enabled);
+  if (enabledRules.length === 0) return null;
+
+  const norm = (v?: string) => normalizePersianSearchText(v || '');
+  const skillNorm = norm(context.skill);
+  const domainNorm = norm(context.domain);
+  const roleNorm = norm(normalizeRoleNameCanonical(context.role || ''));
+
+  if (skillNorm) {
+    const bySkill = enabledRules.find(
+      (r) => r.scopeType === 'skill' && norm(r.targetName) === skillNorm
+    );
+    if (bySkill) return bySkill;
+  }
+  if (domainNorm) {
+    const byDomain = enabledRules.find(
+      (r) => r.scopeType === 'domain' && norm(r.targetName) === domainNorm
+    );
+    if (byDomain) return byDomain;
+  }
+  if (roleNorm) {
+    const byRole = enabledRules.find(
+      (r) => r.scopeType === 'role' && norm(normalizeRoleNameCanonical(r.targetName)) === roleNorm
+    );
+    if (byRole) return byRole;
+  }
+  return null;
+}
 
 export function normalizeRoleNameCanonical(role: string): string {
   const cleaned = String(role || '').trim();

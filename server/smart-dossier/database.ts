@@ -3,6 +3,7 @@ import { openDatabase } from '../database/unified';
 import rawCatalogSeed from '../../src/data/smart-skill-catalog-301.json';
 import {
   calculateWeightedDossierScore,
+  DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
   DEFAULT_SMART_DOSSIER_POLICY,
   normalizeRoleNameCanonical,
   resolveEffectiveWeights,
@@ -471,6 +472,17 @@ export class SmartDossierRepository {
           ? parsed.skillWeightOverrides
           : [],
         weightHistory: Array.isArray(parsed.weightHistory) ? parsed.weightHistory : [],
+        clarificationPlaybook: parsed.clarificationPlaybook
+          ? {
+              ...DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
+              ...parsed.clarificationPlaybook,
+              rules:
+                Array.isArray(parsed.clarificationPlaybook.rules) &&
+                parsed.clarificationPlaybook.rules.length > 0
+                  ? parsed.clarificationPlaybook.rules
+                  : DEFAULT_SMART_CLARIFICATION_PLAYBOOK.rules,
+            }
+          : DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
       };
     } catch {
       return { ...DEFAULT_SMART_DOSSIER_POLICY };

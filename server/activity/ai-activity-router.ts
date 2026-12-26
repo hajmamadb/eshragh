@@ -16,8 +16,10 @@ import {
 import { getRoleSkillsRepository } from '../role-skills/database';
 import { getSmartDossierRepository } from '../smart-dossier/database';
 import {
+  DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
   getRoleReportTemplate,
   normalizeRoleNameCanonical,
+  resolveCertaintyQuestionRule,
   searchSmartSkillCatalog,
 } from '../../src/lib/smart-dossier-engine';
 import {
@@ -950,8 +952,39 @@ function enrichClarificationQuestionFromSmartDossier(
 
 function buildBehavioralDisambiguationQuestion(
   topicLabel: string,
-  matchedSkill?: { role: string; officialTitle: string; domain: string; specialty: string }
+  matchedSkill?: { role: string; officialTitle: string; domain: string; specialty: string },
+  fallbackRole?: string
 ): SanitizedClarificationQuestionServer {
+  try {
+    const repo = getSmartDossierRepository();
+    const policy = repo.getPolicy();
+    const matchedRule = resolveCertaintyQuestionRule(policy, {
+      role: matchedSkill?.role || fallbackRole,
+      domain: matchedSkill?.domain,
+      skill: matchedSkill?.officialTitle,
+    });
+    if (matchedRule && matchedRule.options.length >= 2) {
+      return {
+        id: `clarify-rule-${matchedRule.id}`,
+        question: matchedRule.questionText,
+        reason:
+          matchedRule.reasonHint ||
+          'با انتخاب کار واقعی خود، همیار هوشمند مسیر دقیق مهارت شما را قطعی می‌کند.',
+        targetField: 'role',
+        itemType: 'general',
+        multiSelect: matchedRule.multiSelect,
+        options: matchedRule.options.slice(0, 5).map((opt, idx) => ({
+          id: opt.id || `opt-rule-${idx + 1}`,
+          label: opt.label,
+          hint: opt.hint,
+          claimAction: 'clarify',
+        })),
+      };
+    }
+  } catch {
+    // fallback to generic behavioral question
+  }
+
   const cleanTopic = (topicLabel || '').trim().slice(0, 50);
   const question = cleanTopic
     ? `در فعالیت «${cleanTopic}»، کار اصلی خود شما دقیقاً کدام است؟`
@@ -996,30 +1029,29 @@ function buildBehavioralDisambiguationQuestion(
 }
 
 function buildOptionalEvidenceQuestion(
-  guessedRole: string
+  guessedRole: string,
+  matchedSkill?: { role: string; officialTitle: string; domain: string; specialty: string }
 ): SanitizedClarificationQuestionServer {
   const repo = getSmartDossierRepository();
   const policy = repo.getPolicy();
+  const playbook = policy.clarificationPlaybook || DEFAULT_SMART_CLARIFICATION_PLAYBOOK;
   const canonicalRole = normalizeRoleNameCanonical(guessedRole || 'آفرینشگر');
   const template = getRoleReportTemplate(policy, canonicalRole);
+  const matchedRule = resolveCertaintyQuestionRule(policy, {
+    role: matchedSkill?.role || canonicalRole,
+    domain: matchedSkill?.domain,
+    skill: matchedSkill?.officialTitle,
+  });
 
-  const shortHintByRole: Record<string, string> = {
-    'آفرینشگر': 'یک نمونه کوتاه از اثر (صوت، ویدئو، تصویر، متن یا لینک انتشار) کافی است.',
-    'توزیعگر': 'لینک کانال/صفحه یا یک اسکرین‌شات از صفحه و آمار بازدید کافی است.',
-    'فناور': 'لینک پروژه/محصول یا یک اسکرین‌شات از محیط اجرا یا کد کافی است.',
-    'متفکر رسانه': 'یک فایل PDF/متن تحلیل، پژوهش یا لینک نتیجه اجرا کافی است.',
-    'مرجع پاسخگو': 'یک اسکرین‌شات از نمونه گفت‌وگوی پاسخ‌گویی کافی است.',
-    'تعاملگر': 'یک اسکرین‌شات از نمونه گفت‌وگو یا مدیریت گروه کافی است.',
-    'سفیر': 'توضیح کوتاه شبکه‌سازی یا یک سند/لینک از نتیجه ارتباط کافی است.',
-    'پیشران': 'توضیح کوتاه پروژه/تیم یا یک فایل/اسکرین‌شات از خروجی تیم کافی است.',
-  };
+  const reasonText =
+    matchedRule?.evidencePrompt?.trim() ||
+    playbook.defaultEvidencePrompt?.trim() ||
+    'با دریافت لینک محیط فعالیت، همیار هوشمند به‌طور خودکار پلتفرم، تعداد مخاطبان، نرخ انتشار و بازه زمانی فعالیت شما را بررسی و استخراج می‌کند.';
 
   return {
     id: 'clarify-optional-evidence',
     question: 'اگر لینک کانال، صفحه، سایت یا نمونه اثر دارید همین‌جا وارد کنید',
-    reason:
-      'با دریافت لینک محیط فعالیت، همیار هوشمند به‌طور خودکار پلتفرم، تعداد مخاطبان، نرخ انتشار و بازه زمانی فعالیت شما را بررسی و استخراج می‌کند. ' +
-      (shortHintByRole[canonicalRole] || ''),
+    reason: reasonText,
     targetField: 'format',
     itemType: 'general',
     requiredReportTitle: template.mainReportTitle,
@@ -1246,11 +1278,13 @@ export function createAiActivityRouter(): express.Router {
       const cleanDescription =
         typeof description === 'string' ? description.trim().slice(0, 2500) : '';
 
-      // Retrieve top official 301-catalog matches deterministically so AI stays grounded in the catalog
+      // Retrieve top official 301-catalog matches + live editable clarification playbook from SQLite
       let catalogCandidatesBlock = '';
+      let activePlaybook = DEFAULT_SMART_CLARIFICATION_PLAYBOOK;
       try {
         const smartRepo = getSmartDossierRepository();
         const smartPolicy = smartRepo.getPolicy();
+        activePlaybook = smartPolicy.clarificationPlaybook || DEFAULT_SMART_CLARIFICATION_PLAYBOOK;
         const smartCatalog = smartRepo.listCatalog();
         const topCatalogHits = searchSmartSkillCatalog(
           cleanDescription,
@@ -1306,10 +1340,9 @@ export function createAiActivityRouter(): express.Router {
      - اگر کاربر موردی را تأیید کرد ولی شاهد مستقلی در لینک نبود => status: "user_claimed_needs_docs".
      - اگر کاربر رد کرد => status: "rejected_ai" و آن را از detectedRoles حذف کنید.
      - در این مرحله needsClarification باید false و clarificationQuestions آرایه خالی [] باشد.`
-      : `۳. قانون طلایی مرحله اول (تبدیل حدس به یقین — بدون پرسیدن نام نقش یا کاتالوگ از کاربر):
-     - هرگز از کاربر نپرسید «نقش شما چیست؟» یا «آیا دارای نقش X هستید؟» یا «آیا مهارت Y از کاتالوگ ۳۰۱ را دارید؟». کاربر نیازی به دانستن نام رسمی نقش‌ها و کاتالوگ ندارد.
-     - خودتان بر اساس توضیح ولو کوتاه و مبهم کاربر و فهرست «نزدیک‌ترین مهارت‌های کاتالوگ ۳۰۱»، فرضیه‌های محتمل را در ذهن حدس بزنید و فقط با ۱ تا حداکثر ۲ سؤال کوتاه، روزمره و رفتاری درباره «کار واقعی و خروجی ملموس کاربر» (مثلاً: خودتان اجرا و تولید می‌کنید یا آثار دیگران را منتشر می‌کنید؟ خروجی اصلی چیست؟) حدس را به یقین تبدیل کنید.
-     - هرگز مهارت جدید خارج از کاتالوگ ۳۰۱ نسازید و هرگز سؤال کلیشه‌ای «سابقه فعالیت» (کمتر از ۱ سال / ۱ تا ۵ سال) یا سؤال چندگزینه‌ای «در کدام پلتفرم/شبکه اجتماعی منتشر می‌کنید؟» نپرسید (چون لینک محیط مستقیماً از کاربر دریافت و توسط کرالر بررسی می‌شود).`
+      : `۳. قانون طلایی مرحله اول (تبدیل حدس به یقین — قابل ویرایش از تنظیمات اساسی):
+${activePlaybook.processPromptRules}
+     - حداکثر تعداد پرسش‌های مرحله اول: ${Math.max(1, Math.min(4, activePlaybook.maxQuestions || 2))} سؤال.`
   }
   ۴. استخراج دموگرافی و آمار:
      - بر اساس داده‌های کرالر و متن، demographicInsights ({ primaryAudience, ageRange, geographyScope, genderBalance, activityPulseLabel, summaryNote }) را برگردانید.
@@ -2025,19 +2058,28 @@ export function createAiActivityRouter(): express.Router {
         // ignore
       }
 
+      const maxPlaybookQuestions = Math.max(1, Math.min(4, activePlaybook.maxQuestions || 2));
+
       if (!isClarificationFinalPass && Array.isArray(parsed.clarificationQuestions)) {
         for (const rawQ of parsed.clarificationQuestions.slice(0, 4)) {
-          if (sanitizedQuestions.length >= 2) break;
+          if (sanitizedQuestions.length >= maxPlaybookQuestions) break;
           if (!rawQ || typeof rawQ !== 'object') continue;
           const rec = rawQ as Record<string, unknown>;
           const qText = typeof rec.question === 'string' ? rec.question.trim().slice(0, 220) : '';
           if (!qText) continue;
-          // Reject noisy experience questions, multiple-choice platform questions (link is captured directly for crawling),
-          // and any question asking the user directly for their role or catalog title
+          // Apply configurable playbook guardrails
+          if (activePlaybook.forbidExperienceQuestions && /سابقه|مدت[\s\u200c]*زمان|چند سال/.test(qText)) {
+            continue;
+          }
           if (
-            /سابقه|مدت[\s\u200c]*زمان|چند سال|دارای نقش|نقش شما|نقش «|مطابق تعریف|مطابق کاتالوگ|آیا مهارت|کدام پلتفرم|کدام شبکه|کدام پیام|کدام محیط|پلتفرم منتشر/.test(
-              qText
-            )
+            activePlaybook.forbidRoleNameQuestions &&
+            /دارای نقش|نقش شما|نقش «|مطابق تعریف|مطابق کاتالوگ|آیا مهارت/.test(qText)
+          ) {
+            continue;
+          }
+          if (
+            activePlaybook.preferLinkOverPlatformQuestion &&
+            /کدام پلتفرم|کدام شبکه|کدام پیام|کدام محیط|پلتفرم منتشر/.test(qText)
           ) {
             continue;
           }
@@ -2123,25 +2165,29 @@ export function createAiActivityRouter(): express.Router {
           (Boolean(parsed.needsClarification) && sanitizedQuestions.length > 0) ||
           baseConfPercent < 90);
 
-      // If clarification is needed and we don't yet have a concrete behavioral action question, add one
+      // If clarification is needed and we don't yet have a concrete behavioral action question, add one from the editable playbook
       if (needsClarification && sanitizedQuestions.length === 0) {
         sanitizedQuestions.push(
           buildBehavioralDisambiguationQuestion(
             cleanDescription.slice(0, 45) || String(parsed.title || ''),
-            topCatalogMatchForBehavior
+            topCatalogMatchForBehavior,
+            finalPrimaryRole
           )
         );
       }
 
-      // If no link AND no media file was provided yet, add ONE effortless optional evidence step
+      // If no link AND no media file was provided yet, add ONE effortless optional link/evidence step
       if (
         needsClarification &&
         normalizedLinks.length === 0 &&
         sanitizedAttachments.length === 0 &&
-        sanitizedQuestions.length < 3
+        sanitizedQuestions.length < maxPlaybookQuestions + 1
       ) {
         sanitizedQuestions.push(
-          buildOptionalEvidenceQuestion(topCatalogMatchForBehavior?.role || finalPrimaryRole)
+          buildOptionalEvidenceQuestion(
+            topCatalogMatchForBehavior?.role || finalPrimaryRole,
+            topCatalogMatchForBehavior
+          )
         );
       }
 
