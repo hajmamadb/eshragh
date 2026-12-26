@@ -1088,8 +1088,24 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
     setIsAnalyzing(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
+    // Extract any URL (with or without https://) pasted into evidence notes so server crawler inspects it automatically
+    const extraLinksFromEvidence: string[] = [];
+    for (const ans of answers) {
+      if (!ans.evidenceNote) continue;
+      const matches =
+        ans.evidenceNote.match(
+          /(?:https?:\/\/[^\s،,]+|(?:eitaa\.com|ble\.ir|rubika\.ir|splus\.ir|t\.me|instagram\.com|aparat\.com|youtube\.com|youtu\.be|virgool\.io|github\.com|www\.[a-z0-9-]+\.[a-z]{2,})\/[^\s،,]*)/gi
+        ) || [];
+      for (const rawMatch of matches) {
+        const normalizedUrl = /^https?:\/\//i.test(rawMatch) ? rawMatch : `https://${rawMatch}`;
+        if (!lastValidatedLinks.includes(normalizedUrl) && !extraLinksFromEvidence.includes(normalizedUrl)) {
+          extraLinksFromEvidence.push(normalizedUrl);
+        }
+      }
+    }
+
     const result = await analyzeLinksWithAi({
-      links: lastValidatedLinks,
+      links: [...lastValidatedLinks, ...extraLinksFromEvidence].slice(0, 5),
       description: noteDescription.trim(),
       attachments: buildAttachmentsPayload(),
       clarificationAnswers: answers,
@@ -2151,43 +2167,10 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
                       {toPersianDigits(qIdx + 1)}. {q.question}
                     </h3>
 
-                    {q.catalogPath && (
-                      <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-ui-primary-soft px-2 py-1 text-[10px] font-bold text-brand-primary">
-                        <span>مسیر کاتالوگ ۳۰۱ مهارت:</span>
-                        <span>{q.catalogPath}</span>
-                      </div>
-                    )}
-
-                    {q.itemDefinition && (
-                      <div className="rounded-[10px] border border-ui-border-strong bg-brand-surface p-2.5 text-[11px] leading-relaxed text-brand-text">
-                        <span className="font-bold text-brand-primary">
-                          توضیح {q.itemType === 'skill' ? 'مهارت' : 'نقش'}
-                          {q.itemName ? ` «${q.itemName}»` : ''}:{' '}
-                        </span>
-                        <span>{q.itemDefinition}</span>
-                      </div>
-                    )}
-
-                    {q.requiredDocuments && q.requiredDocuments.length > 0 && (
-                      <div className="rounded-[10px] border border-indigo-200/80 bg-indigo-50/50 p-2.5 text-[11px] leading-relaxed text-slate-700 space-y-1">
-                        <div className="font-bold text-indigo-950">
-                          مدارک احراز{q.requiredReportTitle ? ` (${q.requiredReportTitle})` : ''}:
-                        </div>
-                        <ul className="list-disc pr-4 space-y-0.5 text-[10.5px]">
-                          {q.requiredDocuments.map((doc, dIdx) => (
-                            <li key={dIdx}>{doc}</li>
-                          ))}
-                        </ul>
-                        {q.privacyNotice && (
-                          <div className="text-[10px] text-rose-700 pt-1 border-t border-indigo-200/60">
-                            {q.privacyNotice}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
                     {q.reason && (
-                      <p className="text-[11px] font-normal text-status-gray">{q.reason}</p>
+                      <p className="text-[11px] font-normal text-status-gray leading-relaxed">
+                        {q.reason}
+                      </p>
                     )}
                   </div>
 
@@ -2244,13 +2227,13 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
                               [q.id]: e.target.value,
                             }))
                           }
-                          placeholder="توضیح کوتاه نقش/میزان مشارکت یا لینک مدرک همین مهارت (اختیاری)..."
-                          className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-[11px] text-brand-text focus:border-brand-primary focus:outline-none"
+                          placeholder="لینک کانال، صفحه یا سایت (مثلاً https://eitaa.com/... یا توضیح کوتاه نمونه اثر)..."
+                          className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-2 text-[11px] text-brand-text focus:border-brand-primary"
                         />
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-primary/30 bg-white px-2.5 py-1.5 text-[11px] font-bold text-brand-primary hover:bg-ui-primary-soft">
                             <Paperclip className="h-3.5 w-3.5" />
-                            <span>پیوست اسکرین‌شات / PDF مدرک (اختیاری)</span>
+                            <span>پیوست فایل / اسکرین‌شات / PDF (اختیاری)</span>
                             <input
                               type="file"
                               multiple
@@ -2265,6 +2248,9 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
                             </span>
                           )}
                         </div>
+                        {q.privacyNotice && (
+                          <p className="text-[10px] text-rose-700 leading-5">{q.privacyNotice}</p>
+                        )}
                       </div>
                     )}
                 </div>

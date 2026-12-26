@@ -4,7 +4,12 @@
 
 ---
 
-## ۱. مشخصات انتشار (Release Metadata)
+## ۱. مشخصات انتشار و قوانین الزامی `buildId`
+
+> **قوانین قطعی و غیرقابل تخطی Build و Deploy:**
+> 1. **ساخت نسخه production (`vite build`) بدون `GITHUB_SHA` معتبر ۴۰ کاراکتری (hex) اکیداً ممنوع است** و به‌صورت خودکار با خطا متوقف می‌شود (هیچ fallback زمانی مانند `Date.now().toString(36)` یا `development` در production مجاز نیست).
+> 2. مقدار `buildId` داخل `dist/build-info.json` و خروجی `/api/app-version` باید **همیشه دقیقاً برابر SHA ۴۰ کاراکتری همان commit** باشد.
+> 3. **پیش از استقرار و پس از استقرار** باید `dist/build-info.json` و `/api/app-version` با `GITHUB_SHA` مورد انتظار تطبیق داده شوند و در صورت هرگونه مغایرت، فرایند deploy متوقف یا rollback شود.
 
 | فیلد | مقدار |
 | :--- | :--- |

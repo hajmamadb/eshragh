@@ -13,10 +13,19 @@ export default defineConfig(({ mode }) => {
   if (!/^mb_\d{3}\.\d{2}\.\d+$/.test(appVersion)) {
     throw new Error('APP_VERSION must use the mb_000.00.0 format.');
   }
-  const buildId =
-    process.env.GITHUB_SHA ||
-    process.env.BUILD_ID ||
-    (mode === 'production' ? Date.now().toString(36) : 'development');
+  const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
+  const rawSha = (process.env.GITHUB_SHA || process.env.BUILD_ID || '').trim();
+  let buildId: string;
+  if (mode === 'production') {
+    if (!COMMIT_SHA_RE.test(rawSha)) {
+      throw new Error(
+        `Production build requires a valid 40-character hex commit SHA in GITHUB_SHA (got "${rawSha || 'empty'}"). Timestamp or fallback buildId values are forbidden.`
+      );
+    }
+    buildId = rawSha.toLowerCase();
+  } else {
+    buildId = COMMIT_SHA_RE.test(rawSha) ? rawSha.toLowerCase() : 'development';
+  }
   let outputDirectory = path.resolve(ROOT_DIR, 'dist');
 
   return {

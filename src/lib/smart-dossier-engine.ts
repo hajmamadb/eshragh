@@ -197,6 +197,25 @@ export function normalizePersianSearchText(value: string): string {
     .toLowerCase();
 }
 
+export function stemPersianWord(word: string): string {
+  const w = normalizePersianSearchText(word);
+  if (w.length <= 3) return w;
+  if (w.endsWith('های') && w.length >= 6) return w.slice(0, -3);
+  if (w.endsWith('ها') && w.length >= 5) return w.slice(0, -2);
+  if (w.endsWith('گری') && w.length >= 6) return w.slice(0, -3);
+  if (w.endsWith('گی') && w.length >= 5) return `${w.slice(0, -2)}ه`;
+  if (w.endsWith('ی') && w.length >= 4) return w.slice(0, -1);
+  return w;
+}
+
+function wordsMatchPersian(queryWord: string, targetWord: string): boolean {
+  if (queryWord === targetWord) return true;
+  if (queryWord.length < 3 || targetWord.length < 3) return false;
+  const qStem = stemPersianWord(queryWord);
+  const tStem = stemPersianWord(targetWord);
+  return qStem.length >= 3 && (qStem === tStem || qStem === targetWord || queryWord === tStem);
+}
+
 export function validateWeightsSum100(weights: WeightedCriteriaWeights): boolean {
   const sum =
     Number(weights.content || 0) +
@@ -351,7 +370,9 @@ export function searchSmartSkillCatalog(
         evidence.add(kw);
       } else {
         const kwWords = kw.split(' ').filter((x) => x.length >= 2);
-        const overlap = kwWords.filter((x) => queryWords.includes(x));
+        const overlap = kwWords.filter((kwWord) =>
+          queryWords.some((qw) => wordsMatchPersian(qw, kwWord))
+        );
         if (overlap.length > 0 && overlap.length === kwWords.length) {
           score += w.keyword * 0.35;
           evidence.add(kw);
@@ -394,17 +415,17 @@ export function searchSmartSkillCatalog(
       evidence.add(entry.domain);
     }
 
-    // 6. Word-level partial bonus for specialty/tendency/officialTitle
+    // 6. Word-level partial bonus for specialty/tendency/officialTitle (with Persian stemming)
     const coreWords = Array.from(
       new Set(
         `${officialNorm} ${labelNorm} ${specialtyNorm}`
           .split(' ')
-          .filter((x) => x.length >= 2)
+          .filter((x) => x.length >= 2 && x !== 'در' && x !== 'با' && x !== 'از' && x !== 'به')
       )
     );
     let coreWordMatches = 0;
     for (const cw of coreWords) {
-      if (queryWords.includes(cw)) {
+      if (queryWords.some((qw) => wordsMatchPersian(qw, cw))) {
         coreWordMatches += 1;
         evidence.add(cw);
       }

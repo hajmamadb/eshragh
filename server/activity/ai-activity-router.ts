@@ -881,12 +881,18 @@ function enrichClarificationQuestionFromSmartDossier(
     }));
 
     if (q.itemType === 'general') {
-      return { ...q, question: normalizedQuestion, options: normalizedOptions };
+      return {
+        ...q,
+        question: normalizedQuestion,
+        itemName: undefined,
+        itemDefinition: undefined,
+        options: normalizedOptions,
+      };
     }
 
     const queryText = rawName || normalizedQuestion;
     const hits = searchSmartSkillCatalog(queryText, catalog, policy, 1);
-    const matchedSkill = hits[0]?.entry;
+    const matchedSkill = q.itemType === 'skill' ? hits[0]?.entry : undefined;
     const effectiveRole = normalizeRoleNameCanonical(
       q.itemType === 'role' && rawName
         ? rawName
@@ -899,6 +905,11 @@ function enrichClarificationQuestionFromSmartDossier(
           .filter(Boolean)
           .join(' ← ')
       : effectiveRole;
+
+    const canonicalSkillName =
+      q.itemType === 'skill' && matchedSkill?.officialTitle
+        ? matchedSkill.officialTitle
+        : rawName || q.itemName;
 
     const isGenericDef =
       !q.itemDefinition ||
@@ -919,8 +930,11 @@ function enrichClarificationQuestionFromSmartDossier(
 
     return {
       ...q,
-      question: normalizedQuestion,
-      itemName: rawName || q.itemName,
+      question:
+        q.itemType === 'skill' && matchedSkill?.officialTitle && rawName && rawName !== matchedSkill.officialTitle
+          ? `آیا مهارت شما مطابق کاتالوگ، «${matchedSkill.officialTitle}» است؟`
+          : normalizedQuestion,
+      itemName: canonicalSkillName,
       itemDefinition: enrichedDefinition,
       catalogPath,
       requiredReportTitle: template.mainReportTitle,
@@ -934,43 +948,100 @@ function enrichClarificationQuestionFromSmartDossier(
   }
 }
 
-function buildDefinitionClarificationQuestionServer(
-  itemType: 'role' | 'skill',
-  itemName: string,
-  definition: string,
-  confidencePercent: number,
-  idx: number
+function buildBehavioralDisambiguationQuestion(
+  topicLabel: string,
+  matchedSkill?: { role: string; officialTitle: string; domain: string; specialty: string }
 ): SanitizedClarificationQuestionServer {
-  const canonicalName = normalizeRoleNameCanonical(itemName);
-  const typeLabel = itemType === 'role' ? 'نقش' : 'مهارت';
-  return enrichClarificationQuestionFromSmartDossier(
-    {
-      id: `clarify-${itemType}-${idx + 1}`,
-      question: `آیا مطابق تعریف زیر، شما دارای ${typeLabel} «${canonicalName}» هستید؟`,
-      reason: `اطمینان فعلی هوش مصنوعی برای این ${typeLabel} (${confidencePercent}٪) کمتر از ۹۰٪ است و برای رسیدن به قطعیت نیازمند پاسخ شماست.`,
-      targetField: itemType === 'role' ? 'role' : 'skills',
-      itemType,
-      itemName: canonicalName,
-      itemDefinition: definition,
-      currentConfidencePercent: confidencePercent,
-      multiSelect: false,
-      options: [
-        {
-          id: `opt-confirm-${idx + 1}`,
-          label: `بله، این ${typeLabel} را دارم (مستنداتش را در میزکار ارسال می‌کنم)`,
-          hint: 'تأیید مالکیت این نقش/مهارت و فعال‌شدن چک‌لیست مدارک احراز',
-          claimAction: 'confirm_claim',
-        },
-        {
-          id: `opt-deny-${idx + 1}`,
-          label: `خیر، این ${typeLabel} در این فعالیت شامل من نمی‌شود`,
-          hint: 'عدم احراز قطعی این مورد و حذف آن از پیشنهاد نقش/مهارت',
-          claimAction: 'deny_claim',
-        },
-      ],
-    },
-    itemType === 'role' ? canonicalName : ''
-  );
+  const cleanTopic = (topicLabel || '').trim().slice(0, 50);
+  const question = cleanTopic
+    ? `در فعالیت «${cleanTopic}»، کار اصلی خود شما دقیقاً کدام است؟`
+    : 'در این فعالیت، کار اصلی خود شما دقیقاً کدام است؟';
+
+  return {
+    id: 'clarify-behavioral-action',
+    question,
+    reason: 'با انتخاب کار واقعی خود، همیار هوشمند مسیر دقیق مهارت شما را به‌صورت خودکار تشخیص می‌دهد.',
+    targetField: 'role',
+    itemType: 'general',
+    multiSelect: true,
+    options: [
+      {
+        id: 'opt-act-create',
+        label: matchedSkill?.officialTitle
+          ? `تولید یا اجرای مستقیم اثر (مثلاً ${matchedSkill.officialTitle})`
+          : 'تولید یا اجرای مستقیم اثر (نوشتن، اجرا، ضبط، طراحی یا ساخت محصول)',
+        hint: 'خودم محتوا، صوت، ویدئو، متن یا اثر را خلق یا اجرا می‌کنم',
+        claimAction: 'clarify',
+      },
+      {
+        id: 'opt-act-distribute',
+        label: 'انتشار و مدیریت کانال، صفحه یا سایت',
+        hint: 'محتوا را در ایتا، بله، روبیکا، تلگرام، اینستاگرام یا سایت منتشر می‌کنم',
+        claimAction: 'clarify',
+      },
+      {
+        id: 'opt-act-engage',
+        label: 'پاسخ‌گویی، گفت‌وگو، تعامل با مخاطب یا پژوهش و آموزش',
+        hint: 'پاسخ به پرسش‌ها و شبهات، مدیریت جمع، تدریس یا تحلیل محتوا',
+        claimAction: 'clarify',
+      },
+      {
+        id: 'opt-act-lead-tech',
+        label: 'هماهنگی مراسم/تیم، شبکه‌سازی یا کار فنی و نرم‌افزاری',
+        hint: 'مدیریت پروژه و هیئت، ارتباط‌سازی یا طراحی و پشتیبانی فنی',
+        claimAction: 'clarify',
+      },
+    ],
+  };
+}
+
+function buildOptionalEvidenceQuestion(
+  guessedRole: string
+): SanitizedClarificationQuestionServer {
+  const repo = getSmartDossierRepository();
+  const policy = repo.getPolicy();
+  const canonicalRole = normalizeRoleNameCanonical(guessedRole || 'آفرینشگر');
+  const template = getRoleReportTemplate(policy, canonicalRole);
+
+  const shortHintByRole: Record<string, string> = {
+    'آفرینشگر': 'یک نمونه کوتاه از اثر (صوت، ویدئو، تصویر، متن یا لینک انتشار) کافی است.',
+    'توزیعگر': 'لینک کانال/صفحه یا یک اسکرین‌شات از صفحه و آمار بازدید کافی است.',
+    'فناور': 'لینک پروژه/محصول یا یک اسکرین‌شات از محیط اجرا یا کد کافی است.',
+    'متفکر رسانه': 'یک فایل PDF/متن تحلیل، پژوهش یا لینک نتیجه اجرا کافی است.',
+    'مرجع پاسخگو': 'یک اسکرین‌شات از نمونه گفت‌وگوی پاسخ‌گویی کافی است.',
+    'تعاملگر': 'یک اسکرین‌شات از نمونه گفت‌وگو یا مدیریت گروه کافی است.',
+    'سفیر': 'توضیح کوتاه شبکه‌سازی یا یک سند/لینک از نتیجه ارتباط کافی است.',
+    'پیشران': 'توضیح کوتاه پروژه/تیم یا یک فایل/اسکرین‌شات از خروجی تیم کافی است.',
+  };
+
+  return {
+    id: 'clarify-optional-evidence',
+    question: 'اگر لینک کانال، صفحه، سایت یا نمونه اثر دارید همین‌جا وارد کنید',
+    reason:
+      'با دریافت لینک محیط فعالیت، همیار هوشمند به‌طور خودکار پلتفرم، تعداد مخاطبان، نرخ انتشار و بازه زمانی فعالیت شما را بررسی و استخراج می‌کند. ' +
+      (shortHintByRole[canonicalRole] || ''),
+    targetField: 'format',
+    itemType: 'general',
+    requiredReportTitle: template.mainReportTitle,
+    requiredDocuments: template.requiredDocuments.slice(0, 3),
+    privacyNotice: policy.privacyNoticeText,
+    allowEvidenceInput: true,
+    multiSelect: false,
+    options: [
+      {
+        id: 'opt-ev-now',
+        label: 'بله، لینک محیط یا فایل نمونه را همین‌جا اضافه می‌کنم',
+        hint: 'لینک ایتا، بله، روبیکا، تلگرام، اینستاگرام، سایت یا فایل نمونه اثر',
+        claimAction: 'confirm_claim',
+      },
+      {
+        id: 'opt-ev-later',
+        label: 'فعالیتم حضوری / میدانی است یا فعلاً لینک آنلاین ندارم',
+        hint: 'ادامه بدون لینک (در صورت نیاز بعداً از میزکار قابل افزودن است)',
+        claimAction: 'clarify',
+      },
+    ],
+  };
 }
 
 
@@ -1124,6 +1195,7 @@ export function createAiActivityRouter(): express.Router {
         itemDefinition?: string;
         claimAction?: 'confirm_claim' | 'deny_claim' | 'clarify';
         selectedLabels: string[];
+        evidenceNote?: string;
       }> = [];
 
       if (Array.isArray(clarificationAnswers)) {
@@ -1139,6 +1211,10 @@ export function createAiActivityRouter(): express.Router {
           if (selectedLabels.length === 0) continue;
           const rawItemType = String(rec.itemType || 'general').trim();
           const rawClaimAction = String(rec.claimAction || '').trim();
+          const evidenceNote =
+            typeof rec.evidenceNote === 'string' && rec.evidenceNote.trim()
+              ? rec.evidenceNote.trim().slice(0, 400)
+              : undefined;
           sanitizedClarificationAnswers.push({
             questionId: String(rec.questionId || '').slice(0, 64),
             question: String(rec.question || '').slice(0, 220),
@@ -1161,6 +1237,7 @@ export function createAiActivityRouter(): express.Router {
                 ? rawClaimAction
                 : undefined,
             selectedLabels,
+            evidenceNote,
           });
         }
       }
@@ -1168,6 +1245,30 @@ export function createAiActivityRouter(): express.Router {
       const isClarificationFinalPass = sanitizedClarificationAnswers.length > 0;
       const cleanDescription =
         typeof description === 'string' ? description.trim().slice(0, 2500) : '';
+
+      // Retrieve top official 301-catalog matches deterministically so AI stays grounded in the catalog
+      let catalogCandidatesBlock = '';
+      try {
+        const smartRepo = getSmartDossierRepository();
+        const smartPolicy = smartRepo.getPolicy();
+        const smartCatalog = smartRepo.listCatalog();
+        const topCatalogHits = searchSmartSkillCatalog(
+          cleanDescription,
+          smartCatalog,
+          smartPolicy,
+          8
+        );
+        if (topCatalogHits.length > 0) {
+          catalogCandidatesBlock = topCatalogHits
+            .map(
+              (h, idx) =>
+                `${idx + 1}. [${h.entry.id}] نقش: ${h.entry.role} ← حوزه: ${h.entry.domain} ← تخصص: ${h.entry.specialty} ← مهارت رسمی: ${h.entry.officialTitle}`
+            )
+            .join('\n');
+        }
+      } catch {
+        // fallback gracefully if catalog unavailable
+      }
 
       const roleDefinitionsGuide = Object.entries(ESHRAGH_ROLE_DEFINITIONS)
         .map(([name, def]) => `- ${name}: ${def}`)
@@ -1205,8 +1306,10 @@ export function createAiActivityRouter(): express.Router {
      - اگر کاربر موردی را تأیید کرد ولی شاهد مستقلی در لینک نبود => status: "user_claimed_needs_docs".
      - اگر کاربر رد کرد => status: "rejected_ai" و آن را از detectedRoles حذف کنید.
      - در این مرحله needsClarification باید false و clarificationQuestions آرایه خالی [] باشد.`
-      : `۳. قانون مرحله اول:
-     - هر فیلدی که با اطمینان از متن/لینک/پیوست قابل تشخیص است پیشنهاد دهید و اگر فیلد مهمی (مانند فردی یا گروهی، مخاطب هدف، قالب/مهارت یا تاریخ شروع و پایان) نامشخص بود یا اطمینان زیر ۹۰٪ داشت، needsClarification را true بگذارید و حداکثر ۳ تا ۴ پرسش گزینه‌ای بسازید.`
+      : `۳. قانون طلایی مرحله اول (تبدیل حدس به یقین — بدون پرسیدن نام نقش یا کاتالوگ از کاربر):
+     - هرگز از کاربر نپرسید «نقش شما چیست؟» یا «آیا دارای نقش X هستید؟» یا «آیا مهارت Y از کاتالوگ ۳۰۱ را دارید؟». کاربر نیازی به دانستن نام رسمی نقش‌ها و کاتالوگ ندارد.
+     - خودتان بر اساس توضیح ولو کوتاه و مبهم کاربر و فهرست «نزدیک‌ترین مهارت‌های کاتالوگ ۳۰۱»، فرضیه‌های محتمل را در ذهن حدس بزنید و فقط با ۱ تا حداکثر ۲ سؤال کوتاه، روزمره و رفتاری درباره «کار واقعی و خروجی ملموس کاربر» (مثلاً: خودتان اجرا و تولید می‌کنید یا آثار دیگران را منتشر می‌کنید؟ خروجی اصلی چیست؟) حدس را به یقین تبدیل کنید.
+     - هرگز مهارت جدید خارج از کاتالوگ ۳۰۱ نسازید و هرگز سؤال کلیشه‌ای «سابقه فعالیت» (کمتر از ۱ سال / ۱ تا ۵ سال) یا سؤال چندگزینه‌ای «در کدام پلتفرم/شبکه اجتماعی منتشر می‌کنید؟» نپرسید (چون لینک محیط مستقیماً از کاربر دریافت و توسط کرالر بررسی می‌شود).`
   }
   ۴. استخراج دموگرافی و آمار:
      - بر اساس داده‌های کرالر و متن، demographicInsights ({ primaryAudience, ageRange, geographyScope, genderBalance, activityPulseLabel, summaryNote }) را برگردانید.
@@ -1282,7 +1385,9 @@ export function createAiActivityRouter(): express.Router {
               (ans, idx) =>
                 `${idx + 1}. پرسش: ${ans.question}${
                   ans.itemName ? ` [مورد: ${ans.itemType || 'general'} «${ans.itemName}»]` : ''
-                }${ans.claimAction ? ` [اقدام کاربر: ${ans.claimAction}]` : ''}\n   انتخاب کاربر: ${ans.selectedLabels.join(' ، ')}`
+                }${ans.claimAction ? ` [اقدام کاربر: ${ans.claimAction}]` : ''}\n   انتخاب کاربر: ${ans.selectedLabels.join(' ، ')}${
+                  ans.evidenceNote ? `\n   توضیح/لینک شاهد کاربر: ${ans.evidenceNote}` : ''
+                }`
             )
             .join('\n')}\n`
         : '';
@@ -1293,6 +1398,10 @@ export function createAiActivityRouter(): express.Router {
           : ''
       }فایل‌های رسانه‌ای پیوست‌شده توسط کاربر:\n${attachmentsBlock}\n\nتوضیحات اختیاری کاربر:\n${
         cleanDescription || 'توضیح اضافه‌ای وارد نشده است.'
+      }${
+        catalogCandidatesBlock
+          ? `\n\nنزدیک‌ترین مهارت‌های رسمی کاتالوگ ۳۰۱ مهارت (حتماً detectedRole، detectedSpecialty، detectedTendency، detectedSkills و roleSkillVerdicts را از همین عناوین رسمی انتخاب کن و مهارت ساختگی نساز):\n${catalogCandidatesBlock}`
+          : ''
       }\n${clarificationBlock}
   لطفاً تمام شواهد بالا را تحلیل کن و خروجی را دقیقاً به صورت یک شیء JSON معتبر با کلیدهای زیر برگردان:
   title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detectedTendency, detectedSkills, contentTopics, startDate (string یا "" اگر نامشخص است), endDate (string مثل "ادامه دارد" یا تاریخ یا "" اگر نامشخص است), roleSkillVerdicts (آرایه‌ای از {id, itemType: "role"|"skill", name, definition, confidencePercent: 0..100, status: "confirmed_ai"|"uncertain"|"user_claimed_needs_docs"|"rejected_ai", reasoning, requiredDocumentHint}), demographicInsights ({primaryAudience, ageRange, geographyScope, genderBalance, activityPulseLabel, summaryNote}), categories, experience, experienceBasis, participationTypes, participationBasis, audiences, outputs, channelMetrics ({membersCount, avgViewsLast30Posts, avgPostsLastWeek, metricsNote}), environmentTitles (آرایه‌ای از {url, title}), environmentMetrics (آرایه‌ای از {url, membersCount, avgViewsLast30Posts, avgPostsLastWeek, metricsNote}), needsClarification (boolean), ambiguitySummary (string), clarificationQuestions (آرایه‌ای از {id, question, reason, targetField, itemType: "role"|"skill"|"general", itemName, itemDefinition, currentConfidencePercent, multiSelect, options: [{id, label, hint, claimAction: "confirm_claim"|"deny_claim"|"clarify"}]}), aiConfidencePercent (عدد ۰ تا ۱۰۰), aiConfidence ("high"|"medium"|"low"), aiReasoning.`;
@@ -1330,10 +1439,10 @@ export function createAiActivityRouter(): express.Router {
           ? `\nپاسخ‌های کاربر:\n${sanitizedClarificationAnswers
               .map(
                 (ans, idx) =>
-                  `${idx + 1}. ${ans.question.slice(0, 100)} => ${ans.selectedLabels.join('، ')}${ans.claimAction ? ` [${ans.claimAction}]` : ''}`
+                  `${idx + 1}. ${ans.question.slice(0, 100)} => ${ans.selectedLabels.join('، ')}${ans.evidenceNote ? ` | شاهد: ${ans.evidenceNote.slice(0, 120)}` : ''}${ans.claimAction ? ` [${ans.claimAction}]` : ''}`
               )
               .join('\n')
-              .slice(0, 500)}`
+              .slice(0, 600)}`
           : '';
 
         const ismcSystemInstruction = `شما «همیار هوشمند کاربر» سامانه «اشراق» برای پیشنهاد «کارت استاندارد فعالیت» هستید. فقط یک شیء JSON فشرده و تک‌خطی (بدون فاصله/خط‌جدید اضافه و بدون متن اضافه) برگردانید.
@@ -1341,18 +1450,23 @@ export function createAiActivityRouter(): express.Router {
   قوانین:
   - تمام مقادیر متنی بسیار کوتاه (حداکثر ۱ جمله) و فارسی روان با نیم‌فاصله باشد.
   - لحن فقط پیشنهادی باشد (بدون اشاره به احراز هویت/مالکیت).
+  - مهارت‌ها را فقط از فهرست «نزدیک‌ترین مهارت‌های کاتالوگ ۳۰۱» انتخاب کنید و هرگز مهارت ساختگی خارج از کاتالوگ نسازید.
   - تاریخ شروع/پایان (startDate, endDate) را فقط در صورت وجود در متن/لینک بنویسید، وگرنه "".
   - roleSkillVerdicts حداکثر ۲ مورد کلیدی؛ اگر اطمینان >= 90 بود status="confirmed_ai".
   - اگر عدد واقعی آمار نیست، environmentMetrics=[] بگذارید.
   - ${
           isClarificationFinalPass
             ? 'مرحله نهایی: پاسخ کاربر را اعمال کنید؛ در تأیید کاربر بدون شاهد مستقل status="user_claimed_needs_docs" و در رد status="rejected_ai"؛ needsClarification=false و clarificationQuestions=[].'
-            : 'مرحله اول: فیلدهای مطمئن را پر کنید؛ اگر ابهام مهمی بود (نقش، مهارت، قالب، مخاطب، فردی/گروهی یا تاریخ) needsClarification=true و حداکثر ۲ پرسش گزینه‌ای کوتاه (هر کدام ۲ تا ۳ گزینه کوتاه) بسازید.'
+            : 'مرحله اول: هرگز از کاربر نپرسید «نقش شما چیست؟»، «آیا نقش/مهارت X را دارید؟»، «در کدام پلتفرم منتشر می‌کنید؟» یا «سابقه چقدر است؟». خودتان از متن کاربر حدس بزنید و فقط ۱ سؤال کوتاه و روزمره درباره «کار واقعی و خروجی ملموس کاربر» بپرسید تا حدس به یقین تبدیل شود.'
         }
   - مقادیر مجاز: categories=[media_content,social_media_mgmt,religious_propagation,teaching_training,religious_research,art_production,film_documentary,graphic_design,programming_tech,cultural_mgmt,social_organizational,executive_support,group_activity,other_activity]; experience=[under_1,1_to_3,3_to_5,5_to_10,over_10,""]; participationTypes=[individual,group_member,group_leader,independent,project_based,volunteer]; audiences=[children_teens,youth,family,general_public,seminary_scholars,cultural_media_activists,managers_officials,other_groups].`;
 
+        const compactCatalogBlock = catalogCandidatesBlock
+          ? `\nنزدیک‌ترین مهارت‌های کاتالوگ ۳۰۱ (فقط از همین عناوین رسمی انتخاب کن):\n${catalogCandidatesBlock.slice(0, 750)}`
+          : '';
+
         const ismcUserPrompt = `لینک‌ها:\n${linksListText.slice(0, 500)}
-  ${compactPreviews ? `پیش‌نمایش کرالر:\n${compactPreviews}\n` : ''}پیوست‌ها: ${compactAttachments}
+  ${compactPreviews ? `پیش‌نمایش کرالر:\n${compactPreviews}\n` : ''}پیوست‌ها: ${compactAttachments}${compactCatalogBlock}
   توضیحات: ${compactDescription}${compactClarification}
   خروجی JSON فشرده تک‌خطی با کلیدهای دقیق:
   title, summary, roleHint, detectedRole, detectedRoles, detectedSpecialty, detectedTendency, detectedSkills, contentTopics, startDate, endDate, roleSkillVerdicts ([{id,itemType,name,definition,confidencePercent,status,reasoning,requiredDocumentHint}]), demographicInsights ({primaryAudience,ageRange,geographyScope,genderBalance,activityPulseLabel,summaryNote}), categories, experience, experienceBasis, participationTypes, participationBasis, audiences, outputs, channelMetrics ({membersCount,avgViewsLast30Posts,avgPostsLastWeek,metricsNote}), environmentTitles ([{url,title}]), environmentMetrics ([{url,membersCount,avgViewsLast30Posts,avgPostsLastWeek,metricsNote}]), needsClarification, ambiguitySummary, clarificationQuestions ([{id,question,reason,targetField,itemType,itemName,itemDefinition,currentConfidencePercent,multiSelect,options:[{id,label,hint,claimAction}]}]), aiConfidencePercent, aiConfidence, aiReasoning.`;
@@ -1890,13 +2004,43 @@ export function createAiActivityRouter(): express.Router {
       ).slice(0, 6);
 
       // Sanitize choice-only clarification questions (ONLY on Pass 1 when uncertain items exist)
+      // Golden Rule: NEVER ask the user "what is your role/catalog skill?" — ask 1-2 short behavioral
+      // questions that turn the AI's hypothesis into certainty, plus 1 optional evidence prompt if no link/file was given.
       let sanitizedQuestions: SanitizedClarificationQuestionServer[] = [];
+      let topCatalogMatchForBehavior:
+        | { role: string; officialTitle: string; domain: string; specialty: string }
+        | undefined;
+      try {
+        const smartRepo = getSmartDossierRepository();
+        const hits = searchSmartSkillCatalog(
+          [cleanDescription, ...finalGrantedSkills].filter(Boolean).join(' '),
+          smartRepo.listCatalog(),
+          smartRepo.getPolicy(),
+          1
+        );
+        if (hits[0] && hits[0].rawScore >= 18) {
+          topCatalogMatchForBehavior = hits[0].entry;
+        }
+      } catch {
+        // ignore
+      }
+
       if (!isClarificationFinalPass && Array.isArray(parsed.clarificationQuestions)) {
         for (const rawQ of parsed.clarificationQuestions.slice(0, 4)) {
+          if (sanitizedQuestions.length >= 2) break;
           if (!rawQ || typeof rawQ !== 'object') continue;
           const rec = rawQ as Record<string, unknown>;
           const qText = typeof rec.question === 'string' ? rec.question.trim().slice(0, 220) : '';
           if (!qText) continue;
+          // Reject noisy experience questions, multiple-choice platform questions (link is captured directly for crawling),
+          // and any question asking the user directly for their role or catalog title
+          if (
+            /سابقه|مدت[\s\u200c]*زمان|چند سال|دارای نقش|نقش شما|نقش «|مطابق تعریف|مطابق کاتالوگ|آیا مهارت|کدام پلتفرم|کدام شبکه|کدام پیام|کدام محیط|پلتفرم منتشر/.test(
+              qText
+            )
+          ) {
+            continue;
+          }
           const rawOpts = Array.isArray(rec.options) ? rec.options : [];
           const options = rawOpts
             .map((opt, oIdx) => {
@@ -1941,30 +2085,11 @@ export function createAiActivityRouter(): express.Router {
                 claimAction?: 'confirm_claim' | 'deny_claim' | 'clarify';
               } => Boolean(o)
             )
-            .slice(0, 5);
+            .slice(0, 4);
 
           if (options.length < 2) continue;
 
-          const rawTarget = String(rec.targetField || 'role').trim();
-          const rawItemType = String(rec.itemType || '').trim();
-          const itemType: 'role' | 'skill' | 'general' =
-            rawItemType === 'role' || rawItemType === 'skill'
-              ? rawItemType
-              : rawTarget === 'role'
-              ? 'role'
-              : rawTarget === 'skills'
-              ? 'skill'
-              : 'general';
-          const itemName =
-            typeof rec.itemName === 'string' && rec.itemName.trim()
-              ? rec.itemName.trim().slice(0, 80)
-              : undefined;
-          const itemDefinition =
-            typeof rec.itemDefinition === 'string' && rec.itemDefinition.trim()
-              ? rec.itemDefinition.trim().slice(0, 260)
-              : itemName && itemType === 'role'
-              ? getRoleDefinitionServer(itemName)
-              : undefined;
+          const rawTarget = String(rec.targetField || 'format').trim();
           const qConf = Number(rec.currentConfidencePercent);
 
           sanitizedQuestions.push({
@@ -1975,14 +2100,12 @@ export function createAiActivityRouter(): express.Router {
             question: qText,
             reason:
               typeof rec.reason === 'string' && rec.reason.trim()
-                ? rec.reason.trim().slice(0, 180)
-                : 'اطمینان فعلی هوش مصنوعی کمتر از ۹۰٪ است و برای رسیدن به قطعیت نیازمند انتخاب شماست.',
+                ? rec.reason.trim().slice(0, 160)
+                : 'پاسخ شما کمک می‌کند حدس همیار هوشمند دقیق و قطعی شود.',
             targetField: (
-              VALID_CLARIFICATION_TARGETS.has(rawTarget) ? rawTarget : 'role'
+              VALID_CLARIFICATION_TARGETS.has(rawTarget) ? rawTarget : 'format'
             ) as SanitizedClarificationQuestionServer['targetField'],
-            itemType,
-            itemName,
-            itemDefinition,
+            itemType: 'general',
             currentConfidencePercent:
               Number.isFinite(qConf) && qConf >= 0 && qConf < 100
                 ? Math.round(qConf)
@@ -1993,27 +2116,6 @@ export function createAiActivityRouter(): express.Router {
         }
       }
 
-      // Ensure every Pass-1 uncertain role/skill (<90%) has a definition-backed question
-      if (!isClarificationFinalPass && uncertainItemsPass1.length > 0) {
-        const coveredNames = new Set(
-          sanitizedQuestions.map((q) => (q.itemName || '').trim()).filter(Boolean)
-        );
-        for (const unc of uncertainItemsPass1.slice(0, 3)) {
-          if (!coveredNames.has(unc.name) && sanitizedQuestions.length < 4) {
-            sanitizedQuestions.push(
-              buildDefinitionClarificationQuestionServer(
-                unc.itemType,
-                unc.name,
-                unc.definition,
-                unc.confidencePercent,
-                sanitizedQuestions.length
-              )
-            );
-            coveredNames.add(unc.name);
-          }
-        }
-      }
-
       // Trigger clarification ONLY when Pass 1 has uncertain items (<90%) or explicit AI ambiguity
       const needsClarification =
         !isClarificationFinalPass &&
@@ -2021,22 +2123,30 @@ export function createAiActivityRouter(): express.Router {
           (Boolean(parsed.needsClarification) && sanitizedQuestions.length > 0) ||
           baseConfPercent < 90);
 
+      // If clarification is needed and we don't yet have a concrete behavioral action question, add one
       if (needsClarification && sanitizedQuestions.length === 0) {
         sanitizedQuestions.push(
-          buildDefinitionClarificationQuestionServer(
-            'role',
-            finalPrimaryRole,
-            getRoleDefinitionServer(finalPrimaryRole),
-            Math.min(85, baseConfPercent),
-            0
+          buildBehavioralDisambiguationQuestion(
+            cleanDescription.slice(0, 45) || String(parsed.title || ''),
+            topCatalogMatchForBehavior
           )
         );
       }
 
+      // If no link AND no media file was provided yet, add ONE effortless optional evidence step
+      if (
+        needsClarification &&
+        normalizedLinks.length === 0 &&
+        sanitizedAttachments.length === 0 &&
+        sanitizedQuestions.length < 3
+      ) {
+        sanitizedQuestions.push(
+          buildOptionalEvidenceQuestion(topCatalogMatchForBehavior?.role || finalPrimaryRole)
+        );
+      }
+
       const ambiguitySummary = needsClarification
-        ? typeof parsed.ambiguitySummary === 'string' && parsed.ambiguitySummary.trim()
-          ? parsed.ambiguitySummary.trim().slice(0, 260)
-          : 'اطمینان هوش مصنوعی در موارد زیر کمتر از ۹۰٪ است. تعریف هر نقش یا مهارت را ببینید و با یک لمس به قطعیت برسانید.'
+        ? 'برای تبدیل حدس همیار هوشمند به ثبت دقیق، فقط به پرسش‌های کوتاه زیر پاسخ دهید.'
         : '';
 
       // Merge crawler-extracted metrics (priority!) with AI-extracted metrics
