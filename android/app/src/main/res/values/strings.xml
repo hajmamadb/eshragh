@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">اشراق</string>
+    <string name="title_activity_main">اشراق</string>
+    <string name="package_name">ir.faslevasl.eshragh</string>
+    <string name="custom_url_scheme">ir.faslevasl.eshragh</string>
+</resources>
