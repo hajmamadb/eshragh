@@ -12,11 +12,17 @@ import {
 } from '../../src/lib/smart-dossier-engine';
 import {
   HUMAN_ONLY_DOSSIER_STATUSES,
+  MANDATORY_CARD_FIELD_LABELS,
+  type ActivityCardFieldKey,
   type AiClassificationFeedbackRecord,
+  type AminVerifiedHistoryRecord,
   type DossierCaseStatus,
+  type DossierNotificationKind,
+  type DossierNotificationRecord,
   type DossierScoreBreakdown,
   type EvidenceRecord,
   type FieldAssessmentRecord,
+  type FieldEvidenceStatus,
   type HumanReviewDecisionRecord,
   type HumanReviewFieldDecision,
   type InitialVerificationStatus,
@@ -28,8 +34,16 @@ import {
   type SmartSkillDossierCase,
   type SmartWeightedIndicatorScores,
   type SpecialistQueuePriority,
+  type VerificationFieldDecision,
+  type VerificationQueueItem,
   type WeightChangeAuditEntry,
 } from '../../src/types/smart-dossier';
+import {
+  calculateAminVerifiedHistory,
+  isOfficialFieldKey,
+  resolveVerificationPointEvent,
+  validateFinalApprovalReadiness,
+} from './amin-and-points';
 
 export interface StoredQaQuestionRecord {
   id: string;
@@ -258,6 +272,73 @@ export class SmartDossierRepository {
         verified_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_sd_env_chal ON smart_environment_challenges (user_phone, normalized_url, code);
+
+      CREATE TABLE IF NOT EXISTS smart_verification_queue_items (
+        field_item_id TEXT PRIMARY KEY,
+        case_id TEXT NOT NULL,
+        activity_card_id TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL DEFAULT '',
+        user_phone TEXT NOT NULL DEFAULT '',
+        user_full_name TEXT NOT NULL DEFAULT '',
+        activity_title TEXT NOT NULL DEFAULT '',
+        role TEXT NOT NULL DEFAULT '',
+        skill_id TEXT NOT NULL DEFAULT '',
+        field_key TEXT NOT NULL,
+        label TEXT NOT NULL,
+        claim TEXT NOT NULL DEFAULT '',
+        current_value TEXT NOT NULL DEFAULT '',
+        previous_values_json TEXT NOT NULL DEFAULT '[]',
+        evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+        attachment_refs_json TEXT NOT NULL DEFAULT '[]',
+        source_type TEXT NOT NULL DEFAULT 'user_text',
+        ai_confidence INTEGER NOT NULL DEFAULT 0,
+        evidence_score INTEGER NOT NULL DEFAULT 0,
+        contradictions_json TEXT NOT NULL DEFAULT '[]',
+        required_documents_json TEXT NOT NULL DEFAULT '[]',
+        queue_priority TEXT NOT NULL DEFAULT 'complete_no_conflict',
+        status TEXT NOT NULL DEFAULT 'pending_human_review',
+        specialist_type TEXT NOT NULL DEFAULT '',
+        referral_reason TEXT NOT NULL DEFAULT '',
+        reviewer_id TEXT NOT NULL DEFAULT '',
+        reviewer_name TEXT NOT NULL DEFAULT '',
+        reviewer_note TEXT NOT NULL DEFAULT '',
+        reviewed_at TEXT,
+        points_awarded INTEGER NOT NULL DEFAULT 0,
+        action_url TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sd_queue_case ON smart_verification_queue_items (case_id, field_key);
+      CREATE INDEX IF NOT EXISTS idx_sd_queue_status ON smart_verification_queue_items (status, queue_priority, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS smart_dossier_notifications (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT '',
+        user_phone TEXT NOT NULL DEFAULT '',
+        card_id TEXT NOT NULL DEFAULT '',
+        case_id TEXT NOT NULL DEFAULT '',
+        field_key TEXT NOT NULL DEFAULT '',
+        event_kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unread',
+        action_url TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        read_at TEXT,
+        dismissed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_sd_notif_user ON smart_dossier_notifications (user_phone, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS smart_dossier_field_points (
+        id TEXT PRIMARY KEY,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        case_id TEXT NOT NULL,
+        field_key TEXT NOT NULL,
+        user_phone TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        points INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
     `);
 
     this.ensureCasesExtendedColumns();
@@ -281,6 +362,7 @@ export class SmartDossierRepository {
       ['prompt_version', 'INTEGER NOT NULL DEFAULT 1'],
       ['anti_fraud_flags_json', "TEXT NOT NULL DEFAULT '[]'"],
       ['specialist_summary', "TEXT NOT NULL DEFAULT ''"],
+      ['amin_history_json', 'TEXT'],
     ];
     for (const [col, def] of additions) {
       if (!existingCols.has(col)) {
@@ -1321,6 +1403,7 @@ export class SmartDossierRepository {
       promptVersion: Number(row.prompt_version || 1),
       antiFraudFlags: parseJson<string[]>(row.anti_fraud_flags_json, []),
       specialistSummary: String(row.specialist_summary || ''),
+      aminHistory: parseJson<AminVerifiedHistoryRecord | null>(row.amin_history_json, null),
       createdAt: String(row.created_at || ''),
       updatedAt: String(row.updated_at || ''),
     };
@@ -1369,6 +1452,17 @@ export class SmartDossierRepository {
     }
     if (input.caseStatus && HUMAN_ONLY_DOSSIER_STATUSES.has(input.caseStatus)) {
       throw new Error('وضعیت نهایی پرونده (تأیید، رد یا ارجاع تخصصی) فقط توسط کارشناس انسانی قابل ثبت است.');
+    }
+
+    // Deduplication: if a case already exists for this activityCardId, return it without duplicating
+    const cleanCardId = String(input.activityCardId || '').trim();
+    if (cleanCardId) {
+      const existingRow = this.db
+        .prepare('SELECT id FROM smart_skill_cases WHERE activity_card_id = ? LIMIT 1')
+        .get(cleanCardId) as { id?: string } | undefined;
+      if (existingRow?.id) {
+        return this.getCase(existingRow.id)!;
+      }
     }
 
     const now = new Date().toISOString();
@@ -1455,6 +1549,27 @@ export class SmartDossierRepository {
       this.saveEvidenceRecords(id, String(input.activityCardId || ''), input.evidenceRecords);
     }
 
+    // Automatically generate per-field verification queue items for every applicable field
+    if (input.fieldAssessments && input.fieldAssessments.length > 0) {
+      const activityTitle =
+        input.fieldAssessments.find((f) => f.fieldKey === 'title')?.value ||
+        catalogEntry.userLabel ||
+        'فعالیت ثبت‌شده';
+      this.seedVerificationQueueItems({
+        caseId: id,
+        activityCardId: String(input.activityCardId || ''),
+        userId: String(input.userId || ''),
+        userPhone,
+        userFullName: String(input.userFullName || ''),
+        activityTitle,
+        role: normalizeRoleNameCanonical(catalogEntry.role),
+        skillId: catalogEntry.id,
+        fieldAssessments: input.fieldAssessments,
+        evidenceScore: input.scoreBreakdown?.evidenceScore ?? 0,
+        queuePriority: input.queuePriority || 'complete_no_conflict',
+      });
+    }
+
     this.appendAuditLog({
       eventType: 'case_created',
       actorId: userPhone || input.userId || 'user',
@@ -1491,6 +1606,25 @@ export class SmartDossierRepository {
     const policy = this.getPolicy();
     const now = new Date().toISOString();
 
+    // Validate official fieldKeys on all reviewedFields
+    for (const fd of input.reviewedFields || []) {
+      if (!isOfficialFieldKey(fd.fieldKey)) {
+        throw new Error(`شناسه فیلد «${fd.fieldKey}» در فهرست رسمی فیلدهای کارت فعالیت معتبر نیست.`);
+      }
+    }
+
+    // Strict Final Approval Guard: cannot approve with empty/incomplete reviewedFields or missing 4-criteria scores
+    if (input.decision === 'approved') {
+      const readiness = validateFinalApprovalReadiness({
+        existingFields: existing.fieldAssessments || [],
+        reviewedFields: input.reviewedFields || [],
+        scores: input.scores,
+      });
+      if (!readiness.ok) {
+        throw new Error(readiness.error);
+      }
+    }
+
     const updatedFields: FieldAssessmentRecord[] = [...(existing.fieldAssessments || [])];
     for (const fd of input.reviewedFields || []) {
       const idx = updatedFields.findIndex((f) => f.fieldKey === fd.fieldKey);
@@ -1502,7 +1636,7 @@ export class SmartDossierRepository {
           : fd.decision === 'needs_document'
           ? 'needs_document'
           : fd.decision === 'needs_revision'
-          ? 'needs_clarification'
+          ? 'needs_revision'
           : 'conflicting';
       if (idx >= 0) {
         updatedFields[idx] = {
@@ -1510,8 +1644,28 @@ export class SmartDossierRepository {
           status: nextStatus,
           origin: 'human',
           humanDecision: fd.decision,
+          reviewerId: input.reviewerId,
+          reviewerName: input.reviewerName,
+          reviewerNote: fd.note || '',
+          reviewedAt: now,
           humanNote: fd.note || '',
         };
+      } else {
+        updatedFields.push({
+          fieldKey: fd.fieldKey,
+          label: MANDATORY_CARD_FIELD_LABELS[fd.fieldKey],
+          value: '',
+          status: nextStatus,
+          origin: 'human',
+          evidenceIds: [],
+          confidencePercent: nextStatus === 'verified_by_human' ? 100 : 0,
+          humanDecision: fd.decision,
+          reviewerId: input.reviewerId,
+          reviewerName: input.reviewerName,
+          reviewerNote: fd.note || '',
+          reviewedAt: now,
+          humanNote: fd.note || '',
+        });
       }
     }
 
@@ -1569,6 +1723,12 @@ export class SmartDossierRepository {
       scoreSnapshot: nextScoreBreakdown,
     };
 
+    const aminHistory = calculateAminVerifiedHistory({
+      fieldAssessments: updatedFields,
+      performanceScore: finalScore,
+      policyVersion: policy.version,
+    });
+
     this.db
       .prepare(`
         UPDATE smart_skill_cases SET
@@ -1579,6 +1739,7 @@ export class SmartDossierRepository {
           field_assessments_json = ?,
           score_breakdown_json = ?,
           human_review_json = ?,
+          amin_history_json = ?,
           indicator_scores_json = ?,
           weights_used_json = ?,
           final_score = ?,
@@ -1598,6 +1759,7 @@ export class SmartDossierRepository {
         JSON.stringify(updatedFields),
         JSON.stringify(nextScoreBreakdown),
         JSON.stringify(humanReview),
+        JSON.stringify(aminHistory),
         indicatorScores ? JSON.stringify(indicatorScores) : null,
         weightsUsed ? JSON.stringify(weightsUsed) : null,
         finalScore,
@@ -1611,6 +1773,36 @@ export class SmartDossierRepository {
         caseId
       );
 
+    // Emit user notifications for performance evaluation & Amin verified history
+    if (existing.userPhone) {
+      if (input.scores && finalScore !== null) {
+        this.createDossierNotification({
+          userId: existing.userId,
+          userPhone: existing.userPhone,
+          cardId: existing.activityCardId,
+          caseId,
+          fieldKey: 'skills',
+          eventKind: 'performance_evaluated',
+          title: 'ارزیابی عملکرد پرونده ثبت شد',
+          message: `امتیاز ارزیابی چهارشاخصه شما برای «${existing.userLabel}»: ${finalScore} از ۱۰۰ (${levelLabel || ''}).`,
+          actionUrl: '/points',
+        });
+      }
+      if (aminHistory.verifiedMonths > 0 || input.decision === 'approved') {
+        this.createDossierNotification({
+          userId: existing.userId,
+          userPhone: existing.userPhone,
+          cardId: existing.activityCardId,
+          caseId,
+          fieldKey: 'experience_duration',
+          eventKind: 'amin_history_calculated',
+          title: 'سابقه امین محاسبه شد',
+          message: aminHistory.summaryFa,
+          actionUrl: '/points',
+        });
+      }
+    }
+
     this.appendAuditLog({
       eventType: 'human_review_decision',
       actorId: input.reviewerId,
@@ -1623,11 +1815,771 @@ export class SmartDossierRepository {
         decision: input.decision,
         reviewedFieldsCount: (input.reviewedFields || []).length,
         finalScore,
+        aminScore: aminHistory.aminScore,
+        verifiedMonths: aminHistory.verifiedMonths,
         reviewerNote: input.reviewerNote.trim(),
       },
     });
 
     return this.getCase(caseId);
+  }
+
+  // ============================================================================
+  // Per-Field Specialist Queue, User Actions, Notifications & Idempotent Points
+  // ============================================================================
+
+  private mapQueueRow(row: Record<string, unknown>): VerificationQueueItem {
+    const parseArr = (raw: unknown): string[] => {
+      if (typeof raw !== 'string') return [];
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+      } catch {
+        return [];
+      }
+    };
+    return {
+      fieldItemId: String(row.field_item_id),
+      caseId: String(row.case_id),
+      activityCardId: String(row.activity_card_id || ''),
+      userId: String(row.user_id || ''),
+      userPhone: String(row.user_phone || ''),
+      userFullName: String(row.user_full_name || ''),
+      activityTitle: String(row.activity_title || ''),
+      role: String(row.role || ''),
+      skillId: String(row.skill_id || ''),
+      fieldKey: String(row.field_key) as ActivityCardFieldKey,
+      label: String(row.label || ''),
+      claim: String(row.claim || ''),
+      currentValue: String(row.current_value || ''),
+      previousValues: parseArr(row.previous_values_json),
+      evidenceIds: parseArr(row.evidence_ids_json),
+      attachmentReferences: parseArr(row.attachment_refs_json),
+      sourceType: String(row.source_type || 'user_text') as VerificationQueueItem['sourceType'],
+      aiConfidence: Number(row.ai_confidence || 0),
+      evidenceScore: Number(row.evidence_score || 0),
+      contradictions: parseArr(row.contradictions_json),
+      requiredDocuments: parseArr(row.required_documents_json),
+      queuePriority: String(row.queue_priority || 'complete_no_conflict') as SpecialistQueuePriority,
+      status: String(row.status || 'pending_human_review') as FieldEvidenceStatus,
+      specialistType: String(row.specialist_type || ''),
+      referralReason: String(row.referral_reason || ''),
+      reviewerId: String(row.reviewer_id || ''),
+      reviewerName: String(row.reviewer_name || ''),
+      reviewerNote: String(row.reviewer_note || ''),
+      reviewedAt: row.reviewed_at ? String(row.reviewed_at) : null,
+      pointsAwarded: Number(row.points_awarded || 0),
+      actionUrl: String(row.action_url || ''),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  public seedVerificationQueueItems(params: {
+    caseId: string;
+    activityCardId: string;
+    userId: string;
+    userPhone: string;
+    userFullName: string;
+    activityTitle: string;
+    role: string;
+    skillId: string;
+    fieldAssessments: FieldAssessmentRecord[];
+    evidenceScore: number;
+    queuePriority: SpecialistQueuePriority;
+  }): VerificationQueueItem[] {
+    const now = new Date().toISOString();
+    const stmt = this.db.prepare(`
+      INSERT OR IGNORE INTO smart_verification_queue_items (
+        field_item_id, case_id, activity_card_id, user_id, user_phone, user_full_name,
+        activity_title, role, skill_id, field_key, label, claim, current_value,
+        previous_values_json, evidence_ids_json, attachment_refs_json, source_type,
+        ai_confidence, evidence_score, contradictions_json, required_documents_json,
+        queue_priority, status, specialist_type, referral_reason,
+        reviewer_id, reviewer_name, reviewer_note, reviewed_at, points_awarded, action_url,
+        created_at, updated_at
+      ) VALUES (
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
+        '[]', ?, '[]', ?,
+        ?, ?, ?, ?,
+        ?, ?, '', '',
+        '', '', '', NULL, 0, ?,
+        ?, ?
+      )
+    `);
+
+    for (const f of params.fieldAssessments) {
+      if (f.status === 'not_applicable') continue;
+      const fieldItemId = `fq_${params.caseId}_${f.fieldKey}`;
+      const queueStatus: FieldEvidenceStatus =
+        f.status === 'needs_document' || f.status === 'conflicting'
+          ? f.status
+          : 'pending_human_review';
+      const reqDocs =
+        f.requiredDocuments && f.requiredDocuments.length > 0
+          ? f.requiredDocuments
+          : f.missingEvidenceNote
+          ? [f.missingEvidenceNote]
+          : [];
+      const actionUrl =
+        queueStatus === 'needs_document'
+          ? `/workspace?card=${encodeURIComponent(params.activityCardId)}&field=${encodeURIComponent(f.fieldKey)}&action=upload_doc`
+          : `/my-page?card=${encodeURIComponent(params.activityCardId)}&field=${encodeURIComponent(f.fieldKey)}`;
+      stmt.run(
+        fieldItemId,
+        params.caseId,
+        params.activityCardId,
+        params.userId,
+        params.userPhone,
+        params.userFullName,
+        params.activityTitle,
+        params.role,
+        params.skillId,
+        f.fieldKey,
+        f.label,
+        `${f.label}: ${f.value}`,
+        f.value,
+        JSON.stringify(f.evidenceIds || []),
+        f.origin === 'crawler' ? 'crawler' : f.origin === 'file' ? 'document' : 'user_text',
+        f.confidencePercent,
+        params.evidenceScore,
+        JSON.stringify(f.contradictionNote ? [f.contradictionNote] : []),
+        JSON.stringify(reqDocs),
+        params.queuePriority,
+        queueStatus,
+        actionUrl,
+        now,
+        now
+      );
+    }
+
+    return this.listVerificationQueueItems({ caseId: params.caseId });
+  }
+
+  public listVerificationQueueItems(filters?: {
+    caseId?: string;
+    activityCardId?: string;
+    status?: string;
+    role?: string;
+    skillId?: string;
+    fieldKey?: string;
+    queuePriority?: string;
+    hasContradiction?: boolean;
+    specialistType?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): VerificationQueueItem[] {
+    const rows = this.db
+      .prepare('SELECT * FROM smart_verification_queue_items ORDER BY updated_at DESC, created_at DESC')
+      .all() as Array<Record<string, unknown>>;
+    let items = rows.map((r) => this.mapQueueRow(r));
+    if (filters?.caseId) items = items.filter((i) => i.caseId === filters.caseId);
+    if (filters?.activityCardId) items = items.filter((i) => i.activityCardId === filters.activityCardId);
+    if (filters?.status && filters.status !== 'all') items = items.filter((i) => i.status === filters.status);
+    if (filters?.role && filters.role !== 'all') {
+      const nr = normalizeRoleNameCanonical(filters.role);
+      items = items.filter((i) => normalizeRoleNameCanonical(i.role) === nr);
+    }
+    if (filters?.skillId && filters.skillId !== 'all') items = items.filter((i) => i.skillId === filters.skillId);
+    if (filters?.fieldKey && filters.fieldKey !== 'all') items = items.filter((i) => i.fieldKey === filters.fieldKey);
+    if (filters?.queuePriority && filters.queuePriority !== 'all') {
+      items = items.filter((i) => i.queuePriority === filters.queuePriority);
+    }
+    if (filters?.hasContradiction) {
+      items = items.filter((i) => i.contradictions.length > 0 || i.status === 'conflicting');
+    }
+    if (filters?.specialistType && filters.specialistType !== 'all') {
+      items = items.filter((i) => i.specialistType === filters.specialistType);
+    }
+    if (filters?.fromDate) {
+      const fromMs = Date.parse(filters.fromDate);
+      if (Number.isFinite(fromMs)) items = items.filter((i) => Date.parse(i.createdAt) >= fromMs);
+    }
+    if (filters?.toDate) {
+      const toMs = Date.parse(filters.toDate);
+      if (Number.isFinite(toMs)) items = items.filter((i) => Date.parse(i.createdAt) <= toMs);
+    }
+    return items;
+  }
+
+  public getVerificationQueueItem(fieldItemId: string): VerificationQueueItem | null {
+    const row = this.db
+      .prepare('SELECT * FROM smart_verification_queue_items WHERE field_item_id = ?')
+      .get(fieldItemId) as Record<string, unknown> | undefined;
+    return row ? this.mapQueueRow(row) : null;
+  }
+
+  public awardFieldVerificationPointsIdempotent(params: {
+    caseId: string;
+    fieldKey: ActivityCardFieldKey;
+    userPhone: string;
+  }): { awarded: boolean; points: number; eventType: string; idempotencyKey: string } {
+    const idempotencyKey = `VerificationItemApproved::${params.caseId}::${params.fieldKey}`;
+    const existing = this.db
+      .prepare('SELECT points, event_type FROM smart_dossier_field_points WHERE idempotency_key = ?')
+      .get(idempotencyKey) as { points?: number; event_type?: string } | undefined;
+    if (existing) {
+      return {
+        awarded: false,
+        points: Number(existing.points || 0),
+        eventType: String(existing.event_type || 'VerificationItemApproved'),
+        idempotencyKey,
+      };
+    }
+
+    const rule = resolveVerificationPointEvent(params.fieldKey);
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO smart_dossier_field_points (
+          id, idempotency_key, case_id, field_key, user_phone, event_type, points, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        `fp_${crypto.randomUUID().slice(0, 12)}`,
+        idempotencyKey,
+        params.caseId,
+        params.fieldKey,
+        params.userPhone,
+        rule.eventType,
+        rule.points,
+        now
+      );
+
+    return { awarded: true, points: rule.points, eventType: rule.eventType, idempotencyKey };
+  }
+
+  public listFieldPointGrantsForUser(userPhone: string): Array<{
+    idempotencyKey: string;
+    caseId: string;
+    fieldKey: string;
+    eventType: string;
+    points: number;
+    createdAt: string;
+  }> {
+    const rows = this.db
+      .prepare('SELECT * FROM smart_dossier_field_points WHERE user_phone = ? ORDER BY created_at DESC')
+      .all(userPhone) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      idempotencyKey: String(r.idempotency_key),
+      caseId: String(r.case_id),
+      fieldKey: String(r.field_key),
+      eventType: String(r.event_type),
+      points: Number(r.points || 0),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  public reviewFieldItem(
+    fieldItemId: string,
+    input: {
+      reviewerId: string;
+      reviewerName: string;
+      decision: VerificationFieldDecision;
+      reviewerNote?: string;
+      requiredDocuments?: string[];
+      specialistType?: string;
+      referralReason?: string;
+    }
+  ): { item: VerificationQueueItem; case: SmartSkillDossierCase; pointsAwardedNow: number } {
+    const item = this.getVerificationQueueItem(fieldItemId);
+    if (!item) throw new Error('آیتم صف احراز مورد نظر یافت نشد.');
+    const parentCase = this.getCase(item.caseId);
+    if (!parentCase) throw new Error('پرونده مرتبط با این آیتم یافت نشد.');
+
+    if (input.decision === 'rejected' && !(input.reviewerNote || '').trim()) {
+      throw new Error('برای رد کردن یک مؤلفه، ثبت دلیل رد توسط کارشناس الزامی است.');
+    }
+
+    const now = new Date().toISOString();
+    const policy = this.getPolicy();
+    const nextStatus: FieldEvidenceStatus =
+      input.decision === 'verified'
+        ? 'verified_by_human'
+        : input.decision === 'rejected'
+        ? 'rejected_by_human'
+        : input.decision === 'needs_document'
+        ? 'needs_document'
+        : input.decision === 'needs_revision'
+        ? 'needs_revision'
+        : input.decision === 'referred_to_specialist'
+        ? 'referred_to_specialist'
+        : 'closed_by_user';
+
+    let pointsAwardedNow = 0;
+    let totalPointsForItem = item.pointsAwarded;
+    if (input.decision === 'verified') {
+      const grant = this.awardFieldVerificationPointsIdempotent({
+        caseId: item.caseId,
+        fieldKey: item.fieldKey,
+        userPhone: item.userPhone,
+      });
+      if (grant.awarded) pointsAwardedNow = grant.points;
+      totalPointsForItem = grant.points;
+    }
+
+    const nextReqDocs =
+      input.requiredDocuments && input.requiredDocuments.length > 0
+        ? input.requiredDocuments
+        : item.requiredDocuments;
+
+    const actionUrl =
+      input.decision === 'needs_document'
+        ? `/workspace?card=${encodeURIComponent(item.activityCardId)}&field=${encodeURIComponent(item.fieldKey)}&action=upload_doc`
+        : input.decision === 'needs_revision'
+        ? `/activity?editCard=${encodeURIComponent(item.activityCardId)}&field=${encodeURIComponent(item.fieldKey)}`
+        : `/my-page?card=${encodeURIComponent(item.activityCardId)}&field=${encodeURIComponent(item.fieldKey)}`;
+
+    this.db
+      .prepare(`
+        UPDATE smart_verification_queue_items SET
+          status = ?,
+          required_documents_json = ?,
+          specialist_type = ?,
+          referral_reason = ?,
+          reviewer_id = ?,
+          reviewer_name = ?,
+          reviewer_note = ?,
+          reviewed_at = ?,
+          points_awarded = ?,
+          action_url = ?,
+          updated_at = ?
+        WHERE field_item_id = ?
+      `)
+      .run(
+        nextStatus,
+        JSON.stringify(nextReqDocs),
+        (input.specialistType || '').trim(),
+        (input.referralReason || '').trim(),
+        input.reviewerId,
+        input.reviewerName,
+        (input.reviewerNote || '').trim(),
+        now,
+        totalPointsForItem,
+        actionUrl,
+        now,
+        fieldItemId
+      );
+
+    // Sync decision back into parent case fieldAssessments & recalculate caseStatus + Amin history
+    const updatedFields = [...(parentCase.fieldAssessments || [])];
+    const fIdx = updatedFields.findIndex((f) => f.fieldKey === item.fieldKey);
+    const updatedFieldRec: FieldAssessmentRecord = {
+      ...(fIdx >= 0
+        ? updatedFields[fIdx]
+        : {
+            fieldKey: item.fieldKey,
+            label: item.label,
+            value: item.currentValue,
+            evidenceIds: item.evidenceIds,
+            confidencePercent: item.aiConfidence,
+          }),
+      status: nextStatus,
+      origin: 'human',
+      humanDecision: input.decision,
+      reviewerId: input.reviewerId,
+      reviewerName: input.reviewerName,
+      reviewerNote: (input.reviewerNote || '').trim(),
+      reviewedAt: now,
+      pointsAwarded: totalPointsForItem,
+      requiredDocuments: nextReqDocs,
+      actionUrl,
+    };
+    if (fIdx >= 0) updatedFields[fIdx] = updatedFieldRec;
+    else updatedFields.push(updatedFieldRec);
+
+    const hasVerified = updatedFields.some((f) => f.status === 'verified_by_human');
+    const hasNeedsDoc = updatedFields.some((f) => f.status === 'needs_document');
+    const hasNeedsRev = updatedFields.some((f) => f.status === 'needs_revision');
+    const hasReferred = updatedFields.some((f) => f.status === 'referred_to_specialist');
+    const nextCaseStatus: DossierCaseStatus = hasNeedsDoc
+      ? 'needs_user_documents'
+      : hasNeedsRev
+      ? 'needs_user_revision'
+      : hasReferred
+      ? 'referred_for_specialist_review'
+      : hasVerified
+      ? 'partially_approved'
+      : 'in_human_review';
+
+    const aminHistory = calculateAminVerifiedHistory({
+      fieldAssessments: updatedFields,
+      performanceScore: parentCase.finalScore,
+      policyVersion: policy.version,
+    });
+
+    this.db
+      .prepare(
+        `UPDATE smart_skill_cases SET
+          case_status = ?, field_assessments_json = ?, amin_history_json = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        nextCaseStatus,
+        JSON.stringify(updatedFields),
+        JSON.stringify(aminHistory),
+        now,
+        parentCase.id
+      );
+
+    // Create notification for user
+    if (item.userPhone) {
+      const notifMap: Record<
+        VerificationFieldDecision,
+        { kind: DossierNotificationKind; title: string; msg: string }
+      > = {
+        verified: {
+          kind: 'item_verified',
+          title: `مؤلفه «${item.label}» احراز شد`,
+          msg: `کارشناس «${input.reviewerName}» مؤلفه «${item.label}» کارت فعالیت شما را تأیید کرد.${pointsAwardedNow > 0 ? ` (+${pointsAwardedNow} امتیاز احراز)` : ''}`,
+        },
+        needs_document: {
+          kind: 'needs_document',
+          title: `نیاز به بارگذاری مدرک برای «${item.label}»`,
+          msg: `${(input.reviewerNote || '').trim() || 'لطفاً مدرک معتبر را برای بررسی مجدد بارگذاری کنید.'}${nextReqDocs.length > 0 ? ` مدارک لازم: ${nextReqDocs.join('، ')}` : ''}`,
+        },
+        needs_revision: {
+          kind: 'needs_revision',
+          title: `نیاز به اصلاح اطلاعات «${item.label}»`,
+          msg: (input.reviewerNote || '').trim() || 'لطفاً اطلاعات این بخش را اصلاح و مجدداً ارسال کنید.',
+        },
+        rejected: {
+          kind: 'item_rejected',
+          title: `مؤلفه «${item.label}» رد شد`,
+          msg: `دلیل کارشناس: ${(input.reviewerNote || '').trim()}`,
+        },
+        referred_to_specialist: {
+          kind: 'referred_to_specialist',
+          title: `پرونده «${item.label}» به کارشناس تخصصی ارجاع شد`,
+          msg: `${input.specialistType ? `کارشناس مقصد: ${input.specialistType}. ` : ''}${(input.referralReason || input.reviewerNote || '').trim()}`,
+        },
+        closed_by_user: {
+          kind: 'closed_by_user',
+          title: `احراز «${item.label}» مختومه شد`,
+          msg: 'این مؤلفه به درخواست کاربر مختومه شد و کارت همچنان منتشر باقی می‌ماند.',
+        },
+      };
+      const n = notifMap[input.decision];
+      this.createDossierNotification({
+        userId: item.userId,
+        userPhone: item.userPhone,
+        cardId: item.activityCardId,
+        caseId: item.caseId,
+        fieldKey: item.fieldKey,
+        eventKind: n.kind,
+        title: n.title,
+        message: n.msg,
+        actionUrl,
+      });
+
+      if (pointsAwardedNow > 0) {
+        this.createDossierNotification({
+          userId: item.userId,
+          userPhone: item.userPhone,
+          cardId: item.activityCardId,
+          caseId: item.caseId,
+          fieldKey: item.fieldKey,
+          eventKind: 'verification_points_awarded',
+          title: `دریافت +${pointsAwardedNow} امتیاز احراز`,
+          message: `بابت تأیید «${item.label}» توسط کارشناس، +${pointsAwardedNow} امتیاز احراز ثبت شد.`,
+          actionUrl: '/points',
+        });
+      }
+    }
+
+    this.appendAuditLog({
+      eventType: 'human_review_decision',
+      actorId: input.reviewerId,
+      actorRole: 'specialist',
+      caseId: item.caseId,
+      policyVersion: policy.version,
+      promptVersion: policy.promptVersion || 1,
+      summary: `تصمیم کارشناس برای فیلد «${item.label}» (${item.fieldKey}): ${input.decision}`,
+      payload: {
+        fieldItemId,
+        fieldKey: item.fieldKey,
+        decision: input.decision,
+        pointsAwardedNow,
+        specialistType: input.specialistType || '',
+        reviewerNote: input.reviewerNote || '',
+      },
+    });
+
+    return {
+      item: this.getVerificationQueueItem(fieldItemId)!,
+      case: this.getCase(parentCase.id)!,
+      pointsAwardedNow,
+    };
+  }
+
+  public submitFieldDocumentByUser(params: {
+    caseId: string;
+    fieldKey: ActivityCardFieldKey;
+    userPhone: string;
+    attachmentRef: string;
+    note?: string;
+  }): VerificationQueueItem {
+    const fieldItemId = `fq_${params.caseId}_${params.fieldKey}`;
+    const item = this.getVerificationQueueItem(fieldItemId);
+    if (!item) throw new Error('آیتم احراز مورد نظر یافت نشد.');
+    if (item.userPhone && params.userPhone && item.userPhone !== params.userPhone) {
+      throw new Error('شما مجاز به ارسال مدرک برای پرونده کاربر دیگر نیستید.');
+    }
+    const now = new Date().toISOString();
+    const nextAttachments = Array.from(
+      new Set([...item.attachmentReferences, params.attachmentRef.trim()].filter(Boolean))
+    );
+    const evId = `ev_${crypto.randomUUID().slice(0, 12)}`;
+    this.saveEvidenceRecords(item.caseId, item.activityCardId, [
+      {
+        evidenceId: evId,
+        fieldKey: item.fieldKey,
+        claim: `مدرک تکمیلی ارسال‌شده توسط کاربر برای «${item.label}»`,
+        sourceType: 'document',
+        sourceReference: params.attachmentRef.trim(),
+        extractedValue: (params.note || params.attachmentRef).trim(),
+        reliabilityScore: 72,
+        directnessScore: 75,
+        freshnessScore: 100,
+        relevanceScore: 85,
+        isDirect: true,
+        isIndependent: true,
+        isFresh: true,
+        relatedTargets: [item.role, item.skillId],
+        contradictionStatus: 'none',
+        privacyStatus: 'clean',
+        requiresHumanReview: true,
+        extractedBy: 'user',
+        createdAt: now,
+      },
+    ]);
+    const nextEvidenceIds = [...item.evidenceIds, evId];
+
+    this.db
+      .prepare(
+        `UPDATE smart_verification_queue_items
+         SET attachment_refs_json = ?, evidence_ids_json = ?, status = 'pending_human_review', updated_at = ?
+         WHERE field_item_id = ?`
+      )
+      .run(JSON.stringify(nextAttachments), JSON.stringify(nextEvidenceIds), now, fieldItemId);
+
+    this.syncSingleFieldStatusToCase(item.caseId, item.fieldKey, 'pending_human_review');
+    return this.getVerificationQueueItem(fieldItemId)!;
+  }
+
+  public submitFieldRevisionByUser(params: {
+    caseId: string;
+    fieldKey: ActivityCardFieldKey;
+    userPhone: string;
+    newValue: string;
+    note?: string;
+  }): VerificationQueueItem {
+    const fieldItemId = `fq_${params.caseId}_${params.fieldKey}`;
+    const item = this.getVerificationQueueItem(fieldItemId);
+    if (!item) throw new Error('آیتم احراز مورد نظر یافت نشد.');
+    if (item.userPhone && params.userPhone && item.userPhone !== params.userPhone) {
+      throw new Error('شما مجاز به اصلاح پرونده کاربر دیگر نیستید.');
+    }
+    const now = new Date().toISOString();
+    const prevVals = [...(item.previousValues || []), item.currentValue].filter(Boolean);
+    this.db
+      .prepare(
+        `UPDATE smart_verification_queue_items
+         SET previous_values_json = ?, current_value = ?, status = 'pending_human_review', updated_at = ?
+         WHERE field_item_id = ?`
+      )
+      .run(JSON.stringify(prevVals), params.newValue.trim(), now, fieldItemId);
+
+    this.syncSingleFieldStatusToCase(item.caseId, item.fieldKey, 'pending_human_review', params.newValue.trim());
+    return this.getVerificationQueueItem(fieldItemId)!;
+  }
+
+  public closeFieldByUser(params: {
+    caseId: string;
+    fieldKey: ActivityCardFieldKey;
+    userPhone: string;
+    reason?: string;
+  }): VerificationQueueItem {
+    const fieldItemId = `fq_${params.caseId}_${params.fieldKey}`;
+    const item = this.getVerificationQueueItem(fieldItemId);
+    if (!item) throw new Error('آیتم احراز مورد نظر یافت نشد.');
+    if (item.userPhone && params.userPhone && item.userPhone !== params.userPhone) {
+      throw new Error('شما مجاز به مختومه‌کردن پرونده کاربر دیگر نیستید.');
+    }
+    const now = new Date().toISOString();
+    const policy = this.getPolicy();
+    this.db
+      .prepare(
+        `UPDATE smart_verification_queue_items
+         SET status = 'closed_by_user', reviewer_note = ?, updated_at = ?
+         WHERE field_item_id = ?`
+      )
+      .run((params.reason || 'مختومه به درخواست کاربر').trim(), now, fieldItemId);
+
+    this.syncSingleFieldStatusToCase(item.caseId, item.fieldKey, 'closed_by_user');
+
+    this.createDossierNotification({
+      userId: item.userId,
+      userPhone: item.userPhone,
+      cardId: item.activityCardId,
+      caseId: item.caseId,
+      fieldKey: item.fieldKey,
+      eventKind: 'closed_by_user',
+      title: `احراز «${item.label}» مختومه شد`,
+      message: 'این مؤلفه به درخواست شما مختومه شد. کارت فعالیت همچنان منتشر باقی می‌ماند و در آینده امکان بازگشایی مجدد وجود دارد.',
+      actionUrl: `/my-page?card=${encodeURIComponent(item.activityCardId)}`,
+    });
+
+    this.appendAuditLog({
+      eventType: 'case_created',
+      actorId: params.userPhone,
+      actorRole: 'user',
+      caseId: item.caseId,
+      policyVersion: policy.version,
+      promptVersion: policy.promptVersion || 1,
+      summary: `مختومه‌کردن احراز فیلد «${item.label}» به درخواست کاربر`,
+      payload: { fieldItemId, fieldKey: item.fieldKey, reason: params.reason || '' },
+    });
+
+    return this.getVerificationQueueItem(fieldItemId)!;
+  }
+
+  public reopenFieldByUser(params: {
+    caseId: string;
+    fieldKey: ActivityCardFieldKey;
+    userPhone: string;
+  }): VerificationQueueItem {
+    const fieldItemId = `fq_${params.caseId}_${params.fieldKey}`;
+    const item = this.getVerificationQueueItem(fieldItemId);
+    if (!item) throw new Error('آیتم احراز مورد نظر یافت نشد.');
+    if (item.userPhone && params.userPhone && item.userPhone !== params.userPhone) {
+      throw new Error('شما مجاز به بازگشایی پرونده کاربر دیگر نیستید.');
+    }
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE smart_verification_queue_items
+         SET status = 'pending_human_review', updated_at = ?
+         WHERE field_item_id = ?`
+      )
+      .run(now, fieldItemId);
+
+    this.syncSingleFieldStatusToCase(item.caseId, item.fieldKey, 'pending_human_review');
+    return this.getVerificationQueueItem(fieldItemId)!;
+  }
+
+  private syncSingleFieldStatusToCase(
+    caseId: string,
+    fieldKey: ActivityCardFieldKey,
+    status: FieldEvidenceStatus,
+    newValue?: string
+  ): void {
+    const parent = this.getCase(caseId);
+    if (!parent) return;
+    const fields = [...(parent.fieldAssessments || [])];
+    const idx = fields.findIndex((f) => f.fieldKey === fieldKey);
+    if (idx >= 0) {
+      fields[idx] = {
+        ...fields[idx],
+        status,
+        ...(newValue !== undefined ? { value: newValue } : {}),
+      };
+    }
+    this.db
+      .prepare('UPDATE smart_skill_cases SET field_assessments_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(fields), new Date().toISOString(), caseId);
+  }
+
+  public createDossierNotification(input: {
+    userId: string;
+    userPhone: string;
+    cardId: string;
+    caseId: string;
+    fieldKey: string;
+    eventKind: DossierNotificationKind;
+    title: string;
+    message: string;
+    actionUrl: string;
+  }): DossierNotificationRecord {
+    const id = `dnt_${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO smart_dossier_notifications (
+          id, user_id, user_phone, card_id, case_id, field_key,
+          event_kind, title, message, status, action_url, created_at, read_at, dismissed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unread', ?, ?, NULL, NULL)`
+      )
+      .run(
+        id,
+        input.userId,
+        input.userPhone,
+        input.cardId,
+        input.caseId,
+        input.fieldKey,
+        input.eventKind,
+        input.title,
+        input.message,
+        input.actionUrl,
+        now
+      );
+    return {
+      ...input,
+      id,
+      status: 'unread',
+      createdAt: now,
+      readAt: null,
+      dismissedAt: null,
+    };
+  }
+
+  public listDossierNotifications(userPhone: string, limit = 60): DossierNotificationRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM smart_dossier_notifications
+         WHERE user_phone = ? AND status != 'dismissed'
+         ORDER BY created_at DESC LIMIT ?`
+      )
+      .all(userPhone, limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      userId: String(r.user_id || ''),
+      userPhone: String(r.user_phone || ''),
+      cardId: String(r.card_id || ''),
+      caseId: String(r.case_id || ''),
+      fieldKey: String(r.field_key || ''),
+      eventKind: String(r.event_kind) as DossierNotificationKind,
+      title: String(r.title),
+      message: String(r.message),
+      status: String(r.status) as DossierNotificationRecord['status'],
+      actionUrl: String(r.action_url || ''),
+      createdAt: String(r.created_at),
+      readAt: r.read_at ? String(r.read_at) : null,
+      dismissedAt: r.dismissed_at ? String(r.dismissed_at) : null,
+    }));
+  }
+
+  public markDossierNotificationRead(id: string, userPhone: string): boolean {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `UPDATE smart_dossier_notifications SET status = 'read', read_at = ?
+         WHERE id = ? AND user_phone = ?`
+      )
+      .run(now, id, userPhone);
+    return Number(res.changes || 0) > 0;
+  }
+
+  public dismissDossierNotification(id: string, userPhone: string): boolean {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `UPDATE smart_dossier_notifications SET status = 'dismissed', dismissed_at = ?
+         WHERE id = ? AND user_phone = ?`
+      )
+      .run(now, id, userPhone);
+    return Number(res.changes || 0) > 0;
   }
 
   public getCase(id: string): SmartSkillDossierCase | null {

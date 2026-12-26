@@ -1,4 +1,6 @@
 import type {
+  ActivityCardPublishStatus,
+  AminVerifiedHistoryRecord,
   DossierCaseStatus,
   DossierScoreBreakdown,
   EvidenceRecord,
@@ -374,6 +376,11 @@ export interface ProfileActivityCard {
   aiConfidence?: 'high' | 'medium' | 'low';
   aiConfidencePercent?: number;
   aiReasoning?: string;
+  dossierCaseId?: string;
+  dossierSyncStatus?: 'synced' | 'sync_pending';
+  cardPublishStatus?: ActivityCardPublishStatus;
+  fieldAssessments?: FieldAssessmentRecord[];
+  aminHistory?: AminVerifiedHistoryRecord | null;
   lifecycleStatus?: 'active' | 'expiring_soon' | 'expired' | 'stagnant_closed';
   closedAt?: string;
   lastRenewedAt?: string;

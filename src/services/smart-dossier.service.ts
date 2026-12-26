@@ -1,6 +1,8 @@
 import type {
+  ActivityCardFieldKey,
   AiClassificationFeedbackRecord,
   AiSmartSkillOutput,
+  DossierNotificationRecord,
   GeneralEvidenceRule,
   HumanReviewDecisionRecord,
   HumanReviewFieldDecision,
@@ -12,7 +14,10 @@ import type {
   SmartSkillCatalogEntry,
   SmartSkillDossierCase,
   SmartWeightedIndicatorScores,
+  VerificationFieldDecision,
+  VerificationQueueItem,
 } from '../types/smart-dossier';
+import type { ProfileActivityCard } from '../types/activity';
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -221,6 +226,9 @@ export const smartDossierService = {
 
   async createCase(input: {
     activityCardId?: string;
+    activityTitle?: string;
+    summary?: string;
+    description?: string;
     userId?: string;
     userPhone?: string;
     userFullName?: string;
@@ -230,6 +238,16 @@ export const smartDossierService = {
     specialty?: string;
     tendency?: string;
     userLabel?: string;
+    contentTopics?: string[];
+    activityCategory?: string;
+    audience?: string;
+    participationType?: string;
+    outputs?: string[];
+    startDate?: string;
+    endDate?: string;
+    experience?: string;
+    environments?: Array<Record<string, unknown>>;
+    attachments?: Array<Record<string, unknown>>;
     aiConfidence?: number;
     aiEvidence?: string[];
     userConfirmed?: boolean;
@@ -244,6 +262,170 @@ export const smartDossierService = {
       }
     );
     return res.item;
+  },
+
+  async createCaseForPublishedCard(
+    card: ProfileActivityCard,
+    userFullName?: string
+  ): Promise<SmartSkillDossierCase> {
+    const catalog = await this.listCatalog();
+    const skillNeedle = (card.detectedSkills?.[0] || card.detectedTendency || card.detectedSpecialty || '')
+      .trim()
+      .toLowerCase();
+    const matched =
+      catalog.find(
+        (c) =>
+          c.userLabel.trim().toLowerCase() === skillNeedle ||
+          c.officialTitle.trim().toLowerCase() === skillNeedle ||
+          c.tendency.trim().toLowerCase() === skillNeedle ||
+          c.specialty.trim().toLowerCase() === skillNeedle
+      ) ||
+      catalog.find((c) => c.role === card.detectedRole) ||
+      catalog[0];
+
+    return this.createCase({
+      activityCardId: card.id,
+      activityTitle: card.title,
+      summary: card.summary,
+      description: card.summary,
+      userFullName: userFullName || '',
+      skillId: matched.id,
+      role: matched.role,
+      domain: matched.domain,
+      specialty: matched.specialty,
+      tendency: matched.tendency,
+      userLabel: matched.userLabel || matched.officialTitle,
+      contentTopics: card.contentTopics || [],
+      activityCategory: card.categories?.[0] || 'media_content',
+      audience: card.audiences?.[0] || 'general_public',
+      participationType: card.participationTypes?.[0] || 'individual',
+      outputs: card.outputs || [],
+      startDate: card.startDate || '',
+      endDate: card.endDate || 'ادامه‌دار',
+      experience: card.experience || '',
+      environments: (card.environments || []).map((e) => ({
+        url: e.url,
+        platform: e.platform,
+        title: e.title,
+        membersCount: e.metrics?.membersCount,
+        avgViews: e.metrics?.avgViewsLast30Posts,
+        avgPostsLastWeek: e.metrics?.avgPostsLastWeek,
+        engagementRate: e.metrics?.engagementRate,
+      })),
+      attachments: (card.mediaAttachments || []).map((a) => ({
+        id: a.id,
+        name: a.name,
+        category: a.category,
+        mimeType: a.mimeType,
+        textExcerpt: a.textExcerpt,
+      })),
+      aiConfidence: (card.aiConfidencePercent || 70) / 100,
+      userConfirmed: true,
+      userConfirmationNote: card.source === 'ai_edited' ? 'تأیید پس از اصلاح کاربر' : 'تأیید مستقیم پیش‌نمایش',
+    });
+  },
+
+  async listQueue(params?: {
+    caseId?: string;
+    status?: string;
+    role?: string;
+    fieldKey?: string;
+    queuePriority?: string;
+    hasContradiction?: boolean;
+  }): Promise<VerificationQueueItem[]> {
+    const qs = new URLSearchParams();
+    if (params?.caseId) qs.set('caseId', params.caseId);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.role && params.role !== 'all') qs.set('role', params.role);
+    if (params?.fieldKey && params.fieldKey !== 'all') qs.set('fieldKey', params.fieldKey);
+    if (params?.queuePriority && params.queuePriority !== 'all') qs.set('queuePriority', params.queuePriority);
+    if (params?.hasContradiction) qs.set('hasContradiction', '1');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await apiJson<{ ok: boolean; items: VerificationQueueItem[] }>(
+      `/api/smart-dossier/queue${suffix}`
+    );
+    return res.items || [];
+  },
+
+  async reviewFieldItem(
+    fieldItemId: string,
+    input: {
+      reviewerName: string;
+      decision: VerificationFieldDecision;
+      reviewerNote?: string;
+      requiredDocuments?: string[];
+      specialistType?: string;
+      referralReason?: string;
+    }
+  ): Promise<{ item: VerificationQueueItem; case: SmartSkillDossierCase; pointsAwardedNow: number }> {
+    return apiJson(`/api/smart-dossier/queue/${encodeURIComponent(fieldItemId)}/review`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  },
+
+  async submitFieldDocument(
+    caseId: string,
+    fieldKey: ActivityCardFieldKey,
+    attachmentRef: string,
+    note?: string
+  ): Promise<VerificationQueueItem> {
+    const res = await apiJson<{ ok: boolean; item: VerificationQueueItem }>(
+      `/api/smart-dossier/cases/${encodeURIComponent(caseId)}/fields/${encodeURIComponent(fieldKey)}/document`,
+      { method: 'POST', body: JSON.stringify({ attachmentRef, note }) }
+    );
+    return res.item;
+  },
+
+  async submitFieldRevision(
+    caseId: string,
+    fieldKey: ActivityCardFieldKey,
+    newValue: string,
+    note?: string
+  ): Promise<VerificationQueueItem> {
+    const res = await apiJson<{ ok: boolean; item: VerificationQueueItem }>(
+      `/api/smart-dossier/cases/${encodeURIComponent(caseId)}/fields/${encodeURIComponent(fieldKey)}/revision`,
+      { method: 'POST', body: JSON.stringify({ newValue, note }) }
+    );
+    return res.item;
+  },
+
+  async closeFieldByUser(
+    caseId: string,
+    fieldKey: ActivityCardFieldKey,
+    reason?: string
+  ): Promise<VerificationQueueItem> {
+    const res = await apiJson<{ ok: boolean; item: VerificationQueueItem }>(
+      `/api/smart-dossier/cases/${encodeURIComponent(caseId)}/fields/${encodeURIComponent(fieldKey)}/close-by-user`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    );
+    return res.item;
+  },
+
+  async reopenFieldByUser(
+    caseId: string,
+    fieldKey: ActivityCardFieldKey
+  ): Promise<VerificationQueueItem> {
+    const res = await apiJson<{ ok: boolean; item: VerificationQueueItem }>(
+      `/api/smart-dossier/cases/${encodeURIComponent(caseId)}/fields/${encodeURIComponent(fieldKey)}/reopen`,
+      { method: 'POST' }
+    );
+    return res.item;
+  },
+
+  async listNotifications(): Promise<DossierNotificationRecord[]> {
+    const res = await apiJson<{ ok: boolean; items: DossierNotificationRecord[] }>(
+      '/api/smart-dossier/notifications'
+    );
+    return res.items || [];
+  },
+
+  async markNotificationRead(id: string): Promise<boolean> {
+    const res = await apiJson<{ ok: boolean }>(
+      `/api/smart-dossier/notifications/${encodeURIComponent(id)}/read`,
+      { method: 'POST' }
+    );
+    return res.ok;
   },
 
   async updateInitialVerification(

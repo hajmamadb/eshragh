@@ -18,11 +18,14 @@ import {
 } from '../../src/lib/smart-dossier-engine';
 import { callActiveAiChatJson } from '../ai-models/client';
 import {
+  buildPreReviewEvidenceAndFields,
   maskSensitivePii,
   sanitizePolicyForPublic,
 } from './pre-review-engine';
+import { isOfficialFieldKey } from './amin-and-points';
 import {
   HUMAN_ONLY_DOSSIER_STATUSES,
+  type ActivityCardFieldKey,
   type DossierCaseStatus,
   type HumanReviewDecisionRecord,
   type HumanReviewFieldDecision,
@@ -31,6 +34,7 @@ import {
   type SmartSkillCatalogEntry,
   type SmartSkillDossierCase,
   type SmartWeightedIndicatorScores,
+  type VerificationFieldDecision,
 } from '../../src/types/smart-dossier';
 
 export function createSmartDossierRouter(
@@ -327,11 +331,18 @@ export function createSmartDossierRouter(
     }
   });
 
-  // GET /api/smart-dossier/cases
+  // GET /api/smart-dossier/cases — Non-admin users can ONLY read their own cases
   router.get('/cases', requireUser, (req: Request, res: Response) => {
     try {
+      const caller = resolveCallerIdentity(req, db);
+      const requestedPhone = req.query.userPhone ? String(req.query.userPhone).trim() : undefined;
+      if (!caller.isAdmin && requestedPhone && requestedPhone !== caller.phone) {
+        sendError(res, 403, 'FORBIDDEN', 'شما مجاز به مشاهده پرونده‌های کاربران دیگر نیستید.');
+        return;
+      }
+      const effectivePhone = caller.isAdmin ? requestedPhone : caller.phone || '__none__';
       const items = repo.listCases({
-        userPhone: req.query.userPhone ? String(req.query.userPhone) : undefined,
+        userPhone: effectivePhone,
         activityCardId: req.query.activityCardId ? String(req.query.activityCardId) : undefined,
         status: req.query.status ? String(req.query.status) : undefined,
         role: req.query.role ? String(req.query.role) : undefined,
@@ -342,9 +353,31 @@ export function createSmartDossierRouter(
     }
   });
 
-  // POST /api/smart-dossier/cases
+  // GET /api/smart-dossier/cases/:id — Owner or Admin only
+  router.get('/cases/:id', requireUser, (req: Request, res: Response) => {
+    try {
+      const caller = resolveCallerIdentity(req, db);
+      const item = repo.getCase(req.params.id);
+      if (!item) {
+        sendError(res, 404, 'NOT_FOUND', 'پرونده مورد نظر یافت نشد.');
+        return;
+      }
+      if (!caller.isAdmin && item.userPhone !== caller.phone) {
+        sendError(res, 403, 'FORBIDDEN', 'دسترسی به پرونده کاربر دیگر مجاز نیست.');
+        return;
+      }
+      const queueItems = repo.listVerificationQueueItems({ caseId: item.id });
+      const evidenceRecords = repo.listEvidenceForCase(item.id);
+      res.json({ ok: true, item, queueItems, evidenceRecords });
+    } catch (err) {
+      sendInternalError(res, err, 'خطا در دریافت جزئیات پرونده هوشمند', 'SMART_DOSSIER');
+    }
+  });
+
+  // POST /api/smart-dossier/cases — Strictly session-bound identity & server-generated field assessments
   router.post('/cases', requireUser, (req: Request, res: Response) => {
     try {
+      const caller = resolveCallerIdentity(req, db);
       const body = requireJsonObject(req.body, 'پرونده هوشمند مهارت');
       const skillId = readRequiredString(body, 'skillId', { label: 'شناسه مهارت' });
       const role = readRequiredString(body, 'role', { label: 'نقش' });
@@ -358,31 +391,107 @@ export function createSmartDossierRouter(
         );
         return;
       }
+
+      // Security: non-admin users CANNOT spoof userPhone or userId for another person
+      const bodyPhone = readOptionalString(body, 'userPhone');
+      const bodyUserId = readOptionalString(body, 'userId');
+      if (!caller.isAdmin && bodyPhone && caller.phone && bodyPhone !== caller.phone) {
+        sendError(res, 403, 'FORBIDDEN', 'کاربر نمی‌تواند برای شخص دیگری پرونده احراز ایجاد کند.');
+        return;
+      }
+      const trustedPhone = caller.isAdmin ? bodyPhone || caller.phone || '' : caller.phone || '';
+      const trustedUserId = caller.isAdmin
+        ? bodyUserId || (trustedPhone ? `usr_${trustedPhone}` : '')
+        : trustedPhone
+        ? `usr_${trustedPhone}`
+        : '';
+
+      // Server-side generation of all 28 field assessments & evidence records (never trust forged client fieldAssessments)
+      const catalogEntry = repo.getCatalogEntry(skillId);
+      if (!catalogEntry) {
+        sendError(res, 400, 'VALIDATION_ERROR', `شناسه مهارت «${skillId}» در کاتالوگ رسمی ۳۰۱ مهارت وجود ندارد.`);
+        return;
+      }
+
+      const rawEnvs = Array.isArray(body.environments)
+        ? (body.environments as Array<Record<string, unknown>>).map((e) => ({
+            url: String(e.url || ''),
+            platform: String(e.platform || 'other'),
+            title: typeof e.title === 'string' ? e.title : undefined,
+            membersCount: typeof e.membersCount === 'string' ? e.membersCount : undefined,
+            avgViews: typeof e.avgViews === 'string' ? e.avgViews : undefined,
+            avgPostsLastWeek: typeof e.avgPostsLastWeek === 'string' ? e.avgPostsLastWeek : undefined,
+            engagementRate: typeof e.engagementRate === 'string' ? e.engagementRate : undefined,
+            ownershipVerified: false,
+            crawled: Boolean(e.crawled),
+          }))
+        : [];
+      const rawAtts = Array.isArray(body.attachments)
+        ? (body.attachments as Array<Record<string, unknown>>).map((a) => ({
+            id: typeof a.id === 'string' ? a.id : undefined,
+            name: String(a.name || 'پیوست'),
+            category: (['image', 'video', 'audio', 'document', 'other'].includes(String(a.category))
+              ? String(a.category)
+              : 'other') as 'image' | 'video' | 'audio' | 'document' | 'other',
+            mimeType: typeof a.mimeType === 'string' ? a.mimeType : undefined,
+            textExcerpt: typeof a.textExcerpt === 'string' ? a.textExcerpt : undefined,
+            hasOriginalityProof: false,
+          }))
+        : [];
+
+      const serverPreReview = buildPreReviewEvidenceAndFields({
+        title: readOptionalString(body, 'activityTitle') || readOptionalString(body, 'userLabel') || catalogEntry.userLabel,
+        summary: readOptionalString(body, 'summary') || readOptionalString(body, 'userConfirmationNote') || '',
+        userDescription: readOptionalString(body, 'description') || readOptionalString(body, 'summary') || '',
+        roles: [catalogEntry.role],
+        domain: catalogEntry.domain,
+        specialty: catalogEntry.specialty,
+        tendency: catalogEntry.tendency,
+        skills: [catalogEntry.userLabel || catalogEntry.officialTitle],
+        contentTopics: Array.isArray(body.contentTopics) ? body.contentTopics.map(String) : [],
+        activityCategory: readOptionalString(body, 'activityCategory') || 'media_content',
+        audience: readOptionalString(body, 'audience') || 'general_public',
+        geographicScope: readOptionalString(body, 'geographicScope') || 'iran',
+        participationType: readOptionalString(body, 'participationType') || 'individual',
+        realOutputs: Array.isArray(body.outputs) ? body.outputs.map(String) : [],
+        startDate: readOptionalString(body, 'startDate') || '',
+        endDateOrOngoing: readOptionalString(body, 'endDate') || 'ادامه‌دار',
+        experienceDuration: readOptionalString(body, 'experience') || '',
+        environments: rawEnvs,
+        attachments: rawAtts,
+        rawAiConfidencePercent:
+          typeof body.aiConfidence === 'number'
+            ? body.aiConfidence <= 1
+              ? Math.round(body.aiConfidence * 100)
+              : Math.round(body.aiConfidence)
+            : 70,
+      });
+
       const created = repo.createCase({
         activityCardId: readOptionalString(body, 'activityCardId'),
-        userId: readOptionalString(body, 'userId'),
-        userPhone: readOptionalString(body, 'userPhone'),
+        userId: trustedUserId,
+        userPhone: trustedPhone,
         userFullName: readOptionalString(body, 'userFullName'),
-        skillId,
-        role,
-        domain: readOptionalString(body, 'domain'),
-        specialty: readOptionalString(body, 'specialty'),
-        tendency: readOptionalString(body, 'tendency'),
-        userLabel: readOptionalString(body, 'userLabel'),
-        aiConfidence: typeof body.aiConfidence === 'number' ? body.aiConfidence : 0,
+        skillId: catalogEntry.id,
+        role: catalogEntry.role,
+        domain: catalogEntry.domain,
+        specialty: catalogEntry.specialty,
+        tendency: catalogEntry.tendency,
+        userLabel: readOptionalString(body, 'userLabel') || catalogEntry.userLabel,
+        aiConfidence: serverPreReview.scoreBreakdown.aiConfidence / 100,
         aiEvidence: Array.isArray(body.aiEvidence) ? body.aiEvidence.map(String) : [],
         userConfirmed: Boolean(body.userConfirmed),
         userConfirmationNote: readOptionalString(body, 'userConfirmationNote'),
         isPeriodicRenewal: Boolean(body.isPeriodicRenewal),
-        caseStatus: requestedCaseStatus,
-        queuePriority: readOptionalString(body, 'queuePriority') as SmartSkillDossierCase['queuePriority'],
-        fieldAssessments: Array.isArray(body.fieldAssessments) ? body.fieldAssessments : undefined,
-        evidenceRecords: Array.isArray(body.evidenceRecords) ? body.evidenceRecords : undefined,
-        scoreBreakdown: body.scoreBreakdown && typeof body.scoreBreakdown === 'object' ? (body.scoreBreakdown as SmartSkillDossierCase['scoreBreakdown']) : undefined,
-        antiFraudFlags: Array.isArray(body.antiFraudFlags) ? body.antiFraudFlags.map(String) : undefined,
-        specialistSummary: readOptionalString(body, 'specialistSummary'),
+        caseStatus: requestedCaseStatus || serverPreReview.caseStatus,
+        queuePriority: serverPreReview.queuePriority,
+        fieldAssessments: serverPreReview.fieldAssessments,
+        evidenceRecords: serverPreReview.evidenceRecords,
+        scoreBreakdown: serverPreReview.scoreBreakdown,
+        specialistSummary: serverPreReview.specialistSummary,
       });
-      res.status(201).json({ ok: true, item: created });
+      const queueItems = repo.listVerificationQueueItems({ caseId: created.id });
+      res.status(201).json({ ok: true, item: created, queueItems });
     } catch (err) {
       if (err instanceof ValidationError) {
         sendError(res, 400, err.code, err.message, { details: err.details });
@@ -472,7 +581,8 @@ export function createSmartDossierRouter(
         { required: true, label: 'تصمیم کارشناس' }
       )!;
       const caller = resolveCallerIdentity(req, db);
-      const reviewerId = readOptionalString(body, 'reviewerId') || caller.phone || 'specialist';
+      // Security: reviewerId is ALWAYS extracted from authenticated session, NEVER from client body
+      const reviewerId = caller.phone || 'specialist';
       const reviewerName = readOptionalString(body, 'reviewerName') || 'کارشناس احراز';
       const reviewerNote = readOptionalString(body, 'reviewerNote') || '';
       const reviewedFields = Array.isArray(body.reviewedFields)
@@ -511,6 +621,182 @@ export function createSmartDossierRouter(
       }
       sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ثبت تصمیم کارشناس');
     }
+  });
+
+  // GET /api/smart-dossier/queue — Admin specialist queue with full filters
+  router.get('/queue', requireAdmin, (req: Request, res: Response) => {
+    try {
+      const items = repo.listVerificationQueueItems({
+        caseId: req.query.caseId ? String(req.query.caseId) : undefined,
+        activityCardId: req.query.activityCardId ? String(req.query.activityCardId) : undefined,
+        status: req.query.status ? String(req.query.status) : undefined,
+        role: req.query.role ? String(req.query.role) : undefined,
+        skillId: req.query.skillId ? String(req.query.skillId) : undefined,
+        fieldKey: req.query.fieldKey ? String(req.query.fieldKey) : undefined,
+        queuePriority: req.query.queuePriority ? String(req.query.queuePriority) : undefined,
+        hasContradiction: req.query.hasContradiction === '1' || req.query.hasContradiction === 'true',
+        specialistType: req.query.specialistType ? String(req.query.specialistType) : undefined,
+        fromDate: req.query.fromDate ? String(req.query.fromDate) : undefined,
+        toDate: req.query.toDate ? String(req.query.toDate) : undefined,
+      });
+      res.json({ ok: true, items, total: items.length });
+    } catch (err) {
+      sendInternalError(res, err, 'خطا در دریافت صف بررسی کارشناس', 'SMART_DOSSIER_QUEUE');
+    }
+  });
+
+  // PATCH /api/smart-dossier/queue/:fieldItemId/review — Specialist independent per-field decision
+  router.patch('/queue/:fieldItemId/review', requireAdmin, (req: Request, res: Response) => {
+    try {
+      const body = requireJsonObject(req.body, 'تصمیم کارشناس برای مؤلفه');
+      const decision = readEnum<VerificationFieldDecision>(
+        body,
+        'decision',
+        [
+          'verified',
+          'rejected',
+          'needs_document',
+          'needs_revision',
+          'referred_to_specialist',
+          'closed_by_user',
+        ] as const,
+        { required: true, label: 'تصمیم کارشناس' }
+      )!;
+      const caller = resolveCallerIdentity(req, db);
+      // Security: reviewerId strictly from session
+      const reviewerId = caller.phone || 'specialist';
+      const result = repo.reviewFieldItem(req.params.fieldItemId, {
+        reviewerId,
+        reviewerName: readOptionalString(body, 'reviewerName') || 'کارشناس احراز',
+        decision,
+        reviewerNote: readOptionalString(body, 'reviewerNote'),
+        requiredDocuments: Array.isArray(body.requiredDocuments)
+          ? body.requiredDocuments.map(String)
+          : undefined,
+        specialistType: readOptionalString(body, 'specialistType'),
+        referralReason: readOptionalString(body, 'referralReason'),
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ثبت تصمیم کارشناس برای مؤلفه');
+    }
+  });
+
+  // POST /api/smart-dossier/cases/:id/fields/:fieldKey/document — User uploads missing doc & re-queues item
+  router.post('/cases/:id/fields/:fieldKey/document', requireUser, (req: Request, res: Response) => {
+    try {
+      const caller = resolveCallerIdentity(req, db);
+      const fieldKey = String(req.params.fieldKey || '').trim();
+      if (!isOfficialFieldKey(fieldKey)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'فیلد مورد نظر در فهرست رسمی نیست.');
+        return;
+      }
+      const body = requireJsonObject(req.body, 'ارسال مدرک تکمیلی');
+      const attachmentRef = readRequiredString(body, 'attachmentRef', { label: 'فایل یا لینک مدرک' });
+      const updated = repo.submitFieldDocumentByUser({
+        caseId: req.params.id,
+        fieldKey: fieldKey as ActivityCardFieldKey,
+        userPhone: caller.phone || '',
+        attachmentRef,
+        note: readOptionalString(body, 'note'),
+      });
+      res.json({ ok: true, item: updated });
+    } catch (err) {
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'ارسال مدرک ناموفق بود.');
+    }
+  });
+
+  // POST /api/smart-dossier/cases/:id/fields/:fieldKey/revision — User submits field revision & re-queues item
+  router.post('/cases/:id/fields/:fieldKey/revision', requireUser, (req: Request, res: Response) => {
+    try {
+      const caller = resolveCallerIdentity(req, db);
+      const fieldKey = String(req.params.fieldKey || '').trim();
+      if (!isOfficialFieldKey(fieldKey)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'فیلد مورد نظر در فهرست رسمی نیست.');
+        return;
+      }
+      const body = requireJsonObject(req.body, 'اصلاح اطلاعات فیلد');
+      const newValue = readRequiredString(body, 'newValue', { label: 'مقدار جدید' });
+      const updated = repo.submitFieldRevisionByUser({
+        caseId: req.params.id,
+        fieldKey: fieldKey as ActivityCardFieldKey,
+        userPhone: caller.phone || '',
+        newValue,
+        note: readOptionalString(body, 'note'),
+      });
+      res.json({ ok: true, item: updated });
+    } catch (err) {
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'ثبت اصلاح فیلد ناموفق بود.');
+    }
+  });
+
+  // POST /api/smart-dossier/cases/:id/fields/:fieldKey/close-by-user — «تمایلی به تکمیل این احراز ندارم»
+  router.post('/cases/:id/fields/:fieldKey/close-by-user', requireUser, (req: Request, res: Response) => {
+    try {
+      const caller = resolveCallerIdentity(req, db);
+      const fieldKey = String(req.params.fieldKey || '').trim();
+      if (!isOfficialFieldKey(fieldKey)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'فیلد مورد نظر در فهرست رسمی نیست.');
+        return;
+      }
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const updated = repo.closeFieldByUser({
+        caseId: req.params.id,
+        fieldKey: fieldKey as ActivityCardFieldKey,
+        userPhone: caller.phone || '',
+        reason: typeof body.reason === 'string' ? body.reason : undefined,
+      });
+      res.json({ ok: true, item: updated });
+    } catch (err) {
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'مختومه‌کردن آیتم ناموفق بود.');
+    }
+  });
+
+  // POST /api/smart-dossier/cases/:id/fields/:fieldKey/reopen — User reopens previously closed field
+  router.post('/cases/:id/fields/:fieldKey/reopen', requireUser, (req: Request, res: Response) => {
+    try {
+      const caller = resolveCallerIdentity(req, db);
+      const fieldKey = String(req.params.fieldKey || '').trim();
+      if (!isOfficialFieldKey(fieldKey)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'فیلد مورد نظر در فهرست رسمی نیست.');
+        return;
+      }
+      const updated = repo.reopenFieldByUser({
+        caseId: req.params.id,
+        fieldKey: fieldKey as ActivityCardFieldKey,
+        userPhone: caller.phone || '',
+      });
+      res.json({ ok: true, item: updated });
+    } catch (err) {
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'بازگشایی آیتم ناموفق بود.');
+    }
+  });
+
+  // GET /api/smart-dossier/notifications — Current user's dossier notifications
+  router.get('/notifications', requireUser, (req: Request, res: Response) => {
+    try {
+      const caller = resolveCallerIdentity(req, db);
+      const items = repo.listDossierNotifications(caller.phone || '');
+      res.json({ ok: true, items, total: items.length });
+    } catch (err) {
+      sendInternalError(res, err, 'خطا در دریافت اعلان‌های پرونده احراز', 'SMART_DOSSIER_NOTIF');
+    }
+  });
+
+  router.post('/notifications/:id/read', requireUser, (req: Request, res: Response) => {
+    const caller = resolveCallerIdentity(req, db);
+    const ok = repo.markDossierNotificationRead(req.params.id, caller.phone || '');
+    res.json({ ok });
+  });
+
+  router.post('/notifications/:id/dismiss', requireUser, (req: Request, res: Response) => {
+    const caller = resolveCallerIdentity(req, db);
+    const ok = repo.dismissDossierNotification(req.params.id, caller.phone || '');
+    res.json({ ok });
   });
 
   // GET /api/smart-dossier/feedback

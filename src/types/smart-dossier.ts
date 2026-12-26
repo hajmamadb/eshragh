@@ -330,12 +330,25 @@ export type FieldEvidenceStatus =
   | 'ai_inferred'
   | 'user_declared'
   | 'supported_by_evidence'
+  | 'pending_human_review'
   | 'needs_clarification'
   | 'needs_document'
+  | 'needs_revision'
+  | 'referred_to_specialist'
   | 'conflicting'
   | 'verified_by_human'
   | 'rejected_by_human'
+  | 'closed_by_user'
   | 'not_applicable';
+
+export type ActivityCardPublishStatus =
+  | 'published_claimed'
+  | 'pre_reviewed'
+  | 'partially_verified'
+  | 'needs_user_action'
+  | 'human_review_in_progress'
+  | 'verified_items_available'
+  | 'closed_partial';
 
 export type DossierCaseStatus =
   | 'draft'
@@ -346,10 +359,12 @@ export type DossierCaseStatus =
   | 'in_human_review'
   | 'needs_user_revision'
   | 'needs_more_documents'
+  | 'partially_approved'
   | 'approved_with_conditions'
   | 'approved'
   | 'rejected'
-  | 'referred_for_specialist_review';
+  | 'referred_for_specialist_review'
+  | 'closed_by_user';
 
 export const HUMAN_ONLY_DOSSIER_STATUSES: ReadonlySet<DossierCaseStatus> = new Set([
   'approved',
@@ -405,10 +420,109 @@ export interface FieldAssessmentRecord {
   origin: 'ai' | 'user' | 'crawler' | 'file' | 'human';
   evidenceIds: string[];
   confidencePercent: number;
+  requiredDocuments?: string[];
+  contradictionStatus?: 'none' | 'possible' | 'confirmed';
   missingEvidenceNote?: string;
   contradictionNote?: string;
-  humanDecision?: 'verified' | 'rejected' | 'needs_document' | 'needs_revision' | 'unverifiable';
+  humanDecision?:
+    | 'verified'
+    | 'rejected'
+    | 'needs_document'
+    | 'needs_revision'
+    | 'referred_to_specialist'
+    | 'closed_by_user'
+    | 'unverifiable';
+  reviewerId?: string;
+  reviewerName?: string;
+  reviewerNote?: string;
+  reviewedAt?: string;
+  pointsAwarded?: number;
+  actionUrl?: string;
   humanNote?: string;
+}
+
+export type VerificationFieldDecision =
+  | 'verified'
+  | 'rejected'
+  | 'needs_document'
+  | 'needs_revision'
+  | 'referred_to_specialist'
+  | 'closed_by_user';
+
+export interface VerificationQueueItem {
+  fieldItemId: string;
+  caseId: string;
+  activityCardId: string;
+  userId: string;
+  userPhone: string;
+  userFullName: string;
+  activityTitle: string;
+  role: string;
+  skillId: string;
+  fieldKey: ActivityCardFieldKey;
+  label: string;
+  claim: string;
+  currentValue: string;
+  previousValues?: string[];
+  evidenceIds: string[];
+  attachmentReferences: string[];
+  sourceType: EvidenceSourceType;
+  aiConfidence: number;
+  evidenceScore: number;
+  contradictions: string[];
+  requiredDocuments: string[];
+  queuePriority: SpecialistQueuePriority;
+  status: FieldEvidenceStatus;
+  specialistType?: string;
+  referralReason?: string;
+  reviewerId?: string;
+  reviewerName?: string;
+  reviewerNote?: string;
+  reviewedAt?: string | null;
+  pointsAwarded: number;
+  actionUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DossierNotificationKind =
+  | 'item_verified'
+  | 'needs_document'
+  | 'needs_revision'
+  | 'referred_to_specialist'
+  | 'item_rejected'
+  | 'closed_by_user'
+  | 'verification_points_awarded'
+  | 'performance_evaluated'
+  | 'amin_history_calculated';
+
+export interface DossierNotificationRecord {
+  id: string;
+  userId: string;
+  userPhone: string;
+  cardId: string;
+  caseId: string;
+  fieldKey: string;
+  eventKind: DossierNotificationKind;
+  title: string;
+  message: string;
+  status: 'unread' | 'read' | 'dismissed';
+  actionUrl: string;
+  createdAt: string;
+  readAt: string | null;
+  dismissedAt: string | null;
+}
+
+export interface AminVerifiedHistoryRecord {
+  calculatedFromVerifiedOnly: boolean;
+  verifiedStartDate: string | null;
+  verifiedMonths: number;
+  verifiedYears: number;
+  aminScore: number;
+  aminBonusPoints: number;
+  policyVersion: number;
+  calculatedAt: string;
+  summaryFa: string;
 }
 
 export interface DossierScoreBreakdown {
@@ -570,6 +684,7 @@ export interface SmartSkillDossierCase {
   promptVersion?: number;
   antiFraudFlags?: string[];
   specialistSummary?: string;
+  aminHistory?: AminVerifiedHistoryRecord | null;
   createdAt: string;
   updatedAt: string;
 }

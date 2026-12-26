@@ -20,7 +20,10 @@ import type {
   SmartSkillCatalogEntry,
   SmartSkillDossierCase,
   SmartWeightedIndicatorScores,
+  VerificationFieldDecision,
+  VerificationQueueItem,
 } from '../../types/smart-dossier';
+import { FieldVerificationBadge } from '../../components/ui/FieldVerificationBadge';
 
 interface SmartDossierExpertQueuePanelProps {
   reviewerName: string;
@@ -64,6 +67,11 @@ export const SmartDossierExpertQueuePanel: React.FC<SmartDossierExpertQueuePanel
   });
   const [evaluatorNote, setEvaluatorNote] = useState('');
   const [savingEval, setSavingEval] = useState(false);
+
+  // Per-field queue items for active case
+  const [caseQueueItems, setCaseQueueItems] = useState<VerificationQueueItem[]>([]);
+  const [fieldNoteDrafts, setFieldNoteDrafts] = useState<Record<string, string>>({});
+  const [reviewingFieldId, setReviewingFieldId] = useState<string | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
@@ -133,7 +141,47 @@ export const SmartDossierExpertQueuePanel: React.FC<SmartDossierExpertQueuePanel
       activeCase.indicatorScores || { content: 75, medium: 75, quality: 75, impact: 75 }
     );
     setEvaluatorNote(activeCase.evaluatorNote || '');
+    void smartDossierService
+      .listQueue({ caseId: activeCase.id })
+      .then(setCaseQueueItems)
+      .catch(() => setCaseQueueItems([]));
   }, [activeCase?.id]);
+
+  const handleReviewFieldItem = async (
+    item: VerificationQueueItem,
+    decision: VerificationFieldDecision
+  ) => {
+    const note = (fieldNoteDrafts[item.fieldItemId] || '').trim();
+    if (decision === 'rejected' && !note) {
+      onNotify('error', 'دلیل رد الزامی است', 'لطفاً پیش از رد مؤلفه، توضیح خود را بنویسید.');
+      return;
+    }
+    setReviewingFieldId(item.fieldItemId);
+    try {
+      const res = await smartDossierService.reviewFieldItem(item.fieldItemId, {
+        reviewerName: reviewerName || 'کارشناس احراز',
+        decision,
+        reviewerNote: note,
+        specialistType: decision === 'referred_to_specialist' ? 'کارشناس تخصصی حوزه' : undefined,
+        referralReason: decision === 'referred_to_specialist' ? note || 'نیازمند نظر کارشناس تخصصی' : undefined,
+      });
+      setCaseQueueItems((prev) =>
+        prev.map((q) => (q.fieldItemId === res.item.fieldItemId ? res.item : q))
+      );
+      setCases((prev) => prev.map((c) => (c.id === res.case.id ? res.case : c)));
+      onNotify(
+        'success',
+        `وضعیت «${item.label}» ثبت شد`,
+        res.pointsAwardedNow > 0
+          ? `تأیید شد و +${res.pointsAwardedNow} امتیاز احراز برای کاربر ثبت گردید.`
+          : 'تصمیم کارشناس و اعلان کاربر ثبت شد.'
+      );
+    } catch (err) {
+      onNotify('error', 'خطا در ثبت تصمیم مؤلفه', err instanceof Error ? err.message : '');
+    } finally {
+      setReviewingFieldId(null);
+    }
+  };
 
   const effectiveWeightInfo = useMemo(() => {
     if (!activeCase) return null;
@@ -547,6 +595,86 @@ export const SmartDossierExpertQueuePanel: React.FC<SmartDossierExpertQueuePanel
                   </button>
                 </div>
               </div>
+
+              {/* Per-Field Independent Specialist Review Queue */}
+              {caseQueueItems.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-extrabold text-slate-900">
+                      بررسی مستقل مؤلفه‌های کارت ({caseQueueItems.length} مؤلفه در صف)
+                    </h4>
+                    {activeCase.aminHistory && (
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10.5px] font-bold text-indigo-700">
+                        {activeCase.aminHistory.summaryFa}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-2 max-h-96 overflow-y-auto">
+                    {caseQueueItems.map((qi) => (
+                      <div
+                        key={qi.fieldItemId}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <strong className="text-slate-900">{qi.label}: </strong>
+                            <span className="text-slate-700">{qi.currentValue || 'ثبت نشده'}</span>
+                          </div>
+                          <FieldVerificationBadge
+                            field={{
+                              fieldKey: qi.fieldKey,
+                              label: qi.label,
+                              value: qi.currentValue,
+                              status: qi.status,
+                              origin: qi.reviewerId ? 'human' : 'ai',
+                              evidenceIds: qi.evidenceIds,
+                              confidencePercent: qi.aiConfidence,
+                              reviewerName: qi.reviewerName,
+                              reviewerNote: qi.reviewerNote,
+                              reviewedAt: qi.reviewedAt || undefined,
+                              pointsAwarded: qi.pointsAwarded,
+                              actionUrl: qi.actionUrl,
+                            }}
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={fieldNoteDrafts[qi.fieldItemId] ?? qi.reviewerNote ?? ''}
+                            onChange={(e) =>
+                              setFieldNoteDrafts((prev) => ({
+                                ...prev,
+                                [qi.fieldItemId]: e.target.value,
+                              }))
+                            }
+                            placeholder="یادداشت کارشناس / دلیل رد / مدرک درخواستی..."
+                            className="flex-1 min-w-[180px] h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px]"
+                          />
+                          {(
+                            [
+                              ['verified', 'تأیید', 'bg-emerald-600 text-white'],
+                              ['needs_document', 'مدرک', 'bg-orange-500 text-white'],
+                              ['needs_revision', 'اصلاح', 'bg-amber-500 text-white'],
+                              ['referred_to_specialist', 'ارجاع', 'bg-blue-600 text-white'],
+                              ['rejected', 'رد', 'bg-rose-600 text-white'],
+                            ] as const
+                          ).map(([dec, lbl, cls]) => (
+                            <button
+                              key={dec}
+                              type="button"
+                              disabled={reviewingFieldId === qi.fieldItemId}
+                              onClick={() => void handleReviewFieldItem(qi, dec)}
+                              className={`h-8 rounded-lg px-2.5 text-[11px] font-bold disabled:opacity-50 ${cls}`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

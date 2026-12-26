@@ -6,7 +6,11 @@ import {
   getCoreDatabase,
 } from '../database/core';
 import { getAuthenticatedAppPhone } from '../auth-sessions';
-import { requireAccess, requireAccountOwnership } from '../auth/access-matrix';
+import {
+  requireAccess,
+  requireAccountOwnership,
+  resolveCallerIdentity,
+} from '../auth/access-matrix';
 import { sendError, sendInternalError } from '../http/response';
 import { isJsonObject } from '../http/validation';
 
@@ -14,6 +18,14 @@ const ALLOWED_GLOBAL_KEYS = new Set<string>(['custom_role_bank']);
 
 export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): express.Router {
   const router = express.Router();
+
+  const resolveEffectiveEvalScopeKey = (req: express.Request, raw?: string): string => {
+    const trimmed = String(raw || '').trim();
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length >= 10) return trimmed;
+    const caller = resolveCallerIdentity(req, db);
+    return caller.phone || trimmed;
+  };
 
   const requireAppSession = requireAccess('authenticated_user', () => db);
   const requireSystemAdmin = requireAccess('admin', () => db);
@@ -426,7 +438,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         targetTitle: String(body.targetTitle),
         activityItemId: body.activityItemId,
         ownerUsername: body.ownerUsername,
-        evaluatorScopeKey: String(body.evaluatorScopeKey),
+        evaluatorScopeKey: resolveEffectiveEvalScopeKey(req, String(body.evaluatorScopeKey)),
         evaluatorUserId: body.evaluatorUserId,
         evaluatorName: String(body.evaluatorName),
         evaluatorUsername: body.evaluatorUsername,
@@ -496,7 +508,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
       const resVeto = db.vetoPeerEvaluation(reviewId, {
         vetoed: body.vetoed !== false,
         vetoMode: body.vetoMode,
-        actorScopeKey: String(body.actorScopeKey),
+        actorScopeKey: resolveEffectiveEvalScopeKey(req, String(body.actorScopeKey)),
         actorUserId: body.actorUserId,
         actorName: String(body.actorName),
         reason: body.reason,
@@ -528,7 +540,7 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
         return sendError(res, 400, 'VALIDATION_ERROR', 'مشخصات کارشناس رسمی و نتیجه بررسی الزامی است.');
       }
       const result = db.auditPeerEvaluation(reviewId, {
-        auditorScopeKey: String(body.auditorScopeKey),
+        auditorScopeKey: resolveEffectiveEvalScopeKey(req, String(body.auditorScopeKey)),
         auditorUserId: body.auditorUserId,
         auditorName: String(body.auditorName),
         accuracyScore: Number(body.accuracyScore ?? 80),
@@ -551,7 +563,8 @@ export function createStateRouter(db: EshraghCoreDatabase = getCoreDatabase()): 
   router.get('/explore-evaluations/standing', (req, res) => {
     try {
       const userKey = typeof req.query.userKey === 'string' ? req.query.userKey : undefined;
-      const scopeKey = typeof req.query.scopeKey === 'string' ? req.query.scopeKey : undefined;
+      const rawScopeKey = typeof req.query.scopeKey === 'string' ? req.query.scopeKey : undefined;
+      const scopeKey = resolveEffectiveEvalScopeKey(req, rawScopeKey) || undefined;
       const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
       const standing = db.getUserPeerStanding({ userKey, scopeKey, userId });
       const config = db.getPeerReviewSystemConfig();

@@ -175,7 +175,31 @@ test('1 & 5 & 6: catalog constraint, AI never approves, only human specialist ca
     );
     assert.equal(userReviewRes.status, 403);
 
-    // Human specialist (admin) CAN approve and record 4-criteria weighted score + audit log
+    // 12. Strict final approval guard: approving with incomplete reviewedFields MUST fail (400)
+    const incompleteApprove = await reqJson(
+      `${h.baseUrl}/api/smart-dossier/cases/${createdCase.id}/human-review`,
+      {
+        method: 'PATCH',
+        cookie: h.adminCookie,
+        body: {
+          decision: 'approved',
+          reviewerId: 'FORGED-REVIEWER-ID',
+          reviewerName: 'کارشناس رسمی',
+          reviewerNote: 'تأیید ناقص باید رد شود',
+          reviewedFields: [{ fieldKey: 'skills', decision: 'verified' }],
+          scores: { content: 80, medium: 70, quality: 85, impact: 75 },
+        },
+      }
+    );
+    assert.equal(incompleteApprove.status, 400);
+
+    // Human specialist (admin) CAN approve when all applicable fields are reviewed & 4-criteria scores provided
+    const allApplicableReviewedFields = (
+      (createdCase.fieldAssessments as Array<{ fieldKey: string; status: string }>) || []
+    )
+      .filter((f) => f.status !== 'not_applicable')
+      .map((f) => ({ fieldKey: f.fieldKey, decision: 'verified', note: 'تطابق کامل' }));
+
     const adminReviewRes = await reqJson(
       `${h.baseUrl}/api/smart-dossier/cases/${createdCase.id}/human-review`,
       {
@@ -183,9 +207,10 @@ test('1 & 5 & 6: catalog constraint, AI never approves, only human specialist ca
         cookie: h.adminCookie,
         body: {
           decision: 'approved',
+          reviewerId: 'SPOOFED-ID-MUST-BE-IGNORED',
           reviewerName: 'کارشناس رسمی',
           reviewerNote: 'نمونه آثار شعر کلاسیک بررسی و تأیید شد.',
-          reviewedFields: [{ fieldKey: 'skills', decision: 'verified', note: 'تطابق کامل' }],
+          reviewedFields: allApplicableReviewedFields,
           scores: { content: 80, medium: 70, quality: 85, impact: 75 },
         },
       }
@@ -195,6 +220,10 @@ test('1 & 5 & 6: catalog constraint, AI never approves, only human specialist ca
     assert.equal(reviewed.caseStatus, 'approved');
     // SK-001 (شعر کلاسیک) has skill-level weight override (30/15/35/20) from the guide -> 79
     assert.equal(reviewed.finalScore, 79);
+    // 13. reviewerId MUST come from authenticated session, NEVER from spoofed client body
+    const humanRev = reviewed.humanReview as { reviewerId: string };
+    assert.equal(humanRev.reviewerId, '09112713098');
+    assert.notEqual(humanRev.reviewerId, 'SPOOFED-ID-MUST-BE-IGNORED');
 
     // 14. Audit log contains both case_created and human_review_decision
     const auditRes = await reqJson(
@@ -525,5 +554,158 @@ test('16: backward-compatible DB migration preserves legacy smart_skill_cases ro
     } catch {
       // Windows SQLite handle release
     }
+  }
+});
+
+test('17-23: per-field queue, idempotent points, doc re-queue, user opt-out, cross-user isolation, notifications & Amin verified-only history', async () => {
+  const h = await createTestHarness();
+  try {
+    // 14. User CANNOT spoof userPhone to create a case for someone else
+    const spoofCreate = await reqJson(`${h.baseUrl}/api/smart-dossier/cases`, {
+      method: 'POST',
+      cookie: h.userCookie,
+      body: {
+        activityCardId: 'card-spoof-1',
+        userPhone: '09120002222',
+        skillId: 'SK-001',
+        role: 'آفرینشگر',
+      },
+    });
+    assert.equal(spoofCreate.status, 403);
+
+    // 4 & 5. Published card automatically creates dossier + per-field specialist queue items (deduped on retry)
+    const createRes = await reqJson(`${h.baseUrl}/api/smart-dossier/cases`, {
+      method: 'POST',
+      cookie: h.userCookie,
+      body: {
+        activityCardId: 'card-pub-101',
+        activityTitle: 'کانال شعر کلاسیک',
+        summary: 'سرودن و انتشار غزل و قصیده',
+        startDate: '1401',
+        experience: '3_to_5',
+        skillId: 'SK-001',
+        role: 'آفرینشگر',
+      },
+    });
+    assert.equal(createRes.status, 201);
+    const createdCase = createRes.data.item as { id: string; userPhone: string };
+    const queueItems = createRes.data.queueItems as Array<{ fieldItemId: string; fieldKey: string }>;
+    assert.equal(createdCase.userPhone, '09120001111');
+    assert.ok(queueItems.length >= 15, 'All applicable card fields must enter specialist queue');
+
+    // Dedup check: calling createCase again with same activityCardId returns same case
+    const dupRes = await reqJson(`${h.baseUrl}/api/smart-dossier/cases`, {
+      method: 'POST',
+      cookie: h.userCookie,
+      body: { activityCardId: 'card-pub-101', skillId: 'SK-001', role: 'آفرینشگر' },
+    });
+    assert.equal((dupRes.data.item as { id: string }).id, createdCase.id);
+
+    // 15. Another user CANNOT read user 1's case
+    const crossRead = await reqJson(`${h.baseUrl}/api/smart-dossier/cases/${createdCase.id}`, {
+      cookie: h.otherUserCookie,
+    });
+    assert.equal(crossRead.status, 403);
+
+    // 7 & 18. Verifying ONE field turns ONLY that field verified_by_human & awards points ONLY ONCE (idempotent)
+    const skillQueueItem = queueItems.find((q) => q.fieldKey === 'skills')!;
+    const rev1 = await reqJson(
+      `${h.baseUrl}/api/smart-dossier/queue/${skillQueueItem.fieldItemId}/review`,
+      {
+        method: 'PATCH',
+        cookie: h.adminCookie,
+        body: { reviewerName: 'کارشناس تست', decision: 'verified', reviewerNote: 'تأیید مهارت' },
+      }
+    );
+    assert.equal(rev1.status, 200);
+    assert.equal(rev1.data.pointsAwardedNow, 20);
+    const updatedCase1 = rev1.data.case as { fieldAssessments: Array<{ fieldKey: string; status: string }> };
+    assert.equal(
+      updatedCase1.fieldAssessments.find((f) => f.fieldKey === 'skills')?.status,
+      'verified_by_human'
+    );
+    assert.notEqual(
+      updatedCase1.fieldAssessments.find((f) => f.fieldKey === 'roles')?.status,
+      'verified_by_human'
+    );
+
+    // Re-verifying the same field awards 0 additional points (idempotent)
+    const rev1Again = await reqJson(
+      `${h.baseUrl}/api/smart-dossier/queue/${skillQueueItem.fieldItemId}/review`,
+      {
+        method: 'PATCH',
+        cookie: h.adminCookie,
+        body: { reviewerName: 'کارشناس تست', decision: 'verified', reviewerNote: 'تأیید مجدد' },
+      }
+    );
+    assert.equal(rev1Again.data.pointsAwardedNow, 0);
+
+    // 8 & 9. Specialist requests document -> notification + direct actionUrl -> user submits doc -> item returns to queue
+    const rolesQueueItem = queueItems.find((q) => q.fieldKey === 'roles')!;
+    const reqDoc = await reqJson(
+      `${h.baseUrl}/api/smart-dossier/queue/${rolesQueueItem.fieldItemId}/review`,
+      {
+        method: 'PATCH',
+        cookie: h.adminCookie,
+        body: {
+          reviewerName: 'کارشناس تست',
+          decision: 'needs_document',
+          reviewerNote: 'فایل نمونه اثر با نام شما لازم است',
+          requiredDocuments: ['فایل اصل تولیدات'],
+        },
+      }
+    );
+    assert.equal(reqDoc.status, 200);
+    assert.ok(String((reqDoc.data.item as { actionUrl: string }).actionUrl).includes('upload_doc'));
+
+    const docSubmit = await reqJson(
+      `${h.baseUrl}/api/smart-dossier/cases/${createdCase.id}/fields/roles/document`,
+      {
+        method: 'POST',
+        cookie: h.userCookie,
+        body: { attachmentRef: 'https://masalname.ir/samples/poem.pdf', note: 'فایل ارسال شد' },
+      }
+    );
+    assert.equal(docSubmit.status, 200);
+    assert.equal((docSubmit.data.item as { status: string }).status, 'pending_human_review');
+
+    // 10 & 11. User opt-out «تمایلی به تکمیل این احراز ندارم» -> closed_by_user, zero points, reopenable
+    const optOut = await reqJson(
+      `${h.baseUrl}/api/smart-dossier/cases/${createdCase.id}/fields/audience/close-by-user`,
+      { method: 'POST', cookie: h.userCookie, body: { reason: 'تمایلی ندارم' } }
+    );
+    assert.equal(optOut.status, 200);
+    assert.equal((optOut.data.item as { status: string }).status, 'closed_by_user');
+    assert.equal((optOut.data.item as { pointsAwarded: number }).pointsAwarded, 0);
+
+    // 17. User notifications created for verification, points, needs_document, and closed_by_user
+    const notifsRes = await reqJson(`${h.baseUrl}/api/smart-dossier/notifications`, {
+      cookie: h.userCookie,
+    });
+    assert.equal(notifsRes.status, 200);
+    const notifs = notifsRes.data.items as Array<{ eventKind: string; actionUrl: string }>;
+    assert.ok(notifs.some((n) => n.eventKind === 'item_verified'));
+    assert.ok(notifs.some((n) => n.eventKind === 'verification_points_awarded'));
+    assert.ok(notifs.some((n) => n.eventKind === 'needs_document' && n.actionUrl.includes('upload_doc')));
+    assert.ok(notifs.some((n) => n.eventKind === 'closed_by_user'));
+
+    // 20. Amin history is 0 months BEFORE start_date/experience_duration are verified by human, and > 0 AFTER verified
+    const beforeAmin = (rev1.data.case as { aminHistory?: { verifiedMonths: number } }).aminHistory;
+    assert.equal(beforeAmin?.verifiedMonths ?? 0, 0);
+
+    const startDateQueueItem = queueItems.find((q) => q.fieldKey === 'start_date')!;
+    const revStartDate = await reqJson(
+      `${h.baseUrl}/api/smart-dossier/queue/${startDateQueueItem.fieldItemId}/review`,
+      {
+        method: 'PATCH',
+        cookie: h.adminCookie,
+        body: { reviewerName: 'کارشناس تست', decision: 'verified', reviewerNote: 'تاریخ شروع احراز شد' },
+      }
+    );
+    const afterAmin = (revStartDate.data.case as { aminHistory?: { verifiedMonths: number; calculatedFromVerifiedOnly: boolean } }).aminHistory;
+    assert.equal(afterAmin?.calculatedFromVerifiedOnly, true);
+    assert.ok((afterAmin?.verifiedMonths || 0) >= 48);
+  } finally {
+    await h.cleanup();
   }
 });

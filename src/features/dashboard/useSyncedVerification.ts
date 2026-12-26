@@ -10,6 +10,7 @@ import {
 } from '../../types/admin';
 import { UserProfile } from '../../types/user';
 import { D4StatusVariant } from '../../components/ui/StatusBadge';
+import type { FieldAssessmentRecord, SmartSkillDossierCase } from '../../types/smart-dossier';
 
 const REFRESH_INTERVAL_MS = 30_000;
 
@@ -27,6 +28,9 @@ function mergeStores(local: AdminReviewStore, remote: AdminReviewStore): AdminRe
 export interface SyncedVerification {
   reviewStore: AdminReviewStore;
   items: AdminVerificationItem[];
+  dossierCases: SmartSkillDossierCase[];
+  getCaseForCard: (cardId: string) => SmartSkillDossierCase | null;
+  getFieldAssessmentsForCard: (cardId: string) => FieldAssessmentRecord[];
   getStatus: (
     stage: AdminVerificationStage,
     key: string,
@@ -45,6 +49,7 @@ export function useSyncedVerification(
   activity: ActivityRecord
 ): SyncedVerification {
   const [reviewStore, setReviewStore] = useState<AdminReviewStore>(() => loadAdminReviewStore());
+  const [dossierCases, setDossierCases] = useState<SmartSkillDossierCase[]>([]);
 
   const refresh = useCallback(() => {
     void fetch('/api/state/admin-reviews', { cache: 'no-store' })
@@ -60,6 +65,15 @@ export function useSyncedVerification(
           }
           return merged;
         });
+      })
+      .catch(() => {});
+
+    void fetch('/api/smart-dossier/cases', { credentials: 'include', cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; items?: SmartSkillDossierCase[] } | null) => {
+        if (data?.ok && Array.isArray(data.items)) {
+          setDossierCases(data.items);
+        }
       })
       .catch(() => {});
   }, []);
@@ -108,7 +122,29 @@ export function useSyncedVerification(
     [byId, items, user?.id]
   );
 
-  return { reviewStore, items, getStatus, refresh };
+  const getCaseForCard = useCallback(
+    (cardId: string): SmartSkillDossierCase | null =>
+      dossierCases.find((c) => c.activityCardId === cardId) || null,
+    [dossierCases]
+  );
+
+  const getFieldAssessmentsForCard = useCallback(
+    (cardId: string): FieldAssessmentRecord[] => {
+      const matched = dossierCases.find((c) => c.activityCardId === cardId);
+      return matched?.fieldAssessments || [];
+    },
+    [dossierCases]
+  );
+
+  return {
+    reviewStore,
+    items,
+    dossierCases,
+    getCaseForCard,
+    getFieldAssessmentsForCard,
+    getStatus,
+    refresh,
+  };
 }
 
 export interface VerificationChipMeta {

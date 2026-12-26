@@ -14,6 +14,8 @@ import {
 import { AssessmentIcon } from '../../components/icons/AssessmentIcon';
 import { ExploreActivityItem } from '../../data/explore-activities';
 import { toPersianDigits } from '../../lib/normalization';
+import { getAccountScopeKey } from '../../lib/storage';
+import { getAuthSession } from '../../services/auth.service';
 import {
   ExplorePeerEvaluationRecord,
   fetchPublicExploreSnapshotFromDb,
@@ -381,14 +383,26 @@ export const UserPeerEvaluationsPanel: React.FC<UserPeerEvaluationsPanelProps> =
     );
   };
 
-  const adminEvaluator = useMemo(
-    () => ({
+  const adminEvaluator = useMemo(() => {
+    const authUser = getAuthSession()?.user;
+    if (authUser) {
+      const realFullName =
+        `${authUser.firstName || ''} ${authUser.lastName || ''}`.trim() ||
+        reviewerName ||
+        'مدیر سامانه';
+      return {
+        scopeKey: getAccountScopeKey(authUser),
+        userId: authUser.id,
+        fullName: realFullName,
+        username: (authUser as { username?: string }).username || authUser.phone || 'admin',
+      };
+    }
+    return {
       scopeKey: `admin:${reviewerName || 'مدیر سامانه'}`,
       fullName: reviewerName || 'مدیر سامانه',
       username: 'admin',
-    }),
-    [reviewerName]
-  );
+    };
+  }, [reviewerName]);
 
   return (
     <div className="space-y-4" data-eshragh-section="admin-all-entities-evaluation">
