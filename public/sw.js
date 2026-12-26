@@ -118,7 +118,13 @@ self.addEventListener('fetch', (event) => {
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
-            if (response && response.ok && response.type === 'basic') {
+            const contentType = response?.headers?.get('content-type') || '';
+            if (
+              response &&
+              response.ok &&
+              response.type === 'basic' &&
+              !contentType.includes('text/html')
+            ) {
               const copy = response.clone();
               caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
             }

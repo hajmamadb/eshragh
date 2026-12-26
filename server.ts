@@ -152,6 +152,9 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
       res.sendFile(path.join(distPath, 'manifest.webmanifest'));
     });
     app.use(express.static(distPath));
+    app.get('/assets/*', (_req, res) => {
+      res.status(404).end();
+    });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

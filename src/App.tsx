@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazyWithRetry } from './components/feedback/AppErrorBoundary';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import { AppRouteSkeleton } from './components/feedback/PageSkeletons';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
@@ -77,14 +78,14 @@ import {
 import { ActivityRecord, QuickActivityDraft } from './types/activity';
 import { AuthSession, UserProfile } from './types/user';
 
-const AdminDashboardPage = lazy(() => import('./features/admin/AdminDashboardPage').then(m => ({ default: m.AdminDashboardPage })));
-const ActivityRegistrationPage = lazy(() => import('./features/activity-registration/ActivityRegistrationPage').then(m => ({ default: m.ActivityRegistrationPage })));
-const RoleQaPage = lazy(() => import('./features/activity-registration/RoleQaPage').then(m => ({ default: m.RoleQaPage })));
-const UserDashboardPage = lazy(() => import('./features/dashboard/UserDashboardPage').then(m => ({ default: m.UserDashboardPage })));
-const DirectMessagesPage = lazy(() => import('./features/direct/DirectMessagesPage').then(m => ({ default: m.DirectMessagesPage })));
-const ExplorePage = lazy(() => import('./features/explore/ExplorePage').then(m => ({ default: m.ExplorePage })));
-const GroupProfilePage = lazy(() => import('./features/groups/GroupProfilePage').then(m => ({ default: m.GroupProfilePage })));
-const MyPage = lazy(() => import('./features/my-page/MyPage').then(m => ({ default: m.MyPage })));
+const AdminDashboardPage = lazyWithRetry(() => import('./features/admin/AdminDashboardPage').then(m => ({ default: m.AdminDashboardPage })));
+const ActivityRegistrationPage = lazyWithRetry(() => import('./features/activity-registration/ActivityRegistrationPage').then(m => ({ default: m.ActivityRegistrationPage })));
+const RoleQaPage = lazyWithRetry(() => import('./features/activity-registration/RoleQaPage').then(m => ({ default: m.RoleQaPage })));
+const UserDashboardPage = lazyWithRetry(() => import('./features/dashboard/UserDashboardPage').then(m => ({ default: m.UserDashboardPage })));
+const DirectMessagesPage = lazyWithRetry(() => import('./features/direct/DirectMessagesPage').then(m => ({ default: m.DirectMessagesPage })));
+const ExplorePage = lazyWithRetry(() => import('./features/explore/ExplorePage').then(m => ({ default: m.ExplorePage })));
+const GroupProfilePage = lazyWithRetry(() => import('./features/groups/GroupProfilePage').then(m => ({ default: m.GroupProfilePage })));
+const MyPage = lazyWithRetry(() => import('./features/my-page/MyPage').then(m => ({ default: m.MyPage })));
 
 // Initialize automatic write-through persistence to server SQLite immediately
 initDatabaseStateSync();
