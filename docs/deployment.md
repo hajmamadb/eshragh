@@ -1,46 +1,130 @@
-# استقرار production
+# راهنمای استقرار خودکار Production با GitHub Actions
 
-workflow پس از push به `main` ابتدا lint، آزمون‌های متمرکز و build را در GitHub Actions اجرا می‌کند. استقرار فقط وقتی فعال می‌شود که متغیر مخزن `DEPLOY_ENABLED` برابر `true` باشد. artifact فرانت‌اند روی سرویس systemd موجود منتشر می‌شود؛ در صورت تغییر فایل‌های runtime backend، فایل‌های backend نیز با پشتیبان‌گیری و restart کنترل‌شده منتشر می‌شوند.
+هر بار که تغییرات معتبر به شاخه `main` پوش می‌شوند (یا اجرای دستی از طریق `workflow_dispatch` انجام شود)، workflow تعریف‌شده در `.github/workflows/deploy-production.yml` به‌صورت خودکار مراحل `lint`، `ESLint`، تست‌های امنیتی و رگرسیون، `build` با تطبیق دقیق `GITHUB_SHA` و در صورت `DEPLOY_ENABLED=true`، استقرار کنترل‌شده روی سرور production را اجرا می‌کند.
 
-## راه‌اندازی یک‌باره
+> **قوانین امنیتی ثابت:**
+> - هیچ کلید خصوصی، IP، نام کاربر یا مسیر سرور هرگز در کد یا workflow هاردکد نمی‌شود.
+> - ساخت production بدون `GITHUB_SHA` معتبر ۴۰ کاراکتری (hex) متوقف می‌شود و `buildId` همیشه دقیقاً برابر SHA همان commit است.
+> - `concurrency` فعال است تا دو deploy هم‌زمان اجرا نشوند.
 
-1. یک SSH key اختصاصی برای deploy بسازید؛ کلید عمومی را برای کاربر deploy روی سرور در `authorized_keys` ثبت کنید.
-2. در تنظیمات GitHub مخزن، بخش **Secrets and variables → Actions**، این دو secret را ثبت کنید:
-   - `DEPLOY_SSH_KEY`: کلید خصوصی اختصاصی deploy.
-   - `DEPLOY_KNOWN_HOSTS`: خط `known_hosts` سرور روی پورت SSH تنظیم‌شده. fingerprint را پیش از ثبت، از پنل معتبر میزبان تأیید کنید.
-3. این repository variables را تنظیم کنید: `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER` و `DEPLOY_APP_DIR`. `DEPLOY_APP_DIR` باید با `WorkingDirectory` سرویس systemd یکی باشد؛ مقدار فعلی `/home/bakhtiari/eshragh-masalname` است.
-4. سرویس `eshragh-masalname.service` باید فعال باشد، `WorkingDirectory` آن با `DEPLOY_APP_DIR` و کاربرش با `DEPLOY_USER` یکی باشد. کاربر deploy باید در مسیر برنامه اجازهٔ نوشتن داشته باشد. workflow نسخهٔ Node/pnpm سرور را تغییر نمی‌دهد.
-5. مقدار `DEPLOY_ENABLED` را برای انتشار روی `true` بگذارید و پس از پایان انتشار، در صورت نخواستن deploy خودکار pushهای بعدی، آن را دوباره `false` کنید.
+---
 
-## محدوده و ایمنی استقرار
+## ۱. ساخت کلید اختصاصی SSH Deploy Key
 
-Workflow پیش از deploy فعال بودن سرویس، مسیر `WorkingDirectory` و کاربر systemd را با تنظیمات مخزن تطبیق می‌دهد. artifact فرانت‌اند ابتدا در پوشهٔ موقت extract و اعتبارسنجی می‌شود، سپس `dist` قبلی برای rollback نگه‌داری و پوشهٔ جدید جایگزین می‌شود. در تغییر backend، workflow فقط `server.ts` و شاخه‌های runtime موردنیاز را با backup همان اجرا جایگزین می‌کند؛ پس از restart، endpoint سلامت backend بررسی می‌شود. اگر بررسی backend یا بررسی نهایی سایت شکست بخورد، نسخهٔ قبلی backend و frontend بازگردانده می‌شود. `.env`، `data`، `node_modules` و داده‌های آپلودی دست‌نخورده می‌مانند.
+روی سیستم امن مدیر (خارج از مخزن git)، یک کلید اختصاصی بدون passphrase برای GitHub Actions بسازید:
 
-برای deploy تغییرات backend، دسترسی sudo کاربر deploy را فقط برای بررسی وضعیت و restart همین سرویس محدود کنید. مسیر واقعی `systemctl` را با `command -v systemctl` بررسی کنید و در فایل sudoers (با `visudo`) فقط این دو فرمان را مجاز کنید؛ برای نصب معمول مسیر `/usr/bin/systemctl` است:
-
-```sudoers
-deployuser ALL=(root) NOPASSWD: /usr/bin/systemctl is-active eshragh-masalname.service, /usr/bin/systemctl restart eshragh-masalname.service
+```bash
+ssh-keygen -t ed25519 -C "github-actions-eshragh-deploy" -f ./eshragh_deploy_ed25519 -N ""
 ```
 
-`deployuser` را با مقدار `DEPLOY_USER` جایگزین کنید. از مجوزهایی مانند `NOPASSWD: ALL` استفاده نکنید. اگر این مجوزها یا متغیر `DEPLOY_ENABLED` تنظیم نشده‌اند، backend مستقر نمی‌شود. در صورت نیاز می‌توان نشانی endpoint سلامت backend را با repository variable اختیاری `DEPLOY_BACKEND_HEALTHCHECK_URL` تغییر داد؛ مقدار پیش‌فرض `https://masalname.ir/api/role-documents/health` است.
+- فایل `eshragh_deploy_ed25519.pub` کلید عمومی است (برای سرور).
+- فایل `eshragh_deploy_ed25519` کلید خصوصی است (**هرگز در چت، ایمیل یا مخزن ارسال نکنید**؛ فقط مستقیماً در GitHub Secret ثبت شود).
 
-فایل‌های خصوصی نقش/مهارت زیر `data/uploads/role-documents` خارج از `dist` ذخیره می‌شوند؛ این مسیر باید برای کاربر سرویس قابل نوشتن و در backup عملیاتی سرور لحاظ شود. دسترسی بازبین به دانلود فایل‌ها فقط زمانی فعال است که `TSMS_ADMIN_TOKEN` روی backend تنظیم شده باشد و درخواست با همان توکن احراز شود. مالک فایل با نشست OTP سروری احراز می‌شود. نبودن توکن بازبین به‌صورت fail-closed عمل می‌کند.
+---
 
-انتشار پیام از بخش «پیام‌های عمومی» پنل مدیریت با نشست امن OTP یا گذرواژهٔ تأییدشدهٔ سرور و رکورد مدیر ریشه در جدول `system_admins` مجاز می‌شود. در راه‌اندازی backend، شماره‌های `SYSTEM_ADMIN_PHONES` از محیط امن سرور خوانده و به‌صورت idempotent با نقش `root` در پایگاه‌داده seed می‌شوند؛ مقدار را در کد یا GitHub قرار ندهید. پس از تنظیم متغیر، backend را restart کنید. هیچ توکنی در فرم مرورگر لازم نیست. مدیر می‌تواند مخاطبان را بر اساس نقش، تخصص، مهارت، گرایش و استان فیلتر کند و ارسال همان متن به بله را جداگانه فعال یا غیرفعال کند.
+## ۲. ثبت Public Key و بررسی پیش‌نیازهای سرور
 
-نسخهٔ قابل نمایش در فایل `APP_VERSION` نگه‌داری می‌شود؛ برای هر انتشار، بخش آخر را یک واحد افزایش دهید (برای نمونه `mb_000.12.1` به `mb_000.12.2`). هر build شناسهٔ یکتای خود را در `build-info.json` و URL سرویس‌ورکر قرار می‌دهد تا مرورگر نسخهٔ جدید را تشخیص دهد. endpoint بدون cache در `/api/app-version` نسخهٔ build مستقرشده را اعلام می‌کند؛ PWA آن را هنگام بازشدن و هنگام بررسی‌های دوره‌ای با نسخهٔ داخل برنامه مقایسه می‌کند و در صورت تفاوت به کاربر اطلاع می‌دهد. endpoint `/api/role-documents/health` نیز در deploy برای بررسی سلامت runtime backend استفاده می‌شود. برای کاربر در مرورگر، نسخهٔ سرور با عنوان «آمادهٔ نصب» نشان داده می‌شود و نسخهٔ جاری فقط برای PWA نصب‌شده نمایش داده می‌شود. سرویس‌ورکر جدید پس از نصب فعال می‌شود و صفحهٔ باز پس از گرفتن کنترل جدید، خودکار بارگذاری مجدد خواهد شد؛ برنامه نیز هنگام بازگشت به حالت فعال و هر ۱۵ دقیقه نسخه را بررسی می‌کند. این رفتار به HTTPS نیاز دارد؛ روی HTTP سرویس‌ورکر در مرورگرهای معمول فعال نمی‌شود.
+روی سرور production با کاربر deploy (`<DEPLOY_USER>`):
 
-## لاگ تشخیصی ورود و PWA
+```bash
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+cat eshragh_deploy_ed25519.pub >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+```
 
-برای عیب‌یابی موقت ورود OTP، تنظیم رمز، Passkey و سرویس‌ورکر:
+### بررسی سرویس systemd (`eshragh-masalname.service`)
 
-1. در گفت‌وگوی خصوصی با ربات بلهٔ سامانه، دستور `/id` را بفرستید و شناسهٔ گفت‌وگو را دریافت کنید.
-2. روی سرور مقدارهای `DIAGNOSTICS_ENABLED=true`، `BALE_DIAGNOSTICS_CHAT_ID=<شناسه گفت‌وگو>` و `VITE_DIAGNOSTICS_ENABLED=true` را تنظیم کنید. توکن ربات باید از قبل در تنظیمات ربات بله روی سرور موجود باشد.
-3. برنامه را build و deploy کنید. رخدادهای تشخیصی در SQLite در `data/eshragh-core.sqlite` و stdout سرور ثبت می‌شوند؛ خطاها نیز به گفت‌وگوی توسعه‌دهنده در بله فرستاده می‌شوند.
-4. پس از پایان بررسی، `DIAGNOSTICS_ENABLED` و `VITE_DIAGNOSTICS_ENABLED` را `false` کنید و دوباره deploy کنید.
+پیش از اولین deploy، موارد زیر را روی سرور بررسی کنید (workflow نیز همه آن‌ها را به‌صورت خودکار پیش از استقرار کنترل می‌کند):
 
-لاگ‌ها مرحله، کد/نوع خطا، شناسهٔ پیگیری، نسخهٔ build و مشخصات کلی مرورگر/PWA را نگه می‌دارند؛ شمارهٔ تلفن، OTP، رمز، توکن یا متن خام خطا ارسال نمی‌شود. برای محدودکردن نگه‌داری، داده‌ها پس از ۳۰ روز یا رسیدن به ۵۰۰۰ رخداد حذف می‌شوند. endpoint لاگ نیز برای هر IP حداکثر ۲۰ رخداد در دقیقه می‌پذیرد و اعلان بله حداکثر ۱۰ خطا در دقیقه می‌فرستد.
+```bash
+systemctl is-active eshragh-masalname.service
+systemctl show eshragh-masalname.service -p WorkingDirectory --value
+systemctl show eshragh-masalname.service -p User --value
+```
 
-تکمیل خودکار OTP پیامکی در مرورگرهای پشتیبان از قالب WebOTP استفاده می‌کند. سرور در انتهای پیامک خط `@<domain> #<code>` می‌افزاید؛ `OTP_WEBOTP_DOMAIN` باید دقیقاً با hostname نسخهٔ HTTPS برنامه یکی باشد. برای نمونهٔ فعلی مقدار `masalname.ir` است. این قابلیت پیام‌های دریافتی از ربات بله را نمی‌خواند.
+- سرویس باید `active` باشد.
+- `WorkingDirectory` باید دقیقاً برابر `DEPLOY_APP_DIR` باشد.
+- `User` باید دقیقاً برابر `DEPLOY_USER` باشد.
+- کاربر `DEPLOY_USER` باید دسترسی نوشتن در `<DEPLOY_APP_DIR>`، `<DEPLOY_APP_DIR>/dist`، `server.ts`، `server/` و `src/` داشته باشد.
 
-اگر شمارهٔ کاربر به ربات بله متصل باشد، پیام ورود شامل دکمهٔ تأیید اختیاری است. با زدن آن، مرورگر فقط وضعیت تأیید را از سرور دریافت می‌کند و کد OTP به مرورگر برگردانده نمی‌شود. تأیید فقط برای درخواست آغازشده توسط خود کاربر انجام شود؛ پیام ناخواسته را نادیده بگیرید. این دکمه جایگزین ورود دستی با کد نیست و درخواست تأیید پس از دو دقیقه منقضی می‌شود.
+### تنظیم sudo محدود (بدون `NOPASSWD: ALL`)
+
+مسیر دقیق `systemctl` را با `command -v systemctl` بررسی کنید (معمولاً `/usr/bin/systemctl`) و با `sudo visudo -f /etc/sudoers.d/eshragh-deploy` فقط دو فرمان زیر را برای `<DEPLOY_USER>` مجاز کنید:
+
+```sudoers
+<DEPLOY_USER> ALL=(root) NOPASSWD: /usr/bin/systemctl is-active eshragh-masalname.service, /usr/bin/systemctl restart eshragh-masalname.service
+```
+
+تأیید محدودیت با کاربر deploy:
+
+```bash
+sudo -n -l /usr/bin/systemctl is-active eshragh-masalname.service
+sudo -n -l /usr/bin/systemctl restart eshragh-masalname.service
+```
+
+---
+
+## ۳. تولید `known_hosts` معتبر
+
+از روی یک سیستم مطمئن، کلید میزبان سرور را روی پورت SSH استخراج و fingerprint آن را با پنل سرور تطبیق دهید:
+
+```bash
+ssh-keyscan -p <DEPLOY_PORT> -H <DEPLOY_HOST>
+```
+
+خروجی معتبر این دستور را در Secret با نام `DEPLOY_KNOWN_HOSTS` قرار دهید.
+
+---
+
+## ۴. ثبت Secrets و Variables در GitHub
+
+در مخزن GitHub به مسیر **Settings → Secrets and variables → Actions** بروید:
+
+### الف) Repository Secrets (بخش Secrets)
+| نام Secret | توضیح |
+| :--- | :--- |
+| `DEPLOY_SSH_KEY` | محتوای کامل فایل کلید خصوصی `eshragh_deploy_ed25519` |
+| `DEPLOY_KNOWN_HOSTS` | خروجی تأییدشده `ssh-keyscan` روی `<DEPLOY_HOST>` و `<DEPLOY_PORT>` |
+
+### ب) Repository Variables (بخش Variables)
+| نام Variable | الزامی/اختیاری | توضیح |
+| :--- | :--- | :--- |
+| `DEPLOY_ENABLED` | الزامی | مقدار `true` برای فعال‌سازی deploy خودکار (`false` = فقط build و تست) |
+| `DEPLOY_HOST` | الزامی | آدرس دامنه یا IP سرور production |
+| `DEPLOY_PORT` | الزامی | پورت SSH سرور (عدد بین ۱ تا ۶۵۵۳۵) |
+| `DEPLOY_USER` | الزامی | نام کاربر لینوکس سرویس و deploy |
+| `DEPLOY_APP_DIR` | الزامی | مسیر واقعی پروژه روی سرور (منطبق با `WorkingDirectory` سرویس) |
+| `DEPLOY_HEALTHCHECK_URL` | اختیاری | نشانی پایه سایت (پیش‌فرض: `https://masalname.ir/`) |
+| `DEPLOY_BACKEND_HEALTHCHECK_URL` | اختیاری | نشانی سلامت backend (پیش‌فرض: `https://masalname.ir/api/role-documents/health`) |
+
+---
+
+## ۵. فعال‌سازی `DEPLOY_ENABLED` و اجرای اولین Deploy آزمایشی
+
+1. ابتدا مقدار `DEPLOY_ENABLED` را روی `true` تنظیم کنید.
+2. در تب **Actions** مخزن، workflow **«ساخت و استقرار production»** را انتخاب کرده و روی **Run workflow** (روی شاخه `main`) کلیک کنید — یا یک کامیت معتبر به `main` پوش نمایید.
+3. برای مشاهده لاگ زنده، روی اجرای جاری کلیک کنید و دو job زیر را بررسی کنید:
+   - **`build`**: اجرای `pnpm lint`، `eslint.quality.mjs`، تست‌های متمرکز، بررسی `GITHUB_SHA`، اجرای `pnpm build` و تطبیق `dist/build-info.json`.
+   - **`deploy`**: استقرار backend (در صورت تغییر `server.ts`, `server/`, `src/lib/`, `src/types/`, `src/data/`, `src/gamification/`)، استقرار اتمیک `dist/`، و بررسی سلامت `/api/app-version`، `/api/health` و `/api/role-documents/health`.
+
+---
+
+## ۶. بررسی سلامت و Rollback
+
+### Rollback خودکار در Workflow
+- اگر restart سرویس یا health check بک‌اند شکست بخورد، workflow به‌صورت خودکار نسخه backup همان اجرا (`.backend-backup-<run_tag>`) را بازمی‌گرداند و سرویس را restart می‌کند.
+- اگر استقرار frontend شکست بخورد، backend نیز به نسخه قبلی برگردانده می‌شود.
+- اگر بررسی نهایی `/api/app-version` (تطابق `version` و `buildId == GITHUB_SHA`)، `/api/health` (`ok == true`) یا `/api/role-documents/health` پس از ۱۲ تلاش ناموفق باشد، هر دو بخش frontend (`.dist-backup-<sha>`) و backend به‌طور خودکار rollback می‌شوند.
+
+### Rollback دستی اضطراری روی سرور
+1. **Frontend**: جایگزینی `<DEPLOY_APP_DIR>/dist` از آخرین پوشه `.dist-backup-<sha>`.
+2. **Backend**: بازگردانی `server.ts`, `server/`, `src/` از `.backend-backup-<run_tag>` و اجرای `sudo /usr/bin/systemctl restart eshragh-masalname.service`.
+3. **دیتابیس و فایل‌های خصوصی**: `.env`، `data/`، `node_modules/` و `data/uploads/role-documents` در فرایند deploy هرگز حذف یا بازنویسی نمی‌شوند؛ برای rollback دیتابیس در صورت نیاز از backup زمان‌دار SQLite استفاده کنید.
+
+---
+
+## ۷. نکات عملیاتی و عیب‌یابی
+
+- فایل‌های خصوصی نقش/مهارت زیر `data/uploads/role-documents` خارج از `dist` ذخیره می‌شوند و باید در backup روزانه سرور لحاظ شوند.
+- دسترسی مدیر ریشه برای «پیام‌های عمومی» از متغیر محیطی `SYSTEM_ADMIN_PHONES` روی سرور خوانده می‌شود (هرگز در کد یا GitHub قرار ندهید).
+- برای عیب‌یابی موقت ورود OTP/PWA، متغیرهای `DIAGNOSTICS_ENABLED`، `BALE_DIAGNOSTICS_CHAT_ID` و `VITE_DIAGNOSTICS_ENABLED` را روی سرور تنظیم و پس از بررسی دوباره `false` کنید.

@@ -76,7 +76,7 @@ jobs:
         run: pnpm exec eslint --config eslint.quality.mjs public/sw.js eslint.quality.mjs
 
       - name: آزمون‌های متمرکز
-        run: pnpm exec tsx --test src/services/state-sync.service.test.ts src/lib/skill-evaluation.test.ts src/components/navigation/NotificationCenter.test.ts server/role-documents/router.test.ts server/database/core.test.ts tests/direct-messages.verify.ts tests/password-session.verify.ts tests/announcements-audience.verify.ts tests/otp-delivery.verify.ts tests/bale-router.verify.ts
+        run: pnpm exec tsx --test src/services/state-sync.service.test.ts src/lib/skill-evaluation.test.ts src/lib/routes.test.ts src/components/navigation/NotificationCenter.test.ts server/role-documents/router.test.ts server/database/core.test.ts server/database/migrations.test.ts tests/build-id-contract.test.ts tests/access-matrix.test.ts tests/ai-error-sanitization.test.ts tests/router-error-contract.test.ts tests/direct-messages.verify.ts tests/password-session.verify.ts tests/announcements-audience.verify.ts tests/otp-delivery.verify.ts tests/bale-router.verify.ts
 
       - name: اعتبارسنجی GITHUB_SHA پیش از ساخت
         env:
@@ -551,11 +551,13 @@ jobs:
           HEALTHCHECK_URL="${HEALTHCHECK_URL%/}"
           for attempt in {1..12}; do
             response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL/api/app-version" || true)"
+            health_response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL/api/health" || true)"
             backend_response="$(curl --fail --silent --max-time 10 "$HEALTHCHECK_URL/api/role-documents/health" || true)"
             if printf '%s' "$response" | jq -e --arg version "$APP_VERSION" --arg buildId "$GITHUB_SHA" \
               '.version == $version and .buildId == $buildId' >/dev/null &&
+              printf '%s' "$health_response" | jq -e '.ok == true' >/dev/null &&
               printf '%s' "$backend_response" | jq -e '.ok == true and .service == "role-documents"' >/dev/null; then
-              echo "نسخهٔ frontend و سلامت endpoint خصوصی backend تأیید شدند."
+              echo "نسخهٔ frontend، سلامت عمومی (/api/health) و endpoint خصوصی backend تأیید شدند."
               exit 0
             fi
             sleep 5
