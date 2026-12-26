@@ -10,6 +10,7 @@ export type AppPageKey =
   | 'direct'
   | 'role-qa'
   | 'group-profile'
+  | 'points'
   | 'admin';
 
 export type AdminNavGroupKey =
@@ -404,6 +405,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     moduleGroup: 'portal',
     requiresAuth: true,
   },
+  {
+    pageKey: 'points',
+    code: 'PNTS',
+    routePath: '/points',
+    titleFa: 'امتیازات من',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
   ...Object.values(ADMIN_SECTION_META).map((meta) => ({
     pageKey: `admin-${meta.key}`,
     code: meta.code,
@@ -532,6 +541,9 @@ export function parseAppLocation(loc: {
   if (cleanPath === '/role-qa') {
     return { page: 'role-qa' };
   }
+  if (cleanPath === '/points') {
+    return { page: 'points' };
+  }
   if (cleanPath.startsWith('/group/')) {
     const encoded = cleanPath.slice('/group/'.length);
     try {
@@ -580,6 +592,8 @@ export function buildAppRouteUrl(params: {
         : '/direct';
     case 'role-qa':
       return '/role-qa';
+    case 'points':
+      return '/points';
     case 'group-profile':
       return params.groupName
         ? `/group/${encodeURIComponent(params.groupName)}`

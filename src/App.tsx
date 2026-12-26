@@ -86,6 +86,7 @@ const DirectMessagesPage = lazyWithRetry(() => import('./features/direct/DirectM
 const ExplorePage = lazyWithRetry(() => import('./features/explore/ExplorePage').then(m => ({ default: m.ExplorePage })));
 const GroupProfilePage = lazyWithRetry(() => import('./features/groups/GroupProfilePage').then(m => ({ default: m.GroupProfilePage })));
 const MyPage = lazyWithRetry(() => import('./features/my-page/MyPage').then(m => ({ default: m.MyPage })));
+const UserPointsPage = lazyWithRetry(() => import('./features/points/UserPointsPage').then(m => ({ default: m.UserPointsPage })));
 
 // Initialize automatic write-through persistence to server SQLite immediately
 initDatabaseStateSync();
@@ -99,6 +100,7 @@ const POST_SETUP_PAGES: AppPage[] = [
   'direct',
   'role-qa',
   'group-profile',
+  'points',
 ];
 
 interface ToastMessage {
@@ -850,6 +852,8 @@ export default function App() {
       ? 'داشبورد کاربری'
       : currentPage === 'role-qa'
       ? 'پرسش و پاسخ نقش و تخصص'
+      : currentPage === 'points'
+      ? 'امتیازات من'
       : currentPage === 'group-profile'
       ? 'پروفایل گروه و تشکل'
       : 'ثبت فعالیت';
@@ -947,7 +951,8 @@ export default function App() {
           activeTab={
             currentPage === 'security-setup' ||
             currentPage === 'profile-completion' ||
-            currentPage === 'role-qa'
+            currentPage === 'role-qa' ||
+            currentPage === 'points'
               ? 'dashboard'
               : currentPage === 'group-profile'
               ? groupReturnPage
@@ -959,6 +964,10 @@ export default function App() {
           hideBottomNav={currentPage === 'direct' && isInsideDirectChat}
           fullBleed={currentPage === 'direct' && isInsideDirectChat}
           onSelectTab={handleSelectMobileTab}
+          onOpenPoints={() => {
+            setCurrentPage('points');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
           onOpenAdmin={handleOpenAdmin}
           onLogout={handleLogout}
         >
@@ -1066,6 +1075,15 @@ export default function App() {
               onChangeActivity={handleChangeActivity}
               onBackToDashboard={() => handleSelectMobileTab('dashboard')}
               onNotify={pushToast}
+            />
+          )}
+
+          {currentPage === 'points' && (
+            <UserPointsPage
+              key={accountScopeKey}
+              user={session.user}
+              activity={activity}
+              onNavigateToAddActivity={() => handleSelectMobileTab('activity')}
             />
           )}
         </MobileAppShell>

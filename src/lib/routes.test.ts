@@ -97,3 +97,12 @@ test('all 9 core admin production routes parse and build canonically', () => {
     assert.equal(built, pathname, `Expected canonical build URL ${pathname}`);
   }
 });
+
+test('/points user score page parses and builds canonically', () => {
+  const parsed = parseAppLocation({ pathname: '/points', search: '', hash: '' });
+  assert.equal(parsed.page, 'points');
+  assert.equal(buildAppRouteUrl({ page: 'points' }), '/points');
+  const meta = getPageMetaForContext('points');
+  assert.equal(meta.routePath, '/points');
+  assert.equal(meta.titleFa, 'امتیازات من');
+});

@@ -2,6 +2,7 @@ import React from 'react';
 import {
   LogOut,
   ShieldCheck,
+  Trophy,
 } from 'lucide-react';
 import { UserProfile } from '../../types/user';
 import { EshraghLogo } from '../brand/EshraghLogo';
@@ -18,6 +19,7 @@ interface MobileAppShellProps {
   hideBottomNav?: boolean;
   fullBleed?: boolean;
   onSelectTab: (tab: MobileNavTab) => void;
+  onOpenPoints?: () => void;
   onOpenAdmin?: () => void;
   onLogout: () => void;
   children: React.ReactNode;
@@ -31,6 +33,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   hideBottomNav = false,
   fullBleed = false,
   onSelectTab,
+  onOpenPoints,
   onOpenAdmin,
   onLogout,
   children,
@@ -52,6 +55,19 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenPoints && (
+                <button
+                  type="button"
+                  onClick={onOpenPoints}
+                  aria-label="مشاهده امتیازات من"
+                  title="امتیازات من"
+                  className="inline-flex h-10 items-center gap-1 rounded-[10px] bg-brand-surface/15 px-2.5 text-[11px] font-bold text-brand-surface hover:bg-brand-surface/25 active:scale-[0.97] transition-all duration-200 whitespace-nowrap"
+                >
+                  <Trophy className="h-4 w-4 text-brand-gold-light shrink-0" />
+                  <span>امتیازات</span>
+                </button>
+              )}
+
               {onOpenAdmin && (
                 <button
                   type="button"
