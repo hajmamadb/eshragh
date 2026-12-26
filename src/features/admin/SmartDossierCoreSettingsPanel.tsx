@@ -13,12 +13,17 @@ import {
 } from 'lucide-react';
 import { smartDossierService } from '../../services/smart-dossier.service';
 import {
+  DEFAULT_CARD_PREVIEW_PARAMETERS,
   DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
   DEFAULT_SMART_DOSSIER_POLICY,
+  getCardPreviewParameters,
   validateWeightsSum100,
 } from '../../lib/smart-dossier-engine';
 import type {
   AiClassificationFeedbackRecord,
+  CardParameterExtractionMode,
+  CardPreviewComponentKey,
+  CardPreviewParameterPolicy,
   CertaintyQuestionRule,
   CertaintyRuleScopeType,
   SmartClarificationPlaybook,
@@ -26,6 +31,30 @@ import type {
   SmartSkillCatalogEntry,
   WeightedCriteriaWeights,
 } from '../../types/smart-dossier';
+
+const CERTAINTY_SCOPE_LABELS: Record<CertaintyRuleScopeType, string> = {
+  skill: 'مهارت',
+  domain: 'حوزه تخصصی',
+  role: 'نقش',
+  environment: 'محیط فعالیت',
+  date_experience: 'تاریخ و سابقه فعالیت',
+  audience: 'مخاطب و گستره جغرافیایی',
+  format: 'قالب و خروجی',
+  participation: 'نوع مشارکت (فردی/گروهی)',
+  topic: 'موضوع محتوایی',
+};
+
+const ALL_CERTAINTY_SCOPES: CertaintyRuleScopeType[] = [
+  'skill',
+  'domain',
+  'role',
+  'environment',
+  'date_experience',
+  'audience',
+  'format',
+  'participation',
+  'topic',
+];
 
 interface SmartDossierCoreSettingsPanelProps {
   reviewerName: string;
@@ -69,6 +98,11 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
   const playbook: SmartClarificationPlaybook =
     policy.clarificationPlaybook || DEFAULT_SMART_CLARIFICATION_PLAYBOOK;
 
+  const cardPreviewParameters: CardPreviewParameterPolicy[] = useMemo(
+    () => getCardPreviewParameters(policy),
+    [policy]
+  );
+
   const updatePlaybook = (patch: Partial<SmartClarificationPlaybook>) => {
     setPolicy((prev) => ({
       ...prev,
@@ -79,6 +113,18 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
     }));
   };
 
+  const updateCardPreviewParameter = (
+    key: CardPreviewComponentKey,
+    patch: Partial<CardPreviewParameterPolicy>
+  ) => {
+    const current = getCardPreviewParameters(policy);
+    updatePlaybook({
+      cardPreviewParameters: current.map((item) =>
+        item.key === key ? { ...item, ...patch } : item
+      ),
+    });
+  };
+
   const updatePlaybookRule = (ruleId: string, patch: Partial<CertaintyQuestionRule>) => {
     updatePlaybook({
       rules: playbook.rules.map((r) => (r.id === ruleId ? { ...r, ...patch } : r)),
@@ -86,16 +132,27 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
   };
 
   const addNewPlaybookRule = (scopeType: CertaintyRuleScopeType) => {
+    const defaultTargetByScope: Record<CertaintyRuleScopeType, string> = {
+      role: 'آفرینشگر',
+      domain: 'حوزه تخصصی جدید',
+      skill: 'عنوان مهارت از کاتالوگ ۳۰۱',
+      environment: 'محیط فعالیت جدید',
+      date_experience: 'تاریخ و بازه فعالیت',
+      audience: 'مخاطب و گستره جغرافیایی',
+      format: 'قالب تولید و خروجی',
+      participation: 'نوع مشارکت (فردی/گروهی)',
+      topic: 'موضوع محتوایی فعالیت',
+    };
     const newRule: CertaintyQuestionRule = {
       id: `rule-${scopeType}-${Date.now()}`,
       scopeType,
-      targetName: scopeType === 'role' ? 'آفرینشگر' : scopeType === 'domain' ? 'حوزه تخصصی جدید' : 'عنوان مهارت از کاتالوگ ۳۰۱',
-      questionText: 'در این فعالیت، کار اصلی خود شما دقیقاً کدام است؟',
-      reasonHint: 'با انتخاب کار واقعی شما، همیار هوشمند مسیر دقیق مهارت را قطعی می‌کند.',
-      multiSelect: true,
+      targetName: defaultTargetByScope[scopeType],
+      questionText: `برای تکمیل بخش «${CERTAINTY_SCOPE_LABELS[scopeType]}»، کدام گزینه با فعالیت شما مطابقت دارد؟`,
+      reasonHint: 'با انتخاب گزینه دقیق، پیش‌نمایش کارت فعالیت شما کامل‌تر و دقیق‌تر ثبت می‌شود.',
+      multiSelect: scopeType !== 'date_experience' && scopeType !== 'participation',
       options: [
-        { id: `o-${Date.now()}-1`, label: 'گزینه اول (کار واقعی کاربر)', hint: 'توضیح کوتاه' },
-        { id: `o-${Date.now()}-2`, label: 'گزینه دوم (کار واقعی کاربر)', hint: 'توضیح کوتاه' },
+        { id: `o-${Date.now()}-1`, label: 'گزینه اول', hint: 'توضیح کوتاه', mapsToFieldValue: '' },
+        { id: `o-${Date.now()}-2`, label: 'گزینه دوم', hint: 'توضیح کوتاه', mapsToFieldValue: '' },
       ],
       evidencePrompt: playbook.defaultEvidencePrompt,
       enabled: true,
@@ -986,42 +1043,203 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
             </div>
           </div>
 
-          {/* Per-Role / Domain / Skill Certainty Questions */}
+          {/* Card Preview Parameters Matrix (All 9 Components Shown on Activity Card Preview) */}
+          <div className="rounded-2xl border border-indigo-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-extrabold text-slate-900">
+                  ماتریس پارامترهای همه مؤلفه‌های پیش‌نمایش کارت فعالیت ({cardPreviewParameters.length} مؤلفه)
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  تنظیم دقیق نحوه استخراج، حد اطمینان، الزامی‌بودن و سؤال تکمیلی برای نقش‌ـ‌مهارت، محیط، تاریخ فعالیت، مخاطب، قالب، مشارکت، موضوع، مستندات و آمار.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  updatePlaybook({
+                    cardPreviewParameters: DEFAULT_CARD_PREVIEW_PARAMETERS.map((p) => ({
+                      ...p,
+                      defaultOptions: [...p.defaultOptions],
+                    })),
+                  })
+                }
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>بازنشانی پیش‌فرض مؤلفه‌ها</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              {cardPreviewParameters.map((param) => (
+                <div
+                  key={param.key}
+                  className={`rounded-xl border p-3 space-y-2.5 ${
+                    param.enabled
+                      ? 'border-slate-200 bg-slate-50/70'
+                      : 'border-slate-200 bg-slate-100/60 opacity-65'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold text-brand-primary">{param.label}</div>
+                    <div className="flex flex-wrap items-center gap-2.5 text-[11px]">
+                      <label className="inline-flex items-center gap-1 font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={param.enabled}
+                          onChange={(e) =>
+                            updateCardPreviewParameter(param.key, { enabled: e.target.checked })
+                          }
+                        />
+                        <span>فعال</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1 font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={param.requiredForPreview}
+                          onChange={(e) =>
+                            updateCardPreviewParameter(param.key, {
+                              requiredForPreview: e.target.checked,
+                            })
+                          }
+                        />
+                        <span>الزامی در کارت</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="block text-[10px] font-bold text-slate-600">
+                        روش استخراج و قطعیت:
+                      </label>
+                      <select
+                        value={param.extractionMode}
+                        onChange={(e) =>
+                          updateCardPreviewParameter(param.key, {
+                            extractionMode: e.target.value as CardParameterExtractionMode,
+                          })
+                        }
+                        className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-semibold"
+                      >
+                        <option value="auto_only">فقط استخراج خودکار (بدون سؤال)</option>
+                        <option value="auto_then_ask">خودکار؛ در نبود/ابهام از کاربر بپرس</option>
+                        <option value="always_confirm">همیشه از کاربر تأیید بگیر</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[10px] font-bold text-slate-600">
+                        حداقل اطمینان عبور بدون سؤال (٪):
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={param.minConfidencePercent}
+                        onChange={(e) =>
+                          updateCardPreviewParameter(param.key, {
+                            minConfidencePercent: Math.max(
+                              0,
+                              Math.min(100, Number(e.target.value) || 0)
+                            ),
+                          })
+                        }
+                        className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold text-slate-600">
+                      دستورالعمل استخراج برای همیار هوشمند (Prompt):
+                    </label>
+                    <input
+                      type="text"
+                      value={param.aiExtractionHint}
+                      onChange={(e) =>
+                        updateCardPreviewParameter(param.key, {
+                          aiExtractionHint: e.target.value,
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-[11px]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold text-slate-600">
+                      متن سؤال تکمیلی (در صورت نیاز به پرسش از کاربر):
+                    </label>
+                    <input
+                      type="text"
+                      value={param.fallbackQuestionText}
+                      onChange={(e) =>
+                        updateCardPreviewParameter(param.key, {
+                          fallbackQuestionText: e.target.value,
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-[11px]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold text-slate-600">
+                      گزینه‌های پیشنهادی (با «،» جدا کنید):
+                    </label>
+                    <input
+                      type="text"
+                      value={param.defaultOptions.join('، ')}
+                      onChange={(e) =>
+                        updateCardPreviewParameter(param.key, {
+                          defaultOptions: e.target.value
+                            .split(/[،,]/)
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[11px]"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Per-Role / Domain / Skill / Environment / Date / Audience / Format / Participation / Topic Certainty Questions */}
           <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-xs font-extrabold text-slate-900">
-                  سوالات رسیدن به قطعیت به تفکیک نقش، حوزه تخصصی و مهارت
+                  سوالات رسیدن به قطعیت به تفکیک نقش، مهارت، محیط، تاریخ، مخاطب و سایر مؤلفه‌ها
                 </h4>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  اولویت انتخاب خودکار در سرور: ابتدا قانون «مهارت»، سپس «حوزه تخصصی» و در نهایت «نقش».
+                  اولویت انتخاب خودکار در سرور: مهارت → حوزه تخصصی → نقش، به‌علاوه قوانین اختصاصی محیط، تاریخ فعالیت، مخاطب، قالب، مشارکت و موضوع.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => addNewPlaybookRule('skill')}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 text-[11px] font-bold text-white hover:bg-indigo-700"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>قانون مهارت</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addNewPlaybookRule('domain')}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-800 hover:bg-indigo-100"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>قانون حوزه</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addNewPlaybookRule('role')}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>قانون نقش</span>
-                </button>
+                {(
+                  [
+                    ['skill', 'مهارت', 'bg-indigo-600 text-white hover:bg-indigo-700'],
+                    ['domain', 'حوزه', 'border border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'],
+                    ['role', 'نقش', 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'],
+                    ['environment', 'محیط', 'border border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100'],
+                    ['date_experience', 'تاریخ/سابقه', 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'],
+                    ['audience', 'مخاطب', 'border border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100'],
+                    ['participation', 'مشارکت', 'border border-violet-300 bg-violet-50 text-violet-900 hover:bg-violet-100'],
+                    ['format', 'قالب', 'border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'],
+                    ['topic', 'موضوع', 'border border-rose-300 bg-rose-50 text-rose-900 hover:bg-rose-100'],
+                  ] as Array<[CertaintyRuleScopeType, string, string]>
+                ).map(([scopeKey, label, cls]) => (
+                  <button
+                    key={scopeKey}
+                    type="button"
+                    onClick={() => addNewPlaybookRule(scopeKey)}
+                    className={`inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-bold transition-colors ${cls}`}
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>{label}</span>
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1031,7 +1249,7 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
                 value={playbookSearch}
                 onChange={(e) => setPlaybookSearch(e.target.value)}
                 aria-label="جستجو در سوالات قطعیت"
-                placeholder="جستجو در عنوان نقش، حوزه، مهارت یا متن سؤال..."
+                placeholder="جستجو در عنوان نقش، مهارت، محیط، مخاطب، تاریخ یا متن سؤال..."
                 className="h-9 flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 text-xs"
               />
               <select
@@ -1042,10 +1260,12 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
                 aria-label="فیلتر سطح قانون"
                 className="h-9 rounded-xl border border-slate-300 px-2.5 text-xs font-semibold"
               >
-                <option value="all">همه سطوح ({playbook.rules.length})</option>
-                <option value="skill">مهارت</option>
-                <option value="domain">حوزه تخصصی</option>
-                <option value="role">نقش</option>
+                <option value="all">همه مؤلفه‌ها ({playbook.rules.length})</option>
+                {ALL_CERTAINTY_SCOPES.map((sc) => (
+                  <option key={sc} value={sc}>
+                    {CERTAINTY_SCOPE_LABELS[sc]}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -1057,7 +1277,7 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
                   }
                   const q = playbookSearch.trim().toLowerCase();
                   if (q) {
-                    const hay = `${rule.targetName} ${rule.questionText} ${rule.evidencePrompt}`.toLowerCase();
+                    const hay = `${rule.targetName} ${rule.questionText} ${rule.evidencePrompt} ${CERTAINTY_SCOPE_LABELS[rule.scopeType] || ''}`.toLowerCase();
                     if (!hay.includes(q)) return false;
                   }
                   return true;
@@ -1079,12 +1299,14 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
                             scopeType: e.target.value as CertaintyRuleScopeType,
                           })
                         }
-                        aria-label="نوع سطح قانون"
+                        aria-label="نوع مؤلفه قانون"
                         className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-bold"
                       >
-                        <option value="skill">مهارت</option>
-                        <option value="domain">حوزه تخصصی</option>
-                        <option value="role">نقش</option>
+                        {ALL_CERTAINTY_SCOPES.map((sc) => (
+                          <option key={sc} value={sc}>
+                            {CERTAINTY_SCOPE_LABELS[sc]}
+                          </option>
+                        ))}
                       </select>
                       <input
                         type="text"

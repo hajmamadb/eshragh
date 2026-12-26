@@ -113,7 +113,44 @@ export interface SmartAiMatchingConfig {
   };
 }
 
-export type CertaintyRuleScopeType = 'role' | 'domain' | 'skill';
+export type CertaintyRuleScopeType =
+  | 'role'
+  | 'domain'
+  | 'skill'
+  | 'environment'
+  | 'date_experience'
+  | 'audience'
+  | 'format'
+  | 'participation'
+  | 'topic';
+
+export type CardPreviewComponentKey =
+  | 'role_skill'
+  | 'environment'
+  | 'date_experience'
+  | 'audience'
+  | 'format'
+  | 'participation'
+  | 'topic'
+  | 'evidence'
+  | 'metrics';
+
+export type CardParameterExtractionMode =
+  | 'auto_only'
+  | 'auto_then_ask'
+  | 'always_confirm';
+
+export interface CardPreviewParameterPolicy {
+  key: CardPreviewComponentKey;
+  label: string;
+  enabled: boolean;
+  requiredForPreview: boolean;
+  extractionMode: CardParameterExtractionMode;
+  minConfidencePercent: number;
+  fallbackQuestionText: string;
+  aiExtractionHint: string;
+  defaultOptions: string[];
+}
 
 export interface CertaintyQuestionOptionRule {
   id: string;
@@ -121,6 +158,7 @@ export interface CertaintyQuestionOptionRule {
   hint?: string;
   mapsToRole?: string;
   mapsToSkill?: string;
+  mapsToFieldValue?: string;
 }
 
 export interface CertaintyQuestionRule {
@@ -143,6 +181,7 @@ export interface SmartClarificationPlaybook {
   autoCrawlSubmittedLinks: boolean;
   processPromptRules: string;
   defaultEvidencePrompt: string;
+  cardPreviewParameters?: CardPreviewParameterPolicy[];
   rules: CertaintyQuestionRule[];
 }
 

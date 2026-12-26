@@ -16,6 +16,7 @@ import {
 import { getRoleSkillsRepository } from '../role-skills/database';
 import { getSmartDossierRepository } from '../smart-dossier/database';
 import {
+  DEFAULT_CARD_PREVIEW_PARAMETERS,
   DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
   getRoleReportTemplate,
   normalizeRoleNameCanonical,
@@ -1342,7 +1343,18 @@ export function createAiActivityRouter(): express.Router {
      - در این مرحله needsClarification باید false و clarificationQuestions آرایه خالی [] باشد.`
       : `۳. قانون طلایی مرحله اول (تبدیل حدس به یقین — قابل ویرایش از تنظیمات اساسی):
 ${activePlaybook.processPromptRules}
-     - حداکثر تعداد پرسش‌های مرحله اول: ${Math.max(1, Math.min(4, activePlaybook.maxQuestions || 2))} سؤال.`
+     - حداکثر تعداد پرسش‌های مرحله اول: ${Math.max(1, Math.min(4, activePlaybook.maxQuestions || 2))} سؤال.
+     - پارامترهای فعال مؤلفه‌های پیش‌نمایش کارت (تنظیم‌شده توسط مدیر کل):
+${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.length > 0
+  ? activePlaybook.cardPreviewParameters
+  : DEFAULT_CARD_PREVIEW_PARAMETERS
+)
+  .filter((p) => p.enabled)
+  .map(
+    (p) =>
+      `       • ${p.label} [${p.requiredForPreview ? 'الزامی' : 'اختیاری'} | روش: ${p.extractionMode} | حداقل اطمینان: ${p.minConfidencePercent}%]: ${p.aiExtractionHint}`
+  )
+  .join('\n')}`
   }
   ۴. استخراج دموگرافی و آمار:
      - بر اساس داده‌های کرالر و متن، demographicInsights ({ primaryAudience, ageRange, geographyScope, genderBalance, activityPulseLabel, summaryNote }) را برگردانید.

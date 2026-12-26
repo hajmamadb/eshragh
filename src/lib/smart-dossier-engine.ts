@@ -1,7 +1,9 @@
 import type {
   AiSmartSkillAlternative,
   AiSmartSkillOutput,
+  CardPreviewParameterPolicy,
   CertaintyQuestionRule,
+  CertaintyRuleScopeType,
   RoleReportTemplate,
   SmartClarificationPlaybook,
   SmartDossierEvaluationResult,
@@ -11,6 +13,133 @@ import type {
   SmartWeightedIndicatorScores,
   WeightedCriteriaWeights,
 } from '../types/smart-dossier';
+
+export const DEFAULT_CARD_PREVIEW_PARAMETERS: CardPreviewParameterPolicy[] = [
+  {
+    key: 'role_skill',
+    label: 'نقش، تخصص، گرایش و مهارت',
+    enabled: true,
+    requiredForPreview: true,
+    extractionMode: 'auto_then_ask',
+    minConfidencePercent: 85,
+    fallbackQuestionText: 'در این فعالیت، کار اصلی خود شما دقیقاً کدام است؟',
+    aiExtractionHint: 'از توضیح فعالیت، لینک‌ها و پیوست‌ها نقش اصلی و نزدیک‌ترین مهارت‌های کاتالوگ ۳۰۱ را استخراج کن.',
+    defaultOptions: ['تولید یا اجرای مستقیم اثر', 'انتشار و مدیریت کانال/صفحه', 'پاسخ‌گویی و پژوهش', 'راهبری تیم و هماهنگی'],
+  },
+  {
+    key: 'environment',
+    label: 'محیط فعالیت و پلتفرم‌ها',
+    enabled: true,
+    requiredForPreview: true,
+    extractionMode: 'auto_then_ask',
+    minConfidencePercent: 80,
+    fallbackQuestionText: 'این فعالیت بیشتر در چه محیطی (پیام‌رسان، شبکه اجتماعی، سایت یا میدانی) انجام می‌شود؟',
+    aiExtractionHint: 'پلتفرم، شناسه کانال/صفحه، دامنه سایت یا محیط میدانی/هیئت/مسجد را استخراج کن و در صورت وجود لینک، کرال انجام بده.',
+    defaultOptions: ['پیام‌رسان‌های داخلی (ایتا/بله/روبیکا)', 'وب‌سایت یا سامانه آنلاین', 'رسانه ملی / تلوبیون', 'محیط میدانی (مسجد/هیئت/مدرسه)'],
+  },
+  {
+    key: 'date_experience',
+    label: 'تاریخ شروع، پایان و سابقه فعالیت',
+    enabled: true,
+    requiredForPreview: false,
+    extractionMode: 'auto_then_ask',
+    minConfidencePercent: 75,
+    fallbackQuestionText: 'این فعالیت از چه تاریخی شروع شده و آیا همچنان ادامه دارد؟',
+    aiExtractionHint: 'تاریخ شروع، تاریخ پایان (یا در حال استمرار بودن) و سابقه تقریبی را از متن کاربر یا تاریخ اولین پست کرال‌شده استخراج کن.',
+    defaultOptions: ['تازه شروع شده و ادامه دارد (کمتر از ۱ سال)', '۱ تا ۳ سال سابقه مستمر', '۳ تا ۵ سال سابقه تخصصی', 'مناسبتی / دوره‌ای (دارای تاریخ پایان)'],
+  },
+  {
+    key: 'audience',
+    label: 'مخاطب هدف و گستره جغرافیایی',
+    enabled: true,
+    requiredForPreview: false,
+    extractionMode: 'auto_then_ask',
+    minConfidencePercent: 75,
+    fallbackQuestionText: 'مخاطب اصلی این فعالیت چه کسانی هستند و گستره آن چقدر است؟',
+    aiExtractionHint: 'گروه مخاطبان (جوانان، خانواده، نوجوانان، طلاب، عموم مردم) و گستره جغرافیایی (محلی، شهری، استانی، سراسری، بین‌المللی) را مشخص کن.',
+    defaultOptions: ['جوانان و دانشجویان', 'خانواده و والدین', 'طلاب و روحانیون', 'عموم مردم (سراسری / فضای مجازی)'],
+  },
+  {
+    key: 'format',
+    label: 'قالب تولید و خروجی‌ها',
+    enabled: true,
+    requiredForPreview: true,
+    extractionMode: 'auto_only',
+    minConfidencePercent: 80,
+    fallbackQuestionText: 'خروجی ملموس این فعالیت معمولاً در چه قالبی ارائه می‌شود؟',
+    aiExtractionHint: 'قالب‌های خروجی (ویدئو، کلیپ کوتاه، پادکست و صوت، پوستر و گرافیک، یادداشت و متن، کتاب، نرم‌افزار، رویداد) را دقیق استخراج کن.',
+    defaultOptions: ['ویدئو و کلیپ کوتاه', 'صوت و پادکست', 'پوستر و گرافیک', 'متن، یادداشت و کتاب'],
+  },
+  {
+    key: 'participation',
+    label: 'نوع مشارکت (فردی / گروهی / تشکل)',
+    enabled: true,
+    requiredForPreview: false,
+    extractionMode: 'auto_then_ask',
+    minConfidencePercent: 75,
+    fallbackQuestionText: 'این فعالیت را به‌صورت فردی انجام می‌دهید یا در قالب تیم و مجموعه؟',
+    aiExtractionHint: 'تشخیص بده فعالیت فردی است، عضو یک مجموعه است، یا کاربر مدیر/سرگروه تیم است و نام تشکل یا تعداد اعضا را در صورت ذکر ثبت کن.',
+    defaultOptions: ['فعالیت فردی مستقل', 'عضو یک تیم یا مجموعه', 'سرگروه یا مسئول مجموعه/هیئت'],
+  },
+  {
+    key: 'topic',
+    label: 'موضوع محتوایی فعالیت',
+    enabled: true,
+    requiredForPreview: true,
+    extractionMode: 'auto_only',
+    minConfidencePercent: 80,
+    fallbackQuestionText: 'محور اصلی محتوای این فعالیت در چه موضوعی است؟',
+    aiExtractionHint: 'موضوع محتوایی اصلی (فرهنگ دینی و مناسبت‌ها، پاسخ به شبهات، خانواده و تربیت، علمی و فناوری، جهاد تبیین، اجتماعی) را تشخیص بده.',
+    defaultOptions: ['فرهنگ دینی و مناسبت‌ها', 'تبیین و پاسخ به شبهات', 'خانواده، کودک و نوجوان', 'اجتماعی، علمی و رسانه‌ای'],
+  },
+  {
+    key: 'evidence',
+    label: 'پیوست‌ها، نمونه‌کار و مستندات',
+    enabled: true,
+    requiredForPreview: false,
+    extractionMode: 'auto_then_ask',
+    minConfidencePercent: 70,
+    fallbackQuestionText: 'آیا لینک یا فایل نمونه‌کاری برای تأیید سریع‌تر این فعالیت دارید؟',
+    aiExtractionHint: 'فایل‌های پیوست‌شده و لینک‌های شواهد را به نقش‌ها و مهارت‌های پیشنهادی متصل کن.',
+    defaultOptions: ['ارسال لینک کانال/صفحه/سایت', 'بارگذاری فایل نمونه اثر (تصویر/ویدئو/صوت/PDF)', 'ارسال مستندات در میزکار پس از ثبت'],
+  },
+  {
+    key: 'metrics',
+    label: 'آمار مخاطب، بازدید و نرخ انتشار',
+    enabled: true,
+    requiredForPreview: false,
+    extractionMode: 'auto_only',
+    minConfidencePercent: 70,
+    fallbackQuestionText: 'تعداد تقریبی مخاطبان و نظم انتشار این محیط چقدر است؟',
+    aiExtractionHint: 'تعداد اعضا/دنبال‌کنندگان، میانگین بازدید و نرخ پست هفتگی را از کرالر لینک یا متن کاربر استخراج کن.',
+    defaultOptions: ['استخراج خودکار از طریق کرالر لینک', 'ثبت تقریبی توسط کاربر در صورت نبود کرالر'],
+  },
+];
+
+export function getCardPreviewParameters(
+  policy: SmartDossierPolicyConfig
+): CardPreviewParameterPolicy[] {
+  const existing = policy.clarificationPlaybook?.cardPreviewParameters;
+  if (!Array.isArray(existing) || existing.length === 0) {
+    return DEFAULT_CARD_PREVIEW_PARAMETERS.map((p) => ({
+      ...p,
+      defaultOptions: [...p.defaultOptions],
+    }));
+  }
+  const byKey = new Map(existing.map((item) => [item.key, item]));
+  return DEFAULT_CARD_PREVIEW_PARAMETERS.map((def) => {
+    const saved = byKey.get(def.key);
+    return saved
+      ? {
+          ...def,
+          ...saved,
+          defaultOptions: Array.isArray(saved.defaultOptions)
+            ? saved.defaultOptions
+            : [...def.defaultOptions],
+        }
+      : { ...def, defaultOptions: [...def.defaultOptions] };
+  });
+}
 
 export const DEFAULT_SMART_CLARIFICATION_PLAYBOOK: SmartClarificationPlaybook = {
   maxQuestions: 2,
@@ -26,6 +155,7 @@ export const DEFAULT_SMART_CLARIFICATION_PLAYBOOK: SmartClarificationPlaybook = 
   ].join('\n'),
   defaultEvidencePrompt:
     'با دریافت لینک محیط فعالیت، همیار هوشمند به‌طور خودکار پلتفرم، تعداد مخاطبان، نرخ انتشار و بازه زمانی فعالیت شما را بررسی و استخراج می‌کند.',
+  cardPreviewParameters: DEFAULT_CARD_PREVIEW_PARAMETERS,
   rules: [
     {
       id: 'rule-skill-maddah',
@@ -192,6 +322,69 @@ export const DEFAULT_SMART_CLARIFICATION_PLAYBOOK: SmartClarificationPlaybook = 
         { id: 'ld3', label: 'علاوه بر مدیریت، خودم مستقیماً اثر تولید یا کانال را اداره می‌کنم', hint: 'راهبری همراه با تولید یا انتشار', mapsToRole: 'آفرینشگر' },
       ],
       evidencePrompt: 'لینک خروجی پروژه، کانال/سایت مجموعه یا یک گزارش کوتاه از تیم و نتیجه پروژه را وارد کنید.',
+      enabled: true,
+    },
+    {
+      id: 'rule-env-general',
+      scopeType: 'environment',
+      targetName: 'محیط فعالیت (عمومی)',
+      questionText: 'محیط اصلی انجام یا انتشار این فعالیت کجاست؟',
+      reasonHint: 'برای ثبت دقیق محیط فعالیت و انتخاب روش احراز مالکیت در پیش‌نمایش کارت.',
+      multiSelect: true,
+      options: [
+        { id: 'env1', label: 'کانال یا صفحه در پیام‌رسان‌های داخلی (ایتا، بله، روبیکا، سروش)', hint: 'قابل احراز با کد بیو یا پست تأیید', mapsToFieldValue: 'messenger' },
+        { id: 'env2', label: 'وب‌سایت، اپلیکیشن یا سامانه اختصاصی', hint: 'قابل احراز با متاتگ یا فایل دامنه', mapsToFieldValue: 'website' },
+        { id: 'env3', label: 'شبکه‌های اجتماعی (اینستاگرام، تلگرام، آپارات، یوتیوب)', hint: 'قابل احراز با کد در بیوگرافی', mapsToFieldValue: 'social' },
+        { id: 'env4', label: 'محیط میدانی، مسجد، هیئت، مدرسه یا دانشگاه', hint: 'مستندسازی با گزارش، پوستر یا تأییدیه', mapsToFieldValue: 'field' },
+      ],
+      evidencePrompt: 'در صورت آنلاین بودن محیط، لینک مستقیم کانال/صفحه/سایت را وارد کنید تا آمار آن خودکار خوانده شود.',
+      enabled: true,
+    },
+    {
+      id: 'rule-date-experience',
+      scopeType: 'date_experience',
+      targetName: 'تاریخ و بازه فعالیت',
+      questionText: 'بازه زمانی و وضعیت فعلی این فعالیت چگونه است؟',
+      reasonHint: 'برای ثبت دقیق تاریخ شروع، پایان و سابقه در پیش‌نمایش کارت فعالیت.',
+      multiSelect: false,
+      options: [
+        { id: 'dt1', label: 'تازه شروع شده (کمتر از ۱ سال) و همچنان ادامه دارد', hint: 'فعالیت مستمر جدید', mapsToFieldValue: 'less_than_1y_ongoing' },
+        { id: 'dt2', label: '۱ تا ۳ سال سابقه مستمر و فعال', hint: 'فعالیت پیوسته میان‌مدت', mapsToFieldValue: '1_to_3y_ongoing' },
+        { id: 'dt3', label: 'بیش از ۳ سال سابقه تثبیت‌شده', hint: 'فعالیت باسابقه و مستمر', mapsToFieldValue: 'over_3y_ongoing' },
+        { id: 'dt4', label: 'فعالیت مناسبتی یا پروژه‌ای با تاریخ پایان مشخص', hint: 'دارای تاریخ شروع و پایان', mapsToFieldValue: 'seasonal_or_finished' },
+      ],
+      evidencePrompt: 'اگر تاریخ دقیق شروع/پایان یا گزارش دوره دارید، در توضیحات یا پیوست ثبت کنید.',
+      enabled: true,
+    },
+    {
+      id: 'rule-audience-general',
+      scopeType: 'audience',
+      targetName: 'مخاطب و گستره جغرافیایی',
+      questionText: 'مخاطب اصلی این فعالیت کدام گروه است و در چه گستره‌ای اثرگذاری دارد؟',
+      reasonHint: 'برای نمایش دقیق بخش مخاطبان و گستره جغرافیایی روی کارت فعالیت.',
+      multiSelect: true,
+      options: [
+        { id: 'aud1', label: 'جوانان، نوجوانان و دانشجویان', hint: 'نسل جوان و محیط‌های آموزشی', mapsToFieldValue: 'جوانان و دانشجویان' },
+        { id: 'aud2', label: 'خانواده‌ها، والدین و کودکان', hint: 'محتوای تربیتی و خانوادگی', mapsToFieldValue: 'خانواده' },
+        { id: 'aud3', label: 'طلاب، روحانیون و کنشگران فرهنگی', hint: 'مخاطب تخصصی و حوزوی', mapsToFieldValue: 'طلاب و کنشگران' },
+        { id: 'aud4', label: 'عموم مردم (سراسری در فضای مجازی یا محلی/استانی)', hint: 'گستره عمومی', mapsToFieldValue: 'عموم مردم' },
+      ],
+      evidencePrompt: 'در صورت داشتن آمار مخاطب یا گزارش تفکیک جغرافیایی، در پیوست اضافه کنید.',
+      enabled: true,
+    },
+    {
+      id: 'rule-participation-general',
+      scopeType: 'participation',
+      targetName: 'نوع مشارکت (فردی / گروهی)',
+      questionText: 'این فعالیت را به‌صورت فردی انجام می‌دهید یا در قالب تیم و تشکل؟',
+      reasonHint: 'برای ثبت دقیق نوع مشارکت و اتصال به پروفایل تشکل/گروه در کارت فعالیت.',
+      multiSelect: false,
+      options: [
+        { id: 'prt1', label: 'به‌صورت فردی و مستقل انجام می‌دهم', hint: 'کنشگر مستقل', mapsToFieldValue: 'individual' },
+        { id: 'prt2', label: 'عضو یک تیم، هیئت یا مجموعه رسانه‌ای هستم', hint: 'مشارکت گروهی', mapsToFieldValue: 'team_member' },
+        { id: 'prt3', label: 'مسئول، سرگروه یا مدیر مجموعه/تشکل هستم', hint: 'راهبر مجموعه', mapsToFieldValue: 'team_lead' },
+      ],
+      evidencePrompt: 'در صورت فعالیت گروهی، نام مجموعه یا تشکل و تعداد تقریبی اعضا را ذکر کنید.',
       enabled: true,
     },
   ],
@@ -367,13 +560,31 @@ export const DEFAULT_SMART_DOSSIER_POLICY: SmartDossierPolicyConfig = {
 
 export function resolveCertaintyQuestionRule(
   policy: SmartDossierPolicyConfig,
-  context: { role?: string; domain?: string; skill?: string }
+  context: {
+    role?: string;
+    domain?: string;
+    skill?: string;
+    scopeType?: CertaintyRuleScopeType;
+    targetName?: string;
+  }
 ): CertaintyQuestionRule | null {
   const playbook = policy.clarificationPlaybook || DEFAULT_SMART_CLARIFICATION_PLAYBOOK;
   const enabledRules = (playbook.rules || []).filter((r) => r.enabled);
   if (enabledRules.length === 0) return null;
 
   const norm = (v?: string) => normalizePersianSearchText(v || '');
+  if (context.scopeType) {
+    const targetNorm = norm(context.targetName);
+    if (targetNorm) {
+      const exact = enabledRules.find(
+        (r) => r.scopeType === context.scopeType && norm(r.targetName) === targetNorm
+      );
+      if (exact) return exact;
+    }
+    const firstOfScope = enabledRules.find((r) => r.scopeType === context.scopeType);
+    if (firstOfScope) return firstOfScope;
+  }
+
   const skillNorm = norm(context.skill);
   const domainNorm = norm(context.domain);
   const roleNorm = norm(normalizeRoleNameCanonical(context.role || ''));
