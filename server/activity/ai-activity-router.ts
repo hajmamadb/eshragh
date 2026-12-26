@@ -696,7 +696,7 @@ const ESHRAGH_ROLE_DEFINITIONS: Record<string, string> = {
     'کنشگر فعال در گفت‌وگوی مستقیم با مخاطبان، پاسخ‌گویی در بخش نظرات، مدیریت تعاملات اجتماعی و اقناع مخاطب در فضای عمومی.',
   سفیر:
     'معرفی‌کننده گفتمان و شبکه‌های کنشگری در محافل جدید، پل ارتباطی میان زیست‌بوم‌های مختلف و جذب ظرفیت‌های تازه.',
-  'مرجع پاسخ':
+  'مرجع پاسخگو':
     'پاسخ‌گوی تخصصی و مستند به شبهات، پرسش‌های دینی، فکری، تربیتی یا اجتماعی با تکیه بر دانش پژوهشی و حوزوی/تخصصی.',
   فناور:
     'طراح و توسعه‌دهنده ابزارهای دیجیتال، وب‌سایت، ربات، هوش مصنوعی یا زیرساخت‌های فنی برای تسهیل و ارتقای کنشگری رسانه‌ای.',
@@ -1774,14 +1774,26 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
         normalizedLinks.some((l) => l.platform !== 'website') &&
         (maxCrawledMembers >= minMembersForDist || maxCrawledWeeklyPosts >= minPostsForDist);
 
+      // Strict anti-inflation check for «مرجع پاسخگو» (never grant just because topic is religious)
+      const explicitResponderEvidence =
+        /پاسخ[\s\u200c]*به[\s\u200c]*شبه|پاسخ[\s\u200c]*گویی|پاسخگویی|استفتا|پرسش[\s\u200c]*و[\s\u200c]*پاسخ|احکام[\s\u200c]*شرعی|مشاوره[\s\u200c]*دینی|مناظره/.test(
+          `${cleanDescription} ${livePreviewBlock} ${sanitizedClarificationAnswers
+            .map((a) => `${a.selectedLabels.join(' ')} ${a.evidenceNote || ''}`)
+            .join(' ')}`
+        );
+
       const detectedRoles = Array.from(
-        new Set([
-          primaryRoleRaw,
-          ...sanitizedRolesList,
-          ...(shouldIncludeDistributor ? ['توزیعگر'] : []),
-        ])
-      ).slice(0, 4);
-      const detectedRole = detectedRoles[0];
+        new Set(
+          [
+            primaryRoleRaw,
+            ...sanitizedRolesList,
+            ...(shouldIncludeDistributor ? ['توزیعگر'] : []),
+          ]
+            .map((r) => normalizeRoleNameCanonical(r))
+            .filter((r) => r && (r !== 'مرجع پاسخگو' || explicitResponderEvidence))
+        )
+      ).slice(0, 3);
+      const detectedRole = detectedRoles[0] || 'آفرینشگر';
 
       const rawSpecialtyClean = cleanDisplayText(String(parsed.detectedSpecialty || '').slice(0, 90));
       const rawTendencyClean = cleanDisplayText(String(parsed.detectedTendency || '').slice(0, 90));
@@ -1842,19 +1854,59 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
         for (const rv of parsed.roleSkillVerdicts.slice(0, 10)) {
           if (!rv || typeof rv !== 'object') continue;
           const rec = rv as Record<string, unknown>;
-          const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 80) : '';
-          if (!name) continue;
+          const rawName = typeof rec.name === 'string' ? rec.name.trim().slice(0, 80) : '';
+          if (!rawName) continue;
           const itemType: 'role' | 'skill' =
             String(rec.itemType || '').trim() === 'skill' ? 'skill' : 'role';
+          const name =
+            itemType === 'role'
+              ? normalizeRoleNameCanonical(rawName)
+              : cleanDisplayText(rawName);
+          if (!name) continue;
+          if (itemType === 'role' && name === 'مرجع پاسخگو' && !explicitResponderEvidence) {
+            continue;
+          }
           const key = `${itemType}:${name}`;
           if (seenVerdictKey.has(key)) continue;
           seenVerdictKey.add(key);
 
           const cNum = Number(rec.confidencePercent);
-          const confidencePercent =
+          let confidencePercent =
             Number.isFinite(cNum) && cNum >= 0 && cNum <= 100
               ? Math.round(cNum)
               : baseConfPercent;
+          let rawStatus = String(rec.status || '').trim();
+          let requiredDocumentHint =
+            typeof rec.requiredDocumentHint === 'string' && rec.requiredDocumentHint.trim()
+              ? rec.requiredDocumentHint.trim().slice(0, 220)
+              : undefined;
+          let reasoning =
+            typeof rec.reasoning === 'string' && rec.reasoning.trim()
+              ? rec.reasoning.trim().slice(0, 260)
+              : confidencePercent >= 90
+              ? 'شواهد موجود در لینک، پیوست‌ها و توضیحات این مورد را با اطمینان بالا نشان می‌دهد.'
+              : 'برای احراز قطعی نیازمند بررسی مستندات در میزکار است.';
+
+          // Anti-fraud / anti-inflation enforcement:
+          // 1. توزیعگر: public link crawl NEVER proves ownership or adminship
+          if (itemType === 'role' && name === 'توزیعگر') {
+            confidencePercent = Math.min(confidencePercent, 85);
+            rawStatus = 'user_claimed_needs_docs';
+            requiredDocumentHint =
+              'اگر مالک محیط هستید: درج موقت کد احراز در بیو یا اسکرین‌شات صفحه مالکیت کانال؛ اگر ادمین (غیرمالک) هستید: اسکرین‌شات لیست ادمین‌ها با دسترسی انتشار + پنل آمار/ارسال پست.';
+            if (shouldIncludeDistributor) {
+              reasoning = `شناسایی محیط فعال با ${maxCrawledMembers > 0 ? `${maxCrawledMembers.toLocaleString('fa-IR')} عضو` : ''}${maxCrawledMembers > 0 && maxCrawledWeeklyPosts > 0 ? ' و ' : ''}${maxCrawledWeeklyPosts > 0 ? `${maxCrawledWeeklyPosts} پست هفتگی` : ''}؛ احراز مالکیت یا ادمینی در میزکار الزامی است.`;
+            }
+          }
+
+          // 2. آفرینشگر: public channel content alone does NOT prove originality (could be aggregation/republishing)
+          if (itemType === 'role' && name === 'آفرینشگر' && sanitizedAttachments.length === 0) {
+            confidencePercent = Math.min(confidencePercent, 84);
+            rawStatus = 'user_claimed_needs_docs';
+            requiredDocumentHint =
+              'اثبات تولید اصیل (نه گردآوری و بازنشر صرف آثار دیگران): ارائه فایل خام/پروژه اصلی، نمونه صوت/ویدئو/اثر با نام یا صدای خود فرد، یا سند خلق اثر.';
+          }
+
           const definition =
             typeof rec.definition === 'string' && rec.definition.trim()
               ? rec.definition.trim().slice(0, 260)
@@ -1871,17 +1923,9 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
             name,
             definition,
             confidencePercent,
-            rawStatus: String(rec.status || '').trim(),
-            reasoning:
-              typeof rec.reasoning === 'string' && rec.reasoning.trim()
-                ? rec.reasoning.trim().slice(0, 240)
-                : confidencePercent >= 90
-                ? 'شواهد موجود در لینک، پیوست‌ها و توضیحات این مورد را با اطمینان بالای ۹۰ درصد تأیید کرد.'
-                : 'برای اطمینان بالای ۹۰ درصد نیازمند تطبیق با تعریف نقش/مهارت و پاسخ کاربر است.',
-            requiredDocumentHint:
-              typeof rec.requiredDocumentHint === 'string' && rec.requiredDocumentHint.trim()
-                ? rec.requiredDocumentHint.trim().slice(0, 200)
-                : undefined,
+            rawStatus,
+            reasoning,
+            requiredDocumentHint,
           });
         }
       }
@@ -2106,11 +2150,13 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
       );
 
       const finalDetectedRoles = Array.from(
-        new Set([
-          ...activeRoleVerdicts.map((v) => v.name),
-          ...detectedRoles.filter((r) => !rejectedNames.has(r)),
-        ])
-      ).slice(0, 4);
+        new Set(
+          [
+            ...activeRoleVerdicts.map((v) => normalizeRoleNameCanonical(v.name)),
+            ...detectedRoles.map((r) => normalizeRoleNameCanonical(r)).filter((r) => !rejectedNames.has(r)),
+          ].filter((r) => r && (r !== 'مرجع پاسخگو' || explicitResponderEvidence))
+        )
+      ).slice(0, 3);
       const finalPrimaryRole = finalDetectedRoles[0] || detectedRole;
       const finalGrantedSkills = Array.from(
         new Set([

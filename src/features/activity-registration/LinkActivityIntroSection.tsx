@@ -2672,21 +2672,23 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
           {/* Verification Next Steps Checklist */}
           <div className="rounded-[12px] border border-indigo-200 bg-indigo-50/50 p-3 space-y-1.5 text-xs">
             <div className="font-bold text-indigo-950">
-              گام بعدی پس از انتشار (برای احراز در میزکار):
+              گام بعدی پس از انتشار (مستندات لازم برای احراز قطعی در میزکار):
             </div>
             <ul className="list-disc pr-4 space-y-1 text-[11px] text-slate-700 leading-5">
               {preview.environments && preview.environments.length > 0 && (
                 <li>
-                  <strong>احراز مالکیت محیط:</strong> لینک شناسایی و آمار آن استخراج شد؛ احراز مالکیت کانال/صفحه از طریق کد تأیید یا اسکرین‌شات پنل ادمین در میزکار انجام می‌شود.
+                  <strong>احراز محیط فعالیت (مالک یا ادمین):</strong> لینک صرفاً شناسایی و آمار عمومی آن خوانده شد.
+                  اگر <strong>مالک</strong> هستید: درج موقت کد احراز در بیو یا اسکرین‌شات صفحه مالکیت کانال؛
+                  اگر <strong>ادمین (غیرمالک)</strong> هستید: اسکرین‌شات لیست ادمین‌ها با دسترسی انتشار + پنل ارسال پست/آمار.
+                </li>
+              )}
+              {(preview.detectedRoles?.includes('آفرینشگر') || preview.detectedRole === 'آفرینشگر') && (
+                <li>
+                  <strong>اثبات تولید اصیل (آفرینشگر):</strong> برای تفکیک تولیدکننده اصلی از گردآورنده/بازنشرکننده، ارائه فایل خام یا پروژه، نمونه با صدای/نام خود فرد یا سند خلق اثر در میزکار لازم است.
                 </li>
               )}
               <li>
-                <strong>احراز نقش و مهارت:</strong> ارائه نمونه اثر یا گزارش فعالیت متناسب با نقش‌های پیشنهادی (
-                {(preview.detectedRoles && preview.detectedRoles.length > 0
-                  ? preview.detectedRoles
-                  : [preview.detectedRole]
-                ).join('، ')}
-                ) در میزکار.
+                <strong>بررسی کارشناسی:</strong> دلایل تشخیص همیار هوشمند برای هر نقش و مهارت همراه با پرونده شما در پنل مدیریت نمایش داده می‌شود.
               </li>
             </ul>
           </div>

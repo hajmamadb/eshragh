@@ -136,13 +136,18 @@ function isActiveActivityCard(card: ProfileActivityCard): boolean {
 
 function DetailSection({
   title,
+  defaultOpen = false,
   children,
 }: {
   title: string;
+  defaultOpen?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <details className="group space-y-3 rounded-[14px] border border-ui-border bg-brand-surface p-4">
+    <details
+      open={defaultOpen || undefined}
+      className="group space-y-3 rounded-[14px] border border-ui-border bg-brand-surface p-4"
+    >
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 border-b border-ui-border pb-2 text-sm font-bold text-brand-primary [&::-webkit-details-marker]:hidden">
         {title}
         <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" />
@@ -224,7 +229,7 @@ function ActivityCardSupplementalDetails({
       )}
 
       {card.roleSkillVerdicts && card.roleSkillVerdicts.length > 0 && (
-        <DetailSection title="تحلیل نقش و مهارت">
+        <DetailSection title="دلایل تشخیص هوش مصنوعی (تفکیک نقش و مهارت)" defaultOpen>
           {card.roleSkillVerdicts.map((verdict) => (
             <article key={verdict.id} className="rounded-[10px] bg-ui-subtle p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

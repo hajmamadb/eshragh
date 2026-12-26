@@ -380,6 +380,57 @@ export const AdminInspectorPanel: React.FC<AdminInspectorPanelProps> = ({
                     {item.evidence.userActivityDescription}
                   </div>
                 )}
+
+              {relatedCard.roleSkillVerdicts && relatedCard.roleSkillVerdicts.length > 0 && (
+                <div className="mt-2 rounded-[10px] border border-indigo-200/80 bg-indigo-50/40 p-2.5 space-y-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-indigo-950">
+                    <Sparkles className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                    <span>دلایل و شواهد تشخیص هوش مصنوعی (تفکیک نقش و مهارت)</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {relatedCard.roleSkillVerdicts.map((v) => (
+                      <div
+                        key={v.id}
+                        className="rounded-[8px] border border-indigo-100 bg-white p-2 space-y-1 text-[11px]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="font-bold text-brand-primary">
+                            {v.itemType === 'skill' ? 'مهارت' : 'نقش'}: {v.name}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              v.status === 'confirmed_ai'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : v.status === 'rejected_ai'
+                                ? 'bg-rose-50 text-rose-700'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {v.status === 'confirmed_ai'
+                              ? 'تأیید اولیه AI'
+                              : v.status === 'rejected_ai'
+                              ? 'ردشده'
+                              : 'نیازمند مدرک احراز'}{' '}
+                            · {toPersianDigits(v.confidencePercent)}٪
+                          </span>
+                        </div>
+                        {v.reasoning && (
+                          <p className="text-slate-700 leading-5">
+                            <strong className="text-slate-900">دلیل تشخیص: </strong>
+                            {v.reasoning}
+                          </p>
+                        )}
+                        {v.requiredDocumentHint && (
+                          <p className="text-amber-900 bg-amber-50/80 rounded px-2 py-1 leading-5">
+                            <strong>مدرک لازم: </strong>
+                            {v.requiredDocumentHint}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Roles, Specialty & Skills of the Linked Activity */}
