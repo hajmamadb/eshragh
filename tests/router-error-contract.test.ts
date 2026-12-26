@@ -126,7 +126,7 @@ test('all 9 sensitive routers return standardized VALIDATION_ERROR envelope on i
           '/api/admin/bale',
           createBaleAdminRouter(fakeBaleRepo as never, db)
         );
-        app.use('/api', createAiActivityRouter());
+        app.use('/api', createAiActivityRouter(db));
       },
       async (baseUrl) => {
         // 1. state router
