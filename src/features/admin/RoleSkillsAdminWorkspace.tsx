@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
+import { AdminTableSkeleton } from '../../components/feedback/PageSkeletons';
 import {
   createRoleSkillEntry,
   deleteRoleSkillEntry,
@@ -356,6 +357,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
           <button
             type="button"
             onClick={() => void refresh()}
+            aria-label="بازخوانی فهرست نقش و مهارت از دیتابیس"
             title="بازخوانی از دیتابیس"
             className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-ui-border bg-brand-surface text-brand-primary hover:bg-ui-subtle"
           >
@@ -365,8 +367,19 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
       </div>
 
       {error && (
-        <div className="rounded-[12px] border border-status-red/30 bg-ui-red-soft p-3 text-xs font-bold text-status-red">
-          {error}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+        >
+          <span className="font-bold">{error}</span>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-rose-700 px-3 text-xs font-bold text-white hover:bg-rose-800"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>تلاش مجدد</span>
+          </button>
         </div>
       )}
 
@@ -446,8 +459,9 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
+              aria-label="جستجو در نقش، حوزه تخصصی، تخصص، گرایش یا ستون E"
               placeholder="جستجو در نقش، حوزه تخصصی، تخصص، گرایش یا ستون E..."
-              className="h-10 w-full rounded-[10px] border border-ui-border bg-ui-subtle pe-3 ps-9 text-xs text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:outline-none"
+              className="h-10 w-full rounded-[10px] border border-ui-border bg-ui-subtle pe-3 ps-9 text-xs text-brand-text placeholder:text-status-gray focus:border-brand-primary"
             />
           </div>
 
@@ -457,7 +471,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setPageSize(Number(e.target.value));
               setCurrentPage(1);
             }}
-            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            className="h-10 max-w-full rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary"
             aria-label="تعداد موارد در هر صفحه"
           >
             <option value={50}>۵۰ ردیف در صفحه</option>
@@ -466,7 +480,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
           </select>
         </div>
 
-        <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-3 lg:grid-cols-7">
+        <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-3 lg:grid-cols-7">
           <select
             value={roleFilter}
             onChange={(e) => {
@@ -476,7 +490,8 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setTendencyFilter('all');
               setCurrentPage(1);
             }}
-            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            aria-label="فیلتر بر اساس نقش"
+            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary"
           >
             <option value="all">همه نقش‌ها ({toPersianDigits(distinctRoles.length)})</option>
             {distinctRoles.map((r) => (
@@ -494,7 +509,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setTendencyFilter('all');
               setCurrentPage(1);
             }}
-            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary"
             aria-label="فیلتر بر اساس حوزه تخصصی"
           >
             <option value="all">همه حوزه‌ها</option>
@@ -512,7 +527,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setTendencyFilter('all');
               setCurrentPage(1);
             }}
-            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none"
+            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary"
             aria-label="فیلتر بر اساس تخصص"
           >
             <option value="all">همه تخصص‌ها</option>
@@ -529,7 +544,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
               setTendencyFilter(e.target.value);
               setCurrentPage(1);
             }}
-            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary focus:outline-none lg:col-span-2"
+            className="h-10 w-full min-w-0 rounded-[10px] border border-ui-border bg-ui-subtle px-3 text-xs font-medium text-brand-primary focus:border-brand-primary lg:col-span-2"
             aria-label="فیلتر بر اساس گرایش یا مهارت"
           >
             <option value="all">همه گرایش‌ها و مهارت‌ها</option>
@@ -546,7 +561,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
           <button
             type="button"
             onClick={handleResetSeed}
-            className="inline-flex h-9 items-center gap-1 rounded-[8px] border border-ui-border px-2.5 text-[11px] font-medium text-status-gray hover:text-status-red hover:border-status-red/40 transition-colors"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors"
             title="بازنشانی جدول به فایل اکسل اولیه"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -555,14 +570,130 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
         </div>
       </div>
 
-      {/* Main 5-Column Database Table */}
-      <div className="rounded-[16px] border border-ui-border bg-brand-surface overflow-hidden">
-        <div className="overflow-x-auto">
+      {/* Main 5-Column Database Table / Mobile Card Stack */}
+      {loading && entries.length === 0 ? (
+        <AdminTableSkeleton label="در حال بارگذاری جدول نقش-مهارت از دیتابیس" rows={6} />
+      ) : (
+      <div className="min-w-0 max-w-full rounded-[16px] border border-ui-border bg-brand-surface overflow-hidden">
+        {/* Mobile & Tablet Cards (< lg) */}
+        <div className="divide-y divide-ui-border lg:hidden">
+          {paginatedEntries.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-status-gray">
+              ردیفی مطابق فیلترهای انتخاب‌شده یافت نشد.
+            </div>
+          ) : (
+            paginatedEntries.map((row) => {
+              const draftVal = colEDrafts[row.id] ?? row.roleSkillTitle;
+              const isDirty = draftVal.trim() !== row.roleSkillTitle.trim();
+              const isSaving = Boolean(savingIds[row.id]);
+              const isSaved = Boolean(savedIds[row.id]);
+              return (
+                <article key={row.id} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenEntry(row.id)}
+                      className="min-w-0 flex-1 text-start"
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] text-status-gray tabular-nums">
+                        <span>#{toPersianDigits(row.rowIndex)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-bold text-brand-primary">{row.role}</span>
+                      </div>
+                      <div className="mt-0.5 text-xs font-bold text-brand-text line-clamp-2">
+                        {[row.domain, row.specialty, row.tendency].filter(Boolean).join(' / ') || '—'}
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={draftVal}
+                      aria-label={`عنوان نقش-مهارت ردیف ${toPersianDigits(row.rowIndex)}`}
+                      onChange={(e) =>
+                        setColEDrafts((prev) => ({
+                          ...prev,
+                          [row.id]: e.target.value,
+                        }))
+                      }
+                      onBlur={() => {
+                        if (isDirty) void handleSaveColumnE(row);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleSaveColumnE(row, e.currentTarget.value);
+                        }
+                      }}
+                      placeholder="نقش-مهارت (ستون E)"
+                      className="h-10 flex-1 rounded-[9px] border border-ui-border bg-ui-subtle/60 px-3 text-xs text-brand-primary font-semibold"
+                    />
+                    {isSaving ? (
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-brand-primary" />
+                    ) : isSaved ? (
+                      <Check className="h-4 w-4 shrink-0 text-status-green" />
+                    ) : isDirty ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveColumnE(row)}
+                        aria-label={`ذخیره ستون E برای ردیف ${toPersianDigits(row.rowIndex)}`}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[9px] bg-brand-primary text-brand-surface"
+                      >
+                        <Save className="h-4 w-4" />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenEntry(row.id)}
+                      className="flex min-h-[44px] flex-1 items-center justify-center rounded-[9px] bg-brand-primary text-xs font-bold text-white"
+                    >
+                      مشاهده شناسنامه
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(row)}
+                      aria-label={`ویرایش کامل ردیف ${toPersianDigits(row.rowIndex)}`}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[9px] border border-ui-border-strong bg-brand-surface text-brand-primary hover:bg-ui-primary-soft"
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteRow(row)}
+                      aria-label={`حذف ردیف ${toPersianDigits(row.rowIndex)}`}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[9px] border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+
+        {/* Controlled RTL Scroll Hint on Medium Desktop */}
+        <div className="hidden lg:flex xl:hidden items-center justify-between border-b border-ui-border bg-ui-subtle/50 px-4 py-2 text-[11px] font-medium text-status-gray">
+          <span>برای مشاهده همه ستون‌ها، جدول را به چپ پیمایش کنید.</span>
+          <span aria-hidden="true">← پیمایش افقی</span>
+        </div>
+
+        <div
+          dir="rtl"
+          role="region"
+          tabIndex={0}
+          aria-label="جدول شناسنامه نقش‌ها و مهارت‌ها"
+          className="hidden lg:block w-full max-w-full overflow-x-auto admin-table-scroll"
+        >
           <table className="w-full min-w-[920px] border-collapse text-right text-xs">
             <thead>
               <tr className="border-b border-ui-border bg-ui-subtle text-[11px] font-bold text-brand-primary">
                 <th className="w-12 px-3 py-3 text-center">#</th>
-                <th className="px-3 py-3">نقش (A)</th>
+                <th className="sticky start-0 z-20 bg-ui-subtle px-3 py-3 whitespace-nowrap border-e border-ui-border/70">نقش (A)</th>
                 <th className="px-3 py-3">حوزه تخصصی (B)</th>
                 <th className="px-3 py-3">تخصص (C)</th>
                 <th className="px-3 py-3">گرایش / مهارت (D)</th>
@@ -572,18 +703,11 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                     <span>نقش-مهارت (ستون E)</span>
                   </span>
                 </th>
-                <th className="w-24 px-3 py-3 text-center">عملیات</th>
+                <th className="sticky end-0 z-20 bg-ui-subtle w-28 px-3 py-3 text-center border-s border-ui-border/70">عملیات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ui-border">
-              {loading && entries.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-status-gray">
-                    <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-brand-primary" />
-                    در حال بارگذاری جدول نقش-مهارت از دیتابیس...
-                  </td>
-                </tr>
-              ) : paginatedEntries.length === 0 ? (
+              {paginatedEntries.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-status-gray">
                     ردیفی مطابق فیلترهای انتخاب‌شده یافت نشد.
@@ -622,7 +746,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                       <td className="px-3 py-2 text-center text-[11px] text-status-gray tabular-nums">
                         {toPersianDigits(row.rowIndex)}
                       </td>
-                      <td className="px-3 py-2 font-bold text-brand-primary whitespace-nowrap">
+                      <td className="sticky start-0 z-10 bg-brand-surface px-3 py-2 font-bold text-brand-primary whitespace-nowrap border-e border-ui-border/60">
                         {row.role}
                       </td>
                       <td className="px-3 py-2 text-brand-text">{row.domain || '—'}</td>
@@ -633,6 +757,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                           <input
                             type="text"
                             value={draftVal}
+                            aria-label={`عنوان نقش-مهارت ردیف ${toPersianDigits(row.rowIndex)}`}
                             onChange={(e) =>
                               setColEDrafts((prev) => ({
                                 ...prev,
@@ -649,7 +774,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                               }
                             }}
                             placeholder="مثلاً: فیلمنامه نویس"
-                            className={`h-8 w-full rounded-[8px] border px-2 text-xs transition-colors focus:outline-none ${
+                            className={`h-9 w-full rounded-[8px] border px-2 text-xs transition-colors ${
                               isDirty
                                 ? 'border-brand-gold bg-brand-surface text-brand-primary'
                                 : row.roleSkillTitle.trim()
@@ -665,29 +790,32 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                             <button
                               type="button"
                               onClick={() => void handleSaveColumnE(row)}
+                              aria-label={`ذخیره ستون E برای ردیف ${toPersianDigits(row.rowIndex)}`}
                               title="ذخیره ستون E"
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-brand-primary text-brand-surface"
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] bg-brand-primary text-brand-surface"
                             >
                               <Save className="h-3.5 w-3.5" />
                             </button>
                           ) : null}
                         </div>
                       </td>
-                      <td className="px-2 py-2">
-                        <div className="flex items-center justify-center gap-1">
+                      <td className="sticky end-0 z-10 bg-brand-surface px-2 py-2 border-s border-ui-border/60">
+                        <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => openEditModal(row)}
+                            aria-label={`ویرایش کامل ردیف ${toPersianDigits(row.rowIndex)}`}
                             title="ویرایش کامل ردیف"
-                            className="flex h-7 w-7 items-center justify-center rounded-[7px] border border-ui-border bg-brand-surface text-brand-primary hover:bg-ui-primary-soft"
+                            className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-ui-border bg-brand-surface text-brand-primary hover:bg-ui-primary-soft"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleDeleteRow(row)}
+                            aria-label={`حذف ردیف ${toPersianDigits(row.rowIndex)}`}
                             title="حذف ردیف"
-                            className="flex h-7 w-7 items-center justify-center rounded-[7px] border border-ui-border bg-brand-surface text-status-gray hover:border-status-red/40 hover:bg-ui-red-soft hover:text-status-red"
+                            className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -712,7 +840,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="rounded-[8px] border border-ui-border bg-brand-surface px-3 py-1.5 font-bold text-brand-primary disabled:opacity-40"
+                className="min-h-[36px] rounded-[8px] border border-ui-border bg-brand-surface px-3 py-1.5 font-bold text-brand-primary disabled:opacity-40"
               >
                 قبلی
               </button>
@@ -720,7 +848,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="rounded-[8px] border border-ui-border bg-brand-surface px-3 py-1.5 font-bold text-brand-primary disabled:opacity-40"
+                className="min-h-[36px] rounded-[8px] border border-ui-border bg-brand-surface px-3 py-1.5 font-bold text-brand-primary disabled:opacity-40"
               >
                 بعدی
               </button>
@@ -728,6 +856,7 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
           </div>
         )}
       </div>
+      )}
 
       {/* Add / Edit Row Modal */}
       {(showAddModal || editingRow) && (
@@ -750,7 +879,8 @@ export const RoleSkillsAdminWorkspace: React.FC<RoleSkillsAdminWorkspaceProps> =
                   setEditingRow(null);
                   setShowAddModal(false);
                 }}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-status-gray hover:bg-ui-subtle"
+                aria-label="بستن پنجره"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-status-gray hover:bg-ui-subtle"
               >
                 <X className="h-4 w-4" />
               </button>

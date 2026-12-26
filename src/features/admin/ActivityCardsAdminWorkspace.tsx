@@ -9,6 +9,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { ACTIVITY_CATEGORIES } from '../../data/activity-catalog';
+import { AdminTableSkeleton } from '../../components/feedback/PageSkeletons';
 import { normalizePersianText, toPersianDigits } from '../../lib/normalization';
 import { fetchAdminUsersFromDb, AdminUserDirectoryEntry } from '../../services/state-sync.service';
 import {
@@ -576,7 +577,7 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <div className="relative min-w-[200px] flex-1">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-status-gray" />
             <input
@@ -585,14 +586,14 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="جست‌وجو در عنوان، نام کاربر، نقش یا مهارت..."
               aria-label="جست‌وجوی کارت‌های فعالیت"
-              className="h-10 w-full rounded-[10px] border border-ui-border bg-brand-surface ps-9 pe-3 text-xs outline-none focus:border-brand-primary"
+              className="h-10 w-full rounded-[10px] border border-ui-border bg-brand-surface ps-9 pe-3 text-xs focus:border-brand-primary"
             />
           </div>
           <select
             value={roleFilter}
             onChange={(event) => setRoleFilter(event.target.value)}
             aria-label="فیلتر نقش"
-            className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text"
+            className="h-10 w-full sm:w-auto rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text"
           >
             <option value="all">همه نقش‌ها</option>
             {roleOptions.map((r) => (
@@ -605,7 +606,7 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
             value={ownerFilter}
             onChange={(event) => setOwnerFilter(event.target.value)}
             aria-label="فیلتر کاربر"
-            className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text max-w-[180px]"
+            className="h-10 w-full sm:w-auto sm:max-w-[190px] rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text"
           >
             <option value="all">همه کاربران</option>
             {ownerOptions.map(([key, name]) => (
@@ -618,7 +619,7 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
             value={sortBy}
             onChange={(event) => setSortBy(event.target.value as ActivityCardSortKey)}
             aria-label="مرتب‌سازی کارت‌های فعالیت"
-            className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text"
+            className="h-10 w-full sm:w-auto rounded-[10px] border border-ui-border bg-brand-surface px-2.5 text-xs font-semibold text-brand-text"
           >
             <option value="newest">مرتب‌سازی: جدیدترین</option>
             <option value="oldest">قدیمی‌ترین</option>
@@ -627,7 +628,7 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
             <option value="envs_desc">بیشترین محیط رسانه‌ای</option>
             <option value="skills_desc">بیشترین مهارت</option>
           </select>
-          <div className="flex gap-1 rounded-[10px] bg-ui-subtle p-1">
+          <div className="flex w-full sm:w-auto gap-1 rounded-[10px] bg-ui-subtle p-1">
             {([
               ['all', 'همه'],
               ['active', 'فعال'],
@@ -638,7 +639,7 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
                 type="button"
                 aria-pressed={filter === value}
                 onClick={() => setFilter(value)}
-                className={`rounded-[7px] px-3 text-[11px] font-bold transition-colors ${
+                className={`min-h-[36px] flex-1 sm:flex-initial rounded-[7px] px-3 text-[11px] font-bold transition-colors ${
                   filter === value
                     ? 'bg-brand-primary text-white'
                     : 'text-status-gray hover:bg-brand-surface'
@@ -651,16 +652,20 @@ export const ActivityCardsAdminWorkspace: React.FC = () => {
         </div>
 
         {loadError && (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-status-red/30 bg-status-red/10 p-3 text-xs text-status-red">
-            <span>{loadError}</span>
-            <button type="button" onClick={() => void loadCards()} className="font-bold underline">
-              تلاش دوباره
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+            <span className="font-medium">{loadError}</span>
+            <button
+              type="button"
+              onClick={() => void loadCards()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-rose-700 px-3 text-xs font-bold text-white hover:bg-rose-800"
+            >
+              تلاش مجدد
             </button>
           </div>
         )}
 
         {isLoading ? (
-          <div className="py-12 text-center text-sm text-status-gray">در حال بارگذاری کارت‌ها...</div>
+          <AdminTableSkeleton label="در حال بارگذاری کارت‌های فعالیت" rows={5} />
         ) : filteredCards.length === 0 ? (
           <div className="rounded-[12px] bg-ui-subtle px-4 py-10 text-center text-sm text-status-gray">
             {allCards.length === 0 ? 'هنوز کارتی در دیتابیس ثبت نشده است.' : 'کارتی با این جست‌وجو یا فیلتر پیدا نشد.'}

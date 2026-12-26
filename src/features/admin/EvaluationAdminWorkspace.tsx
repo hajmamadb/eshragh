@@ -231,6 +231,15 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileDrawerOpen]);
+
   // Draft form state for active inspector item
   const [draftGrade, setDraftGrade] = useState<'A' | 'B' | 'C' | 'D'>('B');
   const [draftCriteria, setDraftCriteria] = useState<SkillEvaluationCriteriaScores>(
@@ -1627,8 +1636,9 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="جستجو در مهارت‌های احرازشده"
             placeholder="جستجو بر اساس نام کاربر، مهارت، فعالیت، موبایل یا یادداشت..."
-            className="h-10 w-full rounded-[10px] border border-ui-border bg-ui-subtle/50 pe-3 ps-9 text-xs text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:bg-brand-surface focus:outline-none"
+            className="h-10 w-full rounded-[10px] border border-ui-border bg-ui-subtle/50 pe-3 ps-9 text-xs text-brand-text placeholder:text-status-gray focus:border-brand-primary focus:bg-brand-surface"
           />
         </div>
 
@@ -1637,7 +1647,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
             value={provinceFilter}
             onChange={(e) => setProvinceFilter(e.target.value)}
             aria-label="فیلتر استان"
-            className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs font-medium text-brand-text focus:border-brand-primary focus:outline-none"
+            className="h-10 w-full sm:w-auto rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs font-medium text-brand-text focus:border-brand-primary"
           >
             <option value="all">همه استان‌ها</option>
             {provinces.map((p) => (
@@ -1662,7 +1672,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
             )
           }
           aria-label="مرتب‌سازی مهارت‌ها"
-          className="h-10 rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs font-medium text-brand-text focus:border-brand-primary focus:outline-none"
+          className="h-10 w-full sm:w-auto rounded-[10px] border border-ui-border bg-brand-surface px-3 text-xs font-medium text-brand-text focus:border-brand-primary"
         >
           <option value="newest">مرتب‌سازی: جدیدترین</option>
           <option value="oldest">قدیمی‌ترین</option>
@@ -1731,15 +1741,107 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                 موردی با فیلترهای انتخاب‌شده یافت نشد.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-xs border-collapse">
+              <>
+              {/* Mobile & Tablet Cards (< lg) */}
+              <div className="divide-y divide-ui-border lg:hidden">
+                {filteredItems.map((item) => {
+                  const rec = evaluations[item.id];
+                  const currentGrade = rec?.grade || 'pending';
+                  const gradeMeta = SKILL_GRADE_META[currentGrade];
+                  const lifecycle = rec ? computeEvaluationLifecycle(rec) : null;
+                  const isSelected = activeItem?.id === item.id;
+                  return (
+                    <article
+                      key={item.id}
+                      className={`p-3.5 space-y-2.5 ${isSelected ? 'bg-ui-primary-soft/45' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-brand-primary truncate">
+                            {item.userFullName}
+                          </div>
+                          <div className="text-[11px] text-status-gray truncate">
+                            {item.title} · {item.activityTitle}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-[8px] border px-2 py-0.5 text-[10px] font-extrabold ${gradeMeta.badgeClass}`}
+                        >
+                          {gradeMeta.fullLabel}
+                        </span>
+                      </div>
+
+                      {lifecycle && ['A', 'B', 'C'].includes(currentGrade) && (
+                        <div className="text-[11px] text-status-gray">
+                          {lifecycle.isStagnantClosed
+                            ? 'راکد و بسته‌شده'
+                            : `فعال تا ${toPersianDigits(lifecycle.remainingDays)} روز`}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div
+                          role="group"
+                          aria-label={`سطح‌بندی سریع ${item.title}`}
+                          className="inline-flex items-center gap-1 rounded-[9px] border border-ui-border bg-ui-subtle/60 p-1"
+                        >
+                          {SELECTABLE_GRADES.map((g) => {
+                            const m = SKILL_GRADE_META[g];
+                            const active = currentGrade === g;
+                            return (
+                              <button
+                                key={g}
+                                type="button"
+                                disabled={quickSavingId === item.id}
+                                onClick={() => void handleQuickGrade(item, g)}
+                                aria-label={`ثبت ${m.fullLabel} برای ${item.title}`}
+                                aria-pressed={active}
+                                title={m.fullLabel}
+                                className={`flex h-9 w-9 items-center justify-center rounded-[7px] border text-xs font-black transition-all ${
+                                  active
+                                    ? m.activeButtonClass
+                                    : 'border-transparent bg-brand-surface text-brand-text hover:border-brand-primary/30'
+                                }`}
+                              >
+                                {m.shortLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedItemId(item.id);
+                            setMobileDrawerOpen(true);
+                          }}
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-[9px] bg-brand-primary px-3.5 text-xs font-bold text-white"
+                        >
+                          <span>ارزیابی کامل</span>
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table (lg+) with controlled RTL scroll + sticky User/Action columns */}
+              <div
+                dir="rtl"
+                role="region"
+                tabIndex={0}
+                aria-label="جدول مهارت‌های احرازشده برای سطح‌بندی"
+                className="hidden lg:block w-full max-w-full overflow-x-auto admin-table-scroll"
+              >
+                <table className="w-full min-w-[780px] text-right text-xs border-collapse">
                   <thead>
                     <tr className="border-b border-ui-border bg-ui-subtle/70 text-[11px] font-bold text-status-gray">
-                      <th className="py-3 px-3.5">کاربر</th>
+                      <th className="sticky start-0 z-20 bg-ui-subtle py-3 px-3.5 border-e border-ui-border/70">کاربر</th>
                       <th className="py-3 px-3.5">مهارت احرازشده و مستندات</th>
                       <th className="py-3 px-3.5">سطح و اعتبار فعال</th>
                       <th className="py-3 px-3.5">سطح‌بندی سریع</th>
-                      <th className="py-3 px-3.5 text-center">بررسی</th>
+                      <th className="sticky end-0 z-20 bg-ui-subtle py-3 px-3.5 text-center border-s border-ui-border/70">بررسی</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ui-border">
@@ -1765,7 +1867,11 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                           }`}
                         >
                           {/* User */}
-                          <td className="py-3 px-3.5 align-top whitespace-nowrap">
+                          <td
+                            className={`sticky start-0 z-10 py-3 px-3.5 align-top whitespace-nowrap border-e border-ui-border/60 ${
+                              isSelected ? 'bg-ui-primary-soft' : 'bg-brand-surface'
+                            }`}
+                          >
                             <div className="flex items-center gap-2">
                               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-ui-primary-soft text-[11px] font-extrabold text-brand-primary">
                                 {item.userInitials}
@@ -1851,7 +1957,11 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                             className="py-3 px-3.5 align-top whitespace-nowrap"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <div className="inline-flex items-center gap-1 rounded-[9px] border border-ui-border bg-ui-subtle/60 p-1">
+                            <div
+                              role="group"
+                              aria-label={`سطح‌بندی سریع ${item.title}`}
+                              className="inline-flex items-center gap-1 rounded-[9px] border border-ui-border bg-ui-subtle/60 p-1"
+                            >
                               {SELECTABLE_GRADES.map((g) => {
                                 const m = SKILL_GRADE_META[g];
                                 const active = currentGrade === g;
@@ -1861,8 +1971,10 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                                     type="button"
                                     disabled={quickSavingId === item.id}
                                     onClick={() => void handleQuickGrade(item, g)}
+                                    aria-label={`ثبت ${m.fullLabel} برای ${item.title}`}
+                                    aria-pressed={active}
                                     title={m.fullLabel}
-                                    className={`flex h-7 w-7 items-center justify-center rounded-[7px] border text-[11px] font-black transition-all ${
+                                    className={`flex h-9 w-9 items-center justify-center rounded-[7px] border text-xs font-black transition-all ${
                                       active
                                         ? m.activeButtonClass
                                         : 'border-transparent bg-brand-surface text-brand-text hover:border-brand-primary/30'
@@ -1876,7 +1988,11 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                           </td>
 
                           {/* Inspect button */}
-                          <td className="py-3 px-3.5 align-top text-center whitespace-nowrap">
+                          <td
+                            className={`sticky end-0 z-10 py-3 px-3.5 align-top text-center whitespace-nowrap border-s border-ui-border/60 ${
+                              isSelected ? 'bg-ui-primary-soft' : 'bg-brand-surface'
+                            }`}
+                          >
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1884,7 +2000,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                                 setSelectedItemId(item.id);
                                 setMobileDrawerOpen(true);
                               }}
-                              className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-brand-primary/25 bg-brand-surface px-2.5 text-[11px] font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors"
+                              className="inline-flex h-9 items-center gap-1 rounded-[8px] border border-brand-primary/25 bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-primary-soft transition-colors"
                             >
                               <span>ارزیابی</span>
                               <ChevronLeft className="h-3.5 w-3.5" />
@@ -1896,6 +2012,7 @@ export const EvaluationAdminWorkspace: React.FC<EvaluationAdminWorkspaceProps> =
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </section>
 

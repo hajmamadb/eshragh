@@ -727,14 +727,39 @@ export async function hydrateAccountStateFromDb(
   }
 }
 
-export async function fetchAdminDossiersFromDb(): Promise<AdminDossiersDbResponse | null> {
+export type AdminDossiersFetchResult =
+  | { ok: true; data: AdminDossiersDbResponse }
+  | { ok: false; status: number; unauthorized: boolean; message: string };
+
+export async function fetchAdminDossiersResultFromDb(): Promise<AdminDossiersFetchResult> {
   try {
     const response = await fetch('/api/state/admin/dossiers-data', { cache: 'no-store' });
-    if (!response.ok) return null;
-    return (await response.json()) as AdminDossiersDbResponse;
+    if (!response.ok) {
+      const unauthorized = response.status === 401 || response.status === 403;
+      return {
+        ok: false,
+        status: response.status,
+        unauthorized,
+        message: unauthorized
+          ? 'نشست ورود معتبر مدیر شناسایی نشد یا حساب فعلی مجوز مشاهده این بخش را ندارد.'
+          : 'دریافت داده‌های پنل مدیریت از سرور ناموفق بود. لطفاً دوباره تلاش کنید.',
+      };
+    }
+    const data = (await response.json()) as AdminDossiersDbResponse;
+    return { ok: true, data };
   } catch {
-    return null;
+    return {
+      ok: false,
+      status: 0,
+      unauthorized: false,
+      message: 'ارتباط با سرور برای دریافت داده‌های مدیریت برقرار نشد. لطفاً دوباره تلاش کنید.',
+    };
   }
+}
+
+export async function fetchAdminDossiersFromDb(): Promise<AdminDossiersDbResponse | null> {
+  const result = await fetchAdminDossiersResultFromDb();
+  return result.ok ? result.data : null;
 }
 
 export interface PublicExploreFeedEntry {

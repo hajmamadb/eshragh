@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { toPersianDigits } from '../../lib/normalization';
+import { AdminTableSkeleton } from '../../components/feedback/PageSkeletons';
 import { AppPageDefinition } from '../../lib/routes';
 import {
   deleteFeedbackReport,
@@ -104,6 +105,7 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
   const [dbOverview, setDbOverview] = useState<UnifiedDatabaseOverview | null>(null);
 
   const [loadingList, setLoadingList] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [savingUpdate, setSavingUpdate] = useState(false);
 
@@ -142,6 +144,7 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
 
   const loadReports = useCallback(async () => {
     setLoadingList(true);
+    setLoadError(null);
     try {
       const data = await fetchFeedbackReports({
         type: typeFilter,
@@ -154,11 +157,9 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
       setPagesRegistry(data.pagesRegistry);
       onUnreadCountChange?.(data.stats.newCount);
     } catch (err) {
-      onNotify(
-        'error',
-        'خطا در دریافت گزارش‌ها',
-        err instanceof Error ? err.message : 'خواندن لیست گزارش‌ها ناموفق بود.'
-      );
+      const msg = err instanceof Error ? err.message : 'خواندن لیست گزارش‌ها ناموفق بود.';
+      setLoadError(msg);
+      onNotify('error', 'خطا در دریافت گزارش‌ها', msg);
     } finally {
       setLoadingList(false);
     }
@@ -370,8 +371,14 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
                 <span>بروزرسانی</span>
               </button>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-right">
+            <div
+              dir="rtl"
+              role="region"
+              tabIndex={0}
+              aria-label="دفتر ثبت لینک‌های صفحات سامانه"
+              className="overflow-x-auto admin-table-scroll"
+            >
+              <table className="w-full min-w-[640px] text-xs text-right">
                 <thead className="bg-ui-subtle/70 text-status-gray border-b border-ui-border">
                   <tr>
                     <th className="px-4 py-2.5 font-bold">کد صفحه</th>
@@ -418,8 +425,14 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
                 فهرست یکپارچه تمام جداول دیتابیس سامانه
               </h2>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-right">
+            <div
+              dir="rtl"
+              role="region"
+              tabIndex={0}
+              aria-label="فهرست جداول دیتابیس سامانه"
+              className="overflow-x-auto admin-table-scroll"
+            >
+              <table className="w-full min-w-[600px] text-xs text-right">
                 <thead className="bg-ui-subtle/70 text-status-gray border-b border-ui-border">
                   <tr>
                     <th className="px-4 py-2.5 font-bold">پایگاه‌داده</th>
@@ -492,15 +505,17 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="جستجو در گزارش‌ها و پیشنهادها"
                 placeholder="جستجو بر اساس کد پیگیری، کد بخش، متن یا گزارش‌دهنده..."
-                className="h-9 w-full rounded-[9px] border border-ui-border bg-brand-bg ps-9 pe-3 text-xs focus:border-brand-primary focus:outline-none"
+                className="h-10 w-full rounded-[9px] border border-ui-border bg-brand-bg ps-9 pe-3 text-xs focus:border-brand-primary"
               />
             </div>
 
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
-              className="h-9 rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+              aria-label="فیلتر نوع گزارش"
+              className="h-10 w-full sm:w-auto rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
             >
               <option value="all">همه نوع‌ها</option>
               <option value="bug_fix">رفع اشکال</option>
@@ -510,7 +525,8 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-9 rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+              aria-label="فیلتر وضعیت گزارش"
+              className="h-10 w-full sm:w-auto rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
             >
               <option value="all">همه وضعیت‌ها</option>
               <option value="new">جدید</option>
@@ -523,7 +539,8 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
             <select
               value={pageFilter}
               onChange={(e) => setPageFilter(e.target.value)}
-              className="h-9 rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold max-w-[190px]"
+              aria-label="فیلتر صفحه گزارش"
+              className="h-10 w-full sm:w-auto sm:max-w-[190px] rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
             >
               <option value="all">همه صفحات</option>
               {pagesRegistry.map((p) => (
@@ -537,7 +554,7 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
               value={priorityFilter}
               onChange={(e) => setPriorityFilter(e.target.value)}
               aria-label="فیلتر اولویت"
-              className="h-9 rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+              className="h-10 w-full sm:w-auto rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
             >
               <option value="all">همه اولویت‌ها</option>
               <option value="critical">بحرانی</option>
@@ -550,7 +567,7 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest' | 'priority_desc' | 'status')}
               aria-label="مرتب‌سازی گزارش‌ها"
-              className="h-9 rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+              className="h-10 w-full sm:w-auto rounded-[9px] border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
             >
               <option value="newest">مرتب‌سازی: جدیدترین</option>
               <option value="oldest">قدیمی‌ترین</option>
@@ -562,22 +579,36 @@ export const FeedbackAdminWorkspace: React.FC<FeedbackAdminWorkspaceProps> = ({
               type="button"
               onClick={() => void loadReports()}
               disabled={loadingList}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-ui-border bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
+              className="inline-flex h-10 items-center gap-1.5 rounded-[9px] border border-ui-border bg-brand-surface px-3 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} />
               <span>بروزرسانی</span>
             </button>
           </section>
 
+          {loadError && (
+            <section
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+            >
+              <span className="font-medium">{loadError}</span>
+              <button
+                type="button"
+                onClick={() => void loadReports()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-rose-700 px-3 text-xs font-bold text-white hover:bg-rose-800"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>تلاش مجدد</span>
+              </button>
+            </section>
+          )}
+
           {/* Master-Detail Layout */}
           <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
             {/* Master List */}
             <div className="xl:col-span-5 space-y-2.5">
               {loadingList ? (
-                <div className="rounded-[12px] border border-ui-border bg-brand-surface p-8 flex items-center justify-center gap-2 text-xs text-status-gray">
-                  <Loader2 className="h-4 w-4 animate-spin text-brand-primary" />
-                  <span>در حال بارگذاری لیست گزارش‌ها...</span>
-                </div>
+                <AdminTableSkeleton label="در حال بارگذاری لیست گزارش‌ها" rows={4} />
               ) : displayedReports.length === 0 ? (
                 <div className="rounded-[12px] border border-ui-border bg-brand-surface p-8 text-center space-y-2">
                   <FileText className="mx-auto h-7 w-7 text-status-gray" />

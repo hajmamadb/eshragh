@@ -75,3 +75,25 @@ test('backward-compatible admin route aliases and deep-link skill IDs resolve cl
   assert.equal(legacySkillDeepLink.adminSection, 'role-skills');
   assert.equal(legacySkillDeepLink.roleSkillEntryId, 'SK-002');
 });
+
+test('all 9 core admin production routes parse and build canonically', () => {
+  const requiredRoutes: Array<[string, AdminSectionKey]> = [
+    ['/admin', 'overview'],
+    ['/admin/verification', 'verification'],
+    ['/admin/evaluation', 'evaluation'],
+    ['/admin/users', 'users'],
+    ['/admin/activity-cards', 'activity-cards'],
+    ['/admin/skills', 'role-skills'],
+    ['/admin/announcements', 'announcements'],
+    ['/admin/feedback', 'feedback'],
+    ['/admin/settings', 'core-settings'],
+  ];
+
+  for (const [pathname, expectedSection] of requiredRoutes) {
+    const parsed = parseAppLocation({ pathname, search: '', hash: '' });
+    assert.equal(parsed.page, 'admin', `Expected admin page for ${pathname}`);
+    assert.equal(parsed.adminSection, expectedSection, `Expected ${expectedSection} for ${pathname}`);
+    const built = buildAppRouteUrl({ page: 'admin', adminSection: expectedSection });
+    assert.equal(built, pathname, `Expected canonical build URL ${pathname}`);
+  }
+});

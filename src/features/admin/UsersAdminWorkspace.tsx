@@ -63,6 +63,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
   const [data, setData] = useState<AdminUsersDirectoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [provinceFilter, setProvinceFilter] = useState('all');
   const [quickFilter, setQuickFilter] = useState<UserQuickFilter>('all');
@@ -73,11 +74,16 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
   const loadUsers = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
     else setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetchAdminUsersFromDb();
       if (res) {
         setData(res);
+      } else {
+        setLoadError('دریافت فهرست کاربران از سرور ناموفق بود. لطفاً دسترسی مدیر یا اتصال سرور را بررسی و دوباره تلاش کنید.');
       }
+    } catch {
+      setLoadError('ارتباط با سرور برای دریافت فهرست کاربران برقرار نشد.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -302,6 +308,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
           <select
             value={provinceFilter}
             onChange={(e) => setProvinceFilter(e.target.value)}
+            aria-label="فیلتر استان کاربران"
             className="h-10 rounded-[10px] border border-ui-border-strong bg-brand-surface px-3 text-xs font-medium text-brand-text"
           >
             <option value="all">همه استان‌ها</option>
@@ -377,10 +384,27 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
 
           <div className="text-[11px] text-status-gray tabular-nums">
             نمایش <strong className="text-brand-primary">{toPersianDigits(filteredUsers.length)}</strong>{' '}
-            از {toPersianDigits(users.length)} کاربر واقعی دیتابیس (`eshragh-core.sqlite`)
+            از {toPersianDigits(users.length)} کاربر ثبت‌شده
           </div>
         </div>
       </section>
+
+      {loadError && (
+        <section
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+        >
+          <span className="font-medium leading-6">{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadUsers(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-rose-700 px-3.5 text-xs font-bold text-white hover:bg-rose-800"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>تلاش مجدد</span>
+          </button>
+        </section>
+      )}
 
       {/* Users List Content */}
       {loading ? (
@@ -415,13 +439,13 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
             <table className="w-full min-w-[900px] border-collapse text-start text-[13px] leading-6">
               <thead className="border-b border-ui-border bg-ui-subtle/80 text-xs font-bold text-status-gray">
                 <tr>
-                  <th className="px-3.5 py-3.5 text-start whitespace-nowrap">کاربر و شناسه</th>
+                  <th className="sticky start-0 z-20 bg-ui-subtle px-3.5 py-3.5 text-start whitespace-nowrap border-e border-ui-border/70">کاربر و شناسه</th>
                   <th className="px-3.5 py-3.5 text-start whitespace-nowrap">تماس و کد ملی</th>
                   <th className="px-3.5 py-3.5 text-start whitespace-nowrap">استان و تحصیلات</th>
                   <th className="px-3.5 py-3.5 text-start whitespace-nowrap">فعالیت‌ها و نقش‌ها</th>
                   <th className="px-3.5 py-3.5 text-start whitespace-nowrap">احراز هویت</th>
                   <th className="px-3.5 py-3.5 text-start whitespace-nowrap">آخرین فعالیت</th>
-                  <th className="px-3.5 py-3.5 text-end whitespace-nowrap">عملیات</th>
+                  <th className="sticky end-0 z-20 bg-ui-subtle px-3.5 py-3.5 text-end whitespace-nowrap border-s border-ui-border/70">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-ui-border">
@@ -430,7 +454,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                     key={u.scopeKey}
                     className="hover:bg-ui-subtle/50 transition-colors"
                   >
-                    <td className="px-3.5 py-3.5 align-middle">
+                    <td className="sticky start-0 z-10 bg-brand-surface px-3.5 py-3.5 align-middle border-e border-ui-border/60">
                       <div className="flex items-center gap-2.5">
                         {u.avatarDataUrl ? (
                           <img
@@ -514,7 +538,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                       {formatDateTimeFa(u.updatedAt)}
                     </td>
 
-                    <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
+                    <td className="sticky end-0 z-10 bg-brand-surface px-3.5 py-3.5 align-middle whitespace-nowrap border-s border-ui-border/60">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
@@ -600,7 +624,7 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedUser(u)}
-                    className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[9px] bg-brand-primary text-xs font-bold text-white"
+                    className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[9px] bg-brand-primary text-xs font-bold text-white"
                   >
                     <Eye className="h-3.5 w-3.5" />
                     <span>مشاهده جزئیات کامل</span>
@@ -609,7 +633,9 @@ export const UsersAdminWorkspace: React.FC<UsersAdminWorkspaceProps> = ({
                     type="button"
                     onClick={() => void handleDeleteUser(u)}
                     disabled={deletingScope === u.scopeKey}
-                    className="flex h-9 w-9 items-center justify-center rounded-[9px] border border-rose-200 bg-rose-50 text-rose-600"
+                    aria-label={`حذف ${u.fullName}`}
+                    title="حذف حساب از دیتابیس"
+                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[9px] border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 disabled:opacity-50"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>

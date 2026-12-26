@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { GlobalFeedbackOverlay } from './components/feedback/GlobalFeedbackOverlay';
 import { AppRouteSkeleton } from './components/feedback/PageSkeletons';
 import { PwaInstallPrompt } from './components/pwa/PwaInstallPrompt';
@@ -378,6 +378,8 @@ export default function App() {
     return subscribePwaState(checkForUpdateNotice);
   }, [pushToast]);
 
+  const hasSyncedInitialUrlRef = useRef(false);
+
   // Sync canonical exact URL for every page and admin section
   useEffect(() => {
     if (currentPage !== 'group-profile' && currentPage !== 'security-setup') {
@@ -394,8 +396,13 @@ export default function App() {
     });
     const currentUrl = window.location.pathname + window.location.search;
     if (currentUrl !== targetUrl) {
-      window.history.pushState({ page: currentPage, adminSection }, '', targetUrl);
+      if (!hasSyncedInitialUrlRef.current) {
+        window.history.replaceState({ page: currentPage, adminSection }, '', targetUrl);
+      } else {
+        window.history.pushState({ page: currentPage, adminSection }, '', targetUrl);
+      }
     }
+    hasSyncedInitialUrlRef.current = true;
     const meta = getPageMetaForContext(currentPage, adminSection);
     document.title = `${meta.titleFa} — سامانه اشراق`;
   }, [
@@ -1090,12 +1097,16 @@ export default function App() {
       {toasts.length > 0 && (
         <div
           data-feedback-ignore="true"
+          role="region"
+          aria-label="اعلان‌های سامانه"
           className="fixed bottom-4 start-4 z-[220] flex flex-col gap-2 max-w-sm pointer-events-none"
         >
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`pointer-events-auto rounded-[12px] border px-3.5 py-2.5 shadow-lg text-xs backdrop-blur-sm ${
+              role={t.type === 'error' ? 'alert' : 'status'}
+              aria-live={t.type === 'error' ? 'assertive' : 'polite'}
+              className={`pointer-events-auto flex items-start justify-between gap-2.5 rounded-[12px] border px-3.5 py-2.5 shadow-lg text-xs backdrop-blur-sm ${
                 t.type === 'error'
                   ? 'border-red-300 bg-red-50/95 text-red-900'
                   : t.type === 'success'
@@ -1103,10 +1114,20 @@ export default function App() {
                   : 'border-ui-border-strong bg-brand-surface/95 text-brand-primary'
               }`}
             >
-              <div className="font-extrabold">{t.title}</div>
-              {t.description && (
-                <div className="mt-0.5 text-[11px] opacity-85 leading-5">{t.description}</div>
-              )}
+              <div className="min-w-0 flex-1">
+                <div className="font-extrabold">{t.title}</div>
+                {t.description && (
+                  <div className="mt-0.5 text-[11px] opacity-85 leading-5">{t.description}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
+                aria-label="بستن اعلان"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] opacity-70 hover:opacity-100 hover:bg-black/5"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
             </div>
           ))}
         </div>

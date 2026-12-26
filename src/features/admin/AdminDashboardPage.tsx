@@ -44,7 +44,7 @@ import {
   saveAdminReviewStore,
 } from '../../services/admin.service';
 import {
-  fetchAdminDossiersFromDb,
+  fetchAdminDossiersResultFromDb,
   fetchSkillEvaluationsFromDb,
 } from '../../services/state-sync.service';
 import {
@@ -165,7 +165,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   );
   const [newFeedbackCount, setNewFeedbackCount] = useState<number>(0);
   const [loadingDossiers, setLoadingDossiers] = useState<boolean>(true);
+  const [hasCheckedAdminAccess, setHasCheckedAdminAccess] = useState<boolean>(false);
   const [dossiersUnauthorized, setDossiersUnauthorized] = useState<boolean>(false);
+  const [dossiersError, setDossiersError] = useState<string | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<AdminNavGroupKey, boolean>>({
     dashboard: false,
     'verification-eval': false,
@@ -176,17 +178,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   });
 
   const reloadDbDossiers = () => {
-    void fetchAdminDossiersFromDb()
+    setLoadingDossiers(true);
+    setDossiersError(null);
+    void fetchAdminDossiersResultFromDb()
       .then((res) => {
-        if (!res) {
-          setDossiersUnauthorized(true);
+        if (!res.ok) {
+          if (res.unauthorized) {
+            setDossiersUnauthorized(true);
+            setDossiersError(null);
+          } else {
+            setDossiersUnauthorized(false);
+            setDossiersError(res.message);
+          }
           return;
         }
         setDossiersUnauthorized(false);
-        setDbUsers(res.users || []);
-        if (res.adminReviews && Object.keys(res.adminReviews).length > 0) {
+        setDossiersError(null);
+        setDbUsers(res.data.users || []);
+        if (res.data.adminReviews && Object.keys(res.data.adminReviews).length > 0) {
           setReviewStore((prev) => {
-            const merged: AdminReviewStore = { ...res.adminReviews };
+            const merged: AdminReviewStore = { ...res.data.adminReviews };
             for (const [k, v] of Object.entries(prev)) {
               if (!merged[k] || Date.parse(v.updatedAt || '') > Date.parse(merged[k].updatedAt || '')) {
                 merged[k] = v;
@@ -198,6 +209,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
       })
       .finally(() => {
         setLoadingDossiers(false);
+        setHasCheckedAdminAccess(true);
       });
     void fetchSkillEvaluationsFromDb().then((evals) => {
       setEvaluationStore(evals || {});
@@ -278,6 +290,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileSidebarOpen && !mobileInspectorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (mobileInspectorOpen) setMobileInspectorOpen(false);
+        else if (mobileSidebarOpen) setMobileSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileSidebarOpen, mobileInspectorOpen]);
 
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
   const [bulkNote, setBulkNote] = useState('');
@@ -905,11 +929,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 >
                   داشبورد مدیریت
                 </a>
+                {adminSection !== 'overview' && (
+                  <>
+                    <span aria-hidden="true" className="hidden sm:inline">/</span>
+                    <span className="hidden sm:inline whitespace-nowrap">
+                      {activeSectionMeta.groupLabel}
+                    </span>
+                  </>
+                )}
                 <span aria-hidden="true">/</span>
-                <span className="hidden sm:inline whitespace-nowrap">
-                  {activeSectionMeta.groupLabel}
-                </span>
-                <span aria-hidden="true" className="hidden sm:inline">/</span>
                 <span className="font-semibold text-brand-primary truncate">
                   {adminSection === 'role-skills' && selectedRoleSkillEntryId
                     ? 'جزئیات مهارت'
@@ -933,7 +961,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
           data-eshragh-section={`admin-section-${adminSection}`}
           className="min-w-0 w-full max-w-full flex-1 p-4 sm:p-5 lg:p-6 space-y-5"
         >
-          {dossiersUnauthorized && !loadingDossiers && !currentUser ? (
+          {dossiersError && !dossiersUnauthorized && (
+            <section
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+            >
+              <span className="font-medium leading-6">{dossiersError}</span>
+              <button
+                type="button"
+                onClick={reloadDbDossiers}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-rose-700 px-3.5 text-xs font-bold text-white hover:bg-rose-800"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>تلاش مجدد</span>
+              </button>
+            </section>
+          )}
+          {!hasCheckedAdminAccess && loadingDossiers ? (
+            <AdminTableSkeleton label="در حال بررسی دسترسی و بارگذاری پنل مدیریت" rows={6} />
+          ) : dossiersUnauthorized && !loadingDossiers ? (
             <section
               role="alert"
               className="mx-auto max-w-lg rounded-[16px] border border-rose-200 bg-brand-surface p-6 text-center space-y-3 shadow-xs"
@@ -948,17 +994,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                 نشست ورود معتبر مدیر شناسایی نشد یا حساب فعلی مجوز مشاهده این بخش را ندارد. برای
                 ادامه با حساب مدیر وارد سامانه شوید.
               </p>
-              <div className="pt-1 flex items-center justify-center gap-2">
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
                 <a
                   href="/auth"
-                  className="inline-flex h-10 items-center justify-center rounded-[10px] bg-brand-primary px-5 text-xs font-bold text-white hover:opacity-95"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] bg-brand-primary px-5 text-xs font-bold text-white hover:opacity-95"
                 >
                   ورود به سامانه
                 </a>
                 <button
                   type="button"
+                  onClick={reloadDbDossiers}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[10px] border border-ui-border-strong px-4 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>بررسی مجدد دسترسی</span>
+                </button>
+                <button
+                  type="button"
                   onClick={onExitAdmin}
-                  className="inline-flex h-10 items-center justify-center rounded-[10px] border border-ui-border-strong px-4 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-ui-border-strong px-4 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
                 >
                   بازگشت
                 </button>
@@ -1590,12 +1644,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                           )}
                         </button>
                       </th>
-                      <th className="px-3.5 py-3.5 text-start whitespace-nowrap">کاربر فعال</th>
+                      <th className="sticky start-0 z-20 bg-ui-subtle px-3.5 py-3.5 text-start whitespace-nowrap border-e border-ui-border/70">کاربر فعال</th>
                       <th className="px-3.5 py-3.5 text-start whitespace-nowrap">مرحله</th>
                       <th className="px-3.5 py-3.5 text-start">مورد احراز و شواهد</th>
                       <th className="px-3.5 py-3.5 text-start whitespace-nowrap">وضعیت فعلی</th>
                       <th className="px-3.5 py-3.5 text-start whitespace-nowrap">تعیین وضعیت سریع</th>
-                      <th className="px-3.5 py-3.5 text-start whitespace-nowrap">یادداشت و بررسی</th>
+                      <th className="sticky end-0 z-20 bg-ui-subtle px-3.5 py-3.5 text-start whitespace-nowrap border-s border-ui-border/70">یادداشت و بررسی</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ui-border text-[13px] leading-6">
@@ -1633,7 +1687,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                             </button>
                           </td>
 
-                          <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
+                          <td
+                            className={`sticky start-0 z-10 px-3.5 py-3.5 align-middle whitespace-nowrap border-e border-ui-border/60 ${
+                              isSelected ? 'bg-ui-primary-soft' : 'bg-brand-surface'
+                            }`}
+                          >
                             <div className="flex items-center gap-2.5">
                               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-ui-primary-soft text-xs font-bold text-brand-primary">
                                 {item.userInitials}
@@ -1721,7 +1779,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
                           </td>
 
                           <td
-                            className="px-3.5 py-3.5 align-middle whitespace-nowrap"
+                            className={`sticky end-0 z-10 px-3.5 py-3.5 align-middle whitespace-nowrap border-s border-ui-border/60 ${
+                              isSelected ? 'bg-ui-primary-soft' : 'bg-brand-surface'
+                            }`}
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button

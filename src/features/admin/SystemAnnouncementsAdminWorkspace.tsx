@@ -10,6 +10,7 @@ import {
 } from '../../services/announcements.service';
 import { SystemAnnouncement } from '../../types/notifications';
 import { toPersianDigits } from '../../lib/normalization';
+import { AdminTableSkeleton } from '../../components/feedback/PageSkeletons';
 import { AdminDashboardProps } from '../../types/admin';
 
 type Props = Pick<AdminDashboardProps, 'onNotify'>;
@@ -159,12 +160,7 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
   };
 
   if (loading && announcements === null && !error) {
-    return (
-      <div className="flex items-center gap-2 p-6 text-sm text-status-gray">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        در حال دریافت پیام‌های مدیریت…
-      </div>
-    );
+    return <AdminTableSkeleton label="در حال دریافت پیام‌های مدیریت" rows={4} />;
   }
 
   if (announcements === null) {
@@ -353,18 +349,20 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
               {toPersianDigits(displayedAnnouncements.length)}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 text-xs">
             <input
               type="search"
               value={annSearch}
               onChange={(e) => setAnnSearch(e.target.value)}
+              aria-label="جستجو در پیام‌های منتشرشده"
               placeholder="جستجو در عنوان یا متن..."
-              className="h-9 rounded-xl border border-ui-border bg-brand-bg px-3 text-xs"
+              className="h-10 w-full sm:w-auto rounded-xl border border-ui-border bg-brand-bg px-3 text-xs"
             />
             <select
               value={annAudienceFilter}
               onChange={(e) => setAnnAudienceFilter(e.target.value as 'all' | 'everyone' | 'filtered' | 'bale')}
-              className="h-9 rounded-xl border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+              aria-label="فیلتر نوع مخاطب پیام‌ها"
+              className="h-10 w-full sm:w-auto rounded-xl border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
             >
               <option value="all">همه پیام‌ها</option>
               <option value="everyone">مخاطب: همه کاربران</option>
@@ -374,7 +372,8 @@ export const SystemAnnouncementsAdminWorkspace: React.FC<Props> = ({ onNotify })
             <select
               value={annSortBy}
               onChange={(e) => setAnnSortBy(e.target.value as 'newest' | 'oldest' | 'most_read')}
-              className="h-9 rounded-xl border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
+              aria-label="مرتب‌سازی پیام‌های منتشرشده"
+              className="h-10 w-full sm:w-auto rounded-xl border border-ui-border bg-brand-bg px-2.5 text-xs font-semibold"
             >
               <option value="newest">مرتب‌سازی: جدیدترین</option>
               <option value="oldest">قدیمی‌ترین</option>
