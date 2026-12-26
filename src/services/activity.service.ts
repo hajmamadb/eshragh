@@ -67,6 +67,7 @@ export async function analyzeLinksWithAi(payload: {
   description: string;
   attachments?: ActivityMediaAttachmentPayload[];
   clarificationAnswers?: ClarificationAnswer[];
+  qaSessionId?: string;
   provider?: 'auto' | 'ismc_qwen38' | 'gemini' | 'gapgpt';
   modelId?: string;
 }): Promise<
@@ -213,25 +214,74 @@ export async function detectChannelMetricsWithAi(payload: {
   }
 }
 
+export async function issueEnvironmentChallengeBackend(payload: {
+  url: string;
+  platform: string;
+  method: VerificationMethod | string;
+}): Promise<
+  | { ok: true; challengeId: string; verificationCode: string; expiresAt: string; providerType: string }
+  | { ok: false; message: string }
+> {
+  try {
+    const response = await fetch('/api/activity/verify-environment/challenge', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      challengeId?: string;
+      verificationCode?: string;
+      expiresAt?: string;
+      providerType?: string;
+      message?: string;
+    };
+    if (!response.ok || !data.ok || !data.verificationCode) {
+      return {
+        ok: false,
+        message: data.message || 'صدور کد احراز مالکیت از سرور ناموفق بود.',
+      };
+    }
+    return {
+      ok: true,
+      challengeId: data.challengeId || '',
+      verificationCode: data.verificationCode,
+      expiresAt: data.expiresAt || '',
+      providerType: data.providerType || '',
+    };
+  } catch {
+    return {
+      ok: false,
+      message: 'ارتباط با سرور برای دریافت کد احراز مالکیت برقرار نشد.',
+    };
+  }
+}
+
 export async function verifyEnvironmentBackend(payload: {
   url: string;
   platform: string;
   verificationCode: string;
-  method: VerificationMethod;
+  method: VerificationMethod | string;
 }): Promise<{
   verified: boolean;
+  status?: string;
+  observedEvidence?: string;
   verifiedAt?: string;
   message: string;
 }> {
   try {
     const response = await fetch('/api/activity/verify-environment', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
 
     const data = (await response.json().catch(() => ({}))) as {
       verified?: boolean;
+      status?: string;
+      observedEvidence?: string;
       verifiedAt?: string;
       message?: string;
     };
@@ -239,6 +289,8 @@ export async function verifyEnvironmentBackend(payload: {
     if (!response.ok || !data.verified) {
       return {
         verified: false,
+        status: data.status || 'pending',
+        observedEvidence: data.observedEvidence,
         message:
           data.message ||
           'احراز مالکیت این محیط فعالیت تأیید نشد. لطفاً مراحل را بررسی کنید.',
@@ -247,12 +299,15 @@ export async function verifyEnvironmentBackend(payload: {
 
     return {
       verified: true,
+      status: data.status || 'verified',
+      observedEvidence: data.observedEvidence,
       verifiedAt: data.verifiedAt || new Date().toISOString(),
       message: data.message || 'مالکیت محیط فعالیت با موفقیت احراز شد.',
     };
   } catch {
     return {
       verified: false,
+      status: 'pending',
       message: 'ارتباط با سرور برای تأیید احراز مالکیت برقرار نشد.',
     };
   }

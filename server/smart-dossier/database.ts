@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../database/unified';
 import rawCatalogSeed from '../../src/data/smart-skill-catalog-301.json';
@@ -9,15 +10,66 @@ import {
   resolveEffectiveWeights,
   validateWeightsSum100,
 } from '../../src/lib/smart-dossier-engine';
-import type {
-  AiClassificationFeedbackRecord,
-  InitialVerificationStatus,
-  SmartDossierPolicyConfig,
-  SmartSkillCatalogEntry,
-  SmartSkillDossierCase,
-  SmartWeightedIndicatorScores,
-  WeightChangeAuditEntry,
+import {
+  HUMAN_ONLY_DOSSIER_STATUSES,
+  type AiClassificationFeedbackRecord,
+  type DossierCaseStatus,
+  type DossierScoreBreakdown,
+  type EvidenceRecord,
+  type FieldAssessmentRecord,
+  type HumanReviewDecisionRecord,
+  type HumanReviewFieldDecision,
+  type InitialVerificationStatus,
+  type OwnershipVerificationProviderType,
+  type SmartDossierAuditLogEntry,
+  type SmartDossierPolicyConfig,
+  type SmartDossierPolicyVersionSnapshot,
+  type SmartSkillCatalogEntry,
+  type SmartSkillDossierCase,
+  type SmartWeightedIndicatorScores,
+  type SpecialistQueuePriority,
+  type WeightChangeAuditEntry,
 } from '../../src/types/smart-dossier';
+
+export interface StoredQaQuestionRecord {
+  id: string;
+  fieldKey: string;
+  evidenceGap: string;
+  expectedEvidenceType: string;
+  itemType?: 'role' | 'skill' | 'general';
+  itemName?: string;
+  options: Array<{
+    id: string;
+    label: string;
+    claimAction?: 'confirm_claim' | 'deny_claim' | 'clarify';
+  }>;
+}
+
+export interface StoredQaSession {
+  sessionId: string;
+  userPhone: string;
+  caseId: string;
+  activityCardId: string;
+  questions: StoredQaQuestionRecord[];
+  maxQuestions: number;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface StoredOwnershipChallenge {
+  id: string;
+  userPhone: string;
+  normalizedUrl: string;
+  platform: string;
+  providerType: OwnershipVerificationProviderType;
+  code: string;
+  status: 'issued' | 'verified' | 'pending' | 'pending_human_review' | 'failed' | 'prototype' | 'expired';
+  observedEvidence: string;
+  expiresAt: string;
+  consumedAt: string | null;
+  createdAt: string;
+  verifiedAt: string | null;
+}
 
 export class SmartDossierRepository {
   private db: DatabaseSync;
@@ -126,7 +178,115 @@ export class SmartDossierRepository {
         note TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS smart_dossier_policy_versions (
+        id TEXT PRIMARY KEY,
+        version INTEGER NOT NULL,
+        prompt_version INTEGER NOT NULL DEFAULT 1,
+        payload_json TEXT NOT NULL,
+        change_reason TEXT NOT NULL DEFAULT '',
+        changed_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sd_policy_ver ON smart_dossier_policy_versions (version DESC);
+
+      CREATE TABLE IF NOT EXISTS smart_dossier_audit_log (
+        id TEXT PRIMARY KEY,
+        event_type TEXT NOT NULL,
+        actor_id TEXT NOT NULL DEFAULT '',
+        actor_role TEXT NOT NULL DEFAULT 'system',
+        case_id TEXT NOT NULL DEFAULT '',
+        policy_version INTEGER NOT NULL DEFAULT 1,
+        prompt_version INTEGER NOT NULL DEFAULT 1,
+        summary TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sd_audit_case ON smart_dossier_audit_log (case_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_sd_audit_time ON smart_dossier_audit_log (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS smart_dossier_evidence (
+        evidence_id TEXT PRIMARY KEY,
+        case_id TEXT NOT NULL DEFAULT '',
+        activity_card_id TEXT NOT NULL DEFAULT '',
+        field_key TEXT NOT NULL,
+        claim TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        source_reference TEXT NOT NULL DEFAULT '',
+        extracted_value TEXT NOT NULL DEFAULT '',
+        reliability_score INTEGER NOT NULL DEFAULT 0,
+        directness_score INTEGER NOT NULL DEFAULT 0,
+        freshness_score INTEGER NOT NULL DEFAULT 0,
+        relevance_score INTEGER NOT NULL DEFAULT 0,
+        is_direct INTEGER NOT NULL DEFAULT 0,
+        is_independent INTEGER NOT NULL DEFAULT 0,
+        is_fresh INTEGER NOT NULL DEFAULT 1,
+        related_targets_json TEXT NOT NULL DEFAULT '[]',
+        contradiction_status TEXT NOT NULL DEFAULT 'none',
+        privacy_status TEXT NOT NULL DEFAULT 'clean',
+        requires_human_review INTEGER NOT NULL DEFAULT 1,
+        extracted_by TEXT NOT NULL DEFAULT 'ai',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sd_evidence_case ON smart_dossier_evidence (case_id, field_key);
+
+      CREATE TABLE IF NOT EXISTS smart_dossier_qa_sessions (
+        session_id TEXT PRIMARY KEY,
+        user_phone TEXT NOT NULL DEFAULT '',
+        case_id TEXT NOT NULL DEFAULT '',
+        activity_card_id TEXT NOT NULL DEFAULT '',
+        questions_json TEXT NOT NULL DEFAULT '[]',
+        answers_json TEXT NOT NULL DEFAULT '[]',
+        max_questions INTEGER NOT NULL DEFAULT 4,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sd_qa_user ON smart_dossier_qa_sessions (user_phone, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS smart_environment_challenges (
+        id TEXT PRIMARY KEY,
+        user_phone TEXT NOT NULL,
+        normalized_url TEXT NOT NULL,
+        platform TEXT NOT NULL DEFAULT 'other',
+        provider_type TEXT NOT NULL,
+        code TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'issued',
+        observed_evidence TEXT NOT NULL DEFAULT '',
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT,
+        created_at TEXT NOT NULL,
+        verified_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_sd_env_chal ON smart_environment_challenges (user_phone, normalized_url, code);
     `);
+
+    this.ensureCasesExtendedColumns();
+  }
+
+  private ensureCasesExtendedColumns(): void {
+    const existingCols = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(smart_skill_cases)').all() as Array<{
+          name?: string;
+        }>
+      ).map((r) => String(r.name || ''))
+    );
+    const additions: Array<[string, string]> = [
+      ['case_status', "TEXT NOT NULL DEFAULT 'ai_pre_reviewed'"],
+      ['queue_priority', "TEXT NOT NULL DEFAULT 'complete_no_conflict'"],
+      ['field_assessments_json', "TEXT NOT NULL DEFAULT '[]'"],
+      ['score_breakdown_json', 'TEXT'],
+      ['human_review_json', 'TEXT'],
+      ['policy_version', 'INTEGER NOT NULL DEFAULT 1'],
+      ['prompt_version', 'INTEGER NOT NULL DEFAULT 1'],
+      ['anti_fraud_flags_json', "TEXT NOT NULL DEFAULT '[]'"],
+      ['specialist_summary', "TEXT NOT NULL DEFAULT ''"],
+    ];
+    for (const [col, def] of additions) {
+      if (!existingCols.has(col)) {
+        this.db.exec(`ALTER TABLE smart_skill_cases ADD COLUMN ${col} ${def}`);
+      }
+    }
   }
 
   private ensureSeeded(): void {
@@ -552,12 +712,28 @@ export class SmartDossierRepository {
       }
     }
 
+    const prevPlaybook = current.clarificationPlaybook;
+    const nextPlaybook = patch.clarificationPlaybook
+      ? { ...prevPlaybook, ...patch.clarificationPlaybook }
+      : prevPlaybook;
+    const promptsChanged =
+      prevPlaybook?.systemPromptPass1 !== nextPlaybook?.systemPromptPass1 ||
+      prevPlaybook?.systemPromptPass2 !== nextPlaybook?.systemPromptPass2 ||
+      prevPlaybook?.promptInitialAnalysis !== nextPlaybook?.promptInitialAnalysis ||
+      prevPlaybook?.promptDocumentAnalysis !== nextPlaybook?.promptDocumentAnalysis ||
+      prevPlaybook?.promptInteractiveQa !== nextPlaybook?.promptInteractiveQa ||
+      prevPlaybook?.promptSpecialistSummary !== nextPlaybook?.promptSpecialistSummary ||
+      prevPlaybook?.processPromptRules !== nextPlaybook?.processPromptRules;
+    const nextPromptVersion = Number(current.promptVersion || 1) + (promptsChanged ? 1 : 0);
+
     const saved: SmartDossierPolicyConfig = {
       ...current,
       ...patch,
       version: nextVersion,
+      promptVersion: nextPromptVersion,
       updatedAt: now,
       updatedBy,
+      changeReason: (changeReason || '').trim() || 'ویرایش سیاست پرونده هوشمند',
       baseWeights: nextBase,
       roleWeights: nextRoleWeights,
       skillWeightOverrides: nextOverrides,
@@ -572,7 +748,512 @@ export class SmartDossierRepository {
       )
       .run('main', JSON.stringify(saved), now);
 
+    // Save immutable policy version snapshot for rollback
+    this.db
+      .prepare(
+        `INSERT INTO smart_dossier_policy_versions (
+          id, version, prompt_version, payload_json, change_reason, changed_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        `pv_${nextVersion}_${Date.now()}`,
+        nextVersion,
+        nextPromptVersion,
+        JSON.stringify(saved),
+        saved.changeReason || '',
+        updatedBy,
+        now
+      );
+
+    this.appendAuditLog({
+      eventType: 'policy_updated',
+      actorId: updatedBy,
+      actorRole: 'admin',
+      caseId: '',
+      policyVersion: nextVersion,
+      promptVersion: nextPromptVersion,
+      summary: `ذخیره نسخه ${nextVersion} سیاست پرونده هوشمند (پرامپت نسخه ${nextPromptVersion}): ${saved.changeReason}`,
+      payload: { promptsChanged, changeReason: saved.changeReason },
+    });
+
     return saved;
+  }
+
+  public listPolicyVersions(limit = 30): SmartDossierPolicyVersionSnapshot[] {
+    const rows = this.db
+      .prepare('SELECT * FROM smart_dossier_policy_versions ORDER BY version DESC, created_at DESC LIMIT ?')
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id || ''),
+      version: Number(r.version || 1),
+      promptVersion: Number(r.prompt_version || 1),
+      changeReason: String(r.change_reason || ''),
+      changedBy: String(r.changed_by || ''),
+      createdAt: String(r.created_at || ''),
+      snapshot: JSON.parse(String(r.payload_json || '{}')) as SmartDossierPolicyConfig,
+    }));
+  }
+
+  public rollbackPolicyToVersion(
+    targetVersion: number,
+    actor: string,
+    reason?: string
+  ): SmartDossierPolicyConfig {
+    const row = this.db
+      .prepare('SELECT * FROM smart_dossier_policy_versions WHERE version = ? ORDER BY created_at DESC LIMIT 1')
+      .get(targetVersion) as Record<string, unknown> | undefined;
+    if (!row?.payload_json) {
+      throw new Error(`نسخه ${targetVersion} در تاریخچه سیاست‌ها یافت نشد.`);
+    }
+    const targetSnap = JSON.parse(String(row.payload_json)) as SmartDossierPolicyConfig;
+    const current = this.getPolicy();
+    const now = new Date().toISOString();
+    const nextVersion = Number(current.version || 1) + 1;
+    const restoredPromptVersion = Number(targetSnap.promptVersion || 1);
+
+    const restored: SmartDossierPolicyConfig = {
+      ...targetSnap,
+      version: nextVersion,
+      promptVersion: restoredPromptVersion,
+      updatedAt: now,
+      updatedBy: actor,
+      changeReason: (reason || '').trim() || `بازگشت (Rollback) به نسخه ${targetVersion}`,
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO smart_dossier_policy (policy_key, payload_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(policy_key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`
+      )
+      .run('main', JSON.stringify(restored), now);
+
+    this.db
+      .prepare(
+        `INSERT INTO smart_dossier_policy_versions (
+          id, version, prompt_version, payload_json, change_reason, changed_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        `pv_${nextVersion}_${Date.now()}`,
+        nextVersion,
+        restoredPromptVersion,
+        JSON.stringify(restored),
+        restored.changeReason || '',
+        actor,
+        now
+      );
+
+    this.appendAuditLog({
+      eventType: 'policy_rollback',
+      actorId: actor,
+      actorRole: 'admin',
+      caseId: '',
+      policyVersion: nextVersion,
+      promptVersion: restoredPromptVersion,
+      summary: `بازگشت سیاست به نسخه ${targetVersion} (ثبت‌شده به‌عنوان نسخه ${nextVersion})`,
+      payload: { targetVersion, nextVersion, reason: restored.changeReason },
+    });
+
+    return restored;
+  }
+
+  public appendAuditLog(
+    input: Omit<SmartDossierAuditLogEntry, 'id' | 'createdAt'>
+  ): SmartDossierAuditLogEntry {
+    const id = `aud_${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO smart_dossier_audit_log (
+          id, event_type, actor_id, actor_role, case_id,
+          policy_version, prompt_version, summary, payload_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.eventType,
+        input.actorId,
+        input.actorRole,
+        input.caseId || '',
+        Number(input.policyVersion || 1),
+        Number(input.promptVersion || 1),
+        input.summary,
+        JSON.stringify(input.payload || {}),
+        now
+      );
+    return { ...input, id, createdAt: now };
+  }
+
+  public listAuditLogs(filters?: { caseId?: string; limit?: number }): SmartDossierAuditLogEntry[] {
+    const limit = Math.min(200, Math.max(1, Number(filters?.limit || 80)));
+    const rows = filters?.caseId
+      ? (this.db
+          .prepare('SELECT * FROM smart_dossier_audit_log WHERE case_id = ? ORDER BY created_at DESC LIMIT ?')
+          .all(filters.caseId, limit) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare('SELECT * FROM smart_dossier_audit_log ORDER BY created_at DESC LIMIT ?')
+          .all(limit) as Array<Record<string, unknown>>);
+    return rows.map((r) => ({
+      id: String(r.id || ''),
+      eventType: String(r.event_type) as SmartDossierAuditLogEntry['eventType'],
+      actorId: String(r.actor_id || ''),
+      actorRole: String(r.actor_role || 'system') as SmartDossierAuditLogEntry['actorRole'],
+      caseId: String(r.case_id || ''),
+      policyVersion: Number(r.policy_version || 1),
+      promptVersion: Number(r.prompt_version || 1),
+      summary: String(r.summary || ''),
+      payload: JSON.parse(String(r.payload_json || '{}')) as Record<string, unknown>,
+      createdAt: String(r.created_at || ''),
+    }));
+  }
+
+  public saveEvidenceRecords(
+    caseId: string,
+    activityCardId: string,
+    records: EvidenceRecord[]
+  ): void {
+    const stmt = this.db.prepare(`
+      INSERT OR REPLACE INTO smart_dossier_evidence (
+        evidence_id, case_id, activity_card_id, field_key, claim, source_type,
+        source_reference, extracted_value, reliability_score, directness_score,
+        freshness_score, relevance_score, is_direct, is_independent, is_fresh,
+        related_targets_json, contradiction_status, privacy_status,
+        requires_human_review, extracted_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const e of records) {
+      stmt.run(
+        e.evidenceId,
+        caseId,
+        activityCardId,
+        e.fieldKey,
+        e.claim,
+        e.sourceType,
+        e.sourceReference,
+        e.extractedValue,
+        e.reliabilityScore,
+        e.directnessScore,
+        e.freshnessScore,
+        e.relevanceScore,
+        e.isDirect ? 1 : 0,
+        e.isIndependent ? 1 : 0,
+        e.isFresh ? 1 : 0,
+        JSON.stringify(e.relatedTargets || []),
+        e.contradictionStatus,
+        e.privacyStatus,
+        e.requiresHumanReview ? 1 : 0,
+        e.extractedBy,
+        e.createdAt
+      );
+    }
+  }
+
+  public listEvidenceForCase(caseId: string): EvidenceRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM smart_dossier_evidence WHERE case_id = ? ORDER BY created_at DESC')
+      .all(caseId) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      evidenceId: String(r.evidence_id),
+      fieldKey: String(r.field_key) as EvidenceRecord['fieldKey'],
+      claim: String(r.claim),
+      sourceType: String(r.source_type) as EvidenceRecord['sourceType'],
+      sourceReference: String(r.source_reference || ''),
+      extractedValue: String(r.extracted_value || ''),
+      reliabilityScore: Number(r.reliability_score || 0),
+      directnessScore: Number(r.directness_score || 0),
+      freshnessScore: Number(r.freshness_score || 0),
+      relevanceScore: Number(r.relevance_score || 0),
+      isDirect: Number(r.is_direct || 0) === 1,
+      isIndependent: Number(r.is_independent || 0) === 1,
+      isFresh: Number(r.is_fresh || 1) === 1,
+      relatedTargets: JSON.parse(String(r.related_targets_json || '[]')) as string[],
+      contradictionStatus: String(r.contradiction_status || 'none') as EvidenceRecord['contradictionStatus'],
+      privacyStatus: String(r.privacy_status || 'clean') as EvidenceRecord['privacyStatus'],
+      requiresHumanReview: Number(r.requires_human_review || 1) === 1,
+      extractedBy: String(r.extracted_by || 'ai') as EvidenceRecord['extractedBy'],
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  // Server-side QA Session Management (prevents forged Pass-2 answers or cross-case replay)
+  public createQaSession(params: {
+    userPhone: string;
+    caseId?: string;
+    activityCardId?: string;
+    questions: StoredQaQuestionRecord[];
+    maxQuestions?: number;
+  }): StoredQaSession {
+    const sessionId = `qas_${crypto.randomUUID().slice(0, 14)}`;
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 2 * 60 * 60 * 1000).toISOString();
+    const createdAt = now.toISOString();
+    const maxQuestions = params.maxQuestions ?? 4;
+
+    this.db
+      .prepare(
+        `INSERT INTO smart_dossier_qa_sessions (
+          session_id, user_phone, case_id, activity_card_id,
+          questions_json, answers_json, max_questions, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)`
+      )
+      .run(
+        sessionId,
+        params.userPhone,
+        params.caseId || '',
+        params.activityCardId || '',
+        JSON.stringify(params.questions),
+        maxQuestions,
+        createdAt,
+        expiresAt
+      );
+
+    return {
+      sessionId,
+      userPhone: params.userPhone,
+      caseId: params.caseId || '',
+      activityCardId: params.activityCardId || '',
+      questions: params.questions,
+      maxQuestions,
+      createdAt,
+      expiresAt,
+    };
+  }
+
+  public getQaSession(sessionId: string): StoredQaSession | null {
+    const row = this.db
+      .prepare('SELECT * FROM smart_dossier_qa_sessions WHERE session_id = ?')
+      .get(sessionId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      sessionId: String(row.session_id),
+      userPhone: String(row.user_phone || ''),
+      caseId: String(row.case_id || ''),
+      activityCardId: String(row.activity_card_id || ''),
+      questions: JSON.parse(String(row.questions_json || '[]')) as StoredQaQuestionRecord[],
+      maxQuestions: Number(row.max_questions || 4),
+      createdAt: String(row.created_at),
+      expiresAt: String(row.expires_at),
+    };
+  }
+
+  public validateQaAnswers(
+    sessionId: string,
+    userPhone: string,
+    answers: Array<{
+      questionId: string;
+      selectedOptionId?: string;
+      selectedLabel?: string;
+      itemName?: string;
+      claimAction?: string;
+    }>
+  ): { ok: true; session: StoredQaSession } | { ok: false; error: string } {
+    const session = this.getQaSession(sessionId);
+    if (!session) {
+      return { ok: false, error: 'نشست پرسش و پاسخ معتبر نیست یا منقضی شده است.' };
+    }
+    if (session.userPhone && userPhone && session.userPhone !== userPhone) {
+      return { ok: false, error: 'این پرسش متعلق به پرونده کاربری شما نیست.' };
+    }
+    if (Date.now() > new Date(session.expiresAt).getTime()) {
+      return { ok: false, error: 'مهلت پاسخ‌گویی به این پرسش‌ها به پایان رسیده است.' };
+    }
+
+    const catalog = this.listCatalog();
+    const validRoleSet = new Set(catalog.map((c) => normalizeRoleNameCanonical(c.role)));
+    const validSkillNameSet = new Set(
+      catalog.flatMap((c) => [
+        c.id.toLowerCase(),
+        c.officialTitle.trim().toLowerCase(),
+        c.userLabel.trim().toLowerCase(),
+        c.tendency.trim().toLowerCase(),
+        c.specialty.trim().toLowerCase(),
+      ])
+    );
+
+    for (const ans of answers) {
+      const q = session.questions.find((item) => item.id === ans.questionId);
+      if (!q) {
+        return { ok: false, error: `شناسه سؤال «${ans.questionId}» در این پرونده صادر نشده است.` };
+      }
+
+      if (q.options.length > 0 && (ans.selectedOptionId || ans.selectedLabel)) {
+        const matchedOpt = q.options.find(
+          (o) =>
+            (ans.selectedOptionId && o.id === ans.selectedOptionId) ||
+            (ans.selectedLabel && o.label.trim() === ans.selectedLabel.trim())
+        );
+        if (!matchedOpt) {
+          return { ok: false, error: 'گزینه انتخاب‌شده متعلق به این سؤال نیست.' };
+        }
+        if (ans.claimAction && matchedOpt.claimAction && ans.claimAction !== matchedOpt.claimAction) {
+          return { ok: false, error: 'عملیات ادعا (claimAction) با گزینه انتخاب‌شده تطابق ندارد.' };
+        }
+      }
+
+      if (ans.itemName && ans.itemName.trim()) {
+        const normRole = normalizeRoleNameCanonical(ans.itemName);
+        const lower = ans.itemName.trim().toLowerCase();
+        const inCatalog = validRoleSet.has(normRole) || validSkillNameSet.has(lower);
+        if (!inCatalog) {
+          return {
+            ok: false,
+            error: `عنوان «${ans.itemName}» در کاتالوگ رسمی ۳۰۱ نقش و مهارت وجود ندارد.`,
+          };
+        }
+      }
+    }
+
+    const policy = this.getPolicy();
+    this.db
+      .prepare('UPDATE smart_dossier_qa_sessions SET answers_json = ? WHERE session_id = ?')
+      .run(JSON.stringify(answers), sessionId);
+
+    this.appendAuditLog({
+      eventType: 'user_qa_answer',
+      actorId: userPhone || 'user',
+      actorRole: 'user',
+      caseId: session.caseId,
+      policyVersion: policy.version,
+      promptVersion: policy.promptVersion || 1,
+      summary: `ثبت ${answers.length} پاسخ کاربر در نشست پرسش و پاسخ ${sessionId}`,
+      payload: { sessionId, answerCount: answers.length },
+    });
+
+    return { ok: true, session };
+  }
+
+  // Server-side Ownership Verification Challenges
+  public issueOwnershipChallenge(params: {
+    userPhone: string;
+    normalizedUrl: string;
+    platform: string;
+    providerType: OwnershipVerificationProviderType;
+  }): StoredOwnershipChallenge {
+    const id = `och_${crypto.randomUUID().slice(0, 12)}`;
+    const code = `ESH-${crypto.randomInt(100000, 999999)}`;
+    const now = new Date();
+    const createdAt = now.toISOString();
+    const expiresAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO smart_environment_challenges (
+          id, user_phone, normalized_url, platform, provider_type, code,
+          status, observed_evidence, expires_at, consumed_at, created_at, verified_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'issued', '', ?, NULL, ?, NULL)`
+      )
+      .run(
+        id,
+        params.userPhone,
+        params.normalizedUrl,
+        params.platform,
+        params.providerType,
+        code,
+        expiresAt,
+        createdAt
+      );
+
+    const policy = this.getPolicy();
+    this.appendAuditLog({
+      eventType: 'ownership_challenge_issued',
+      actorId: params.userPhone,
+      actorRole: 'user',
+      caseId: '',
+      policyVersion: policy.version,
+      promptVersion: policy.promptVersion || 1,
+      summary: `صدور کد احراز مالکیت برای ${params.normalizedUrl} (${params.providerType})`,
+      payload: { challengeId: id, url: params.normalizedUrl, providerType: params.providerType, expiresAt },
+    });
+
+    return {
+      id,
+      userPhone: params.userPhone,
+      normalizedUrl: params.normalizedUrl,
+      platform: params.platform,
+      providerType: params.providerType,
+      code,
+      status: 'issued',
+      observedEvidence: '',
+      expiresAt,
+      consumedAt: null,
+      createdAt,
+      verifiedAt: null,
+    };
+  }
+
+  public findValidOwnershipChallenge(params: {
+    userPhone: string;
+    normalizedUrl: string;
+    code: string;
+  }): StoredOwnershipChallenge | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM smart_environment_challenges
+         WHERE user_phone = ? AND normalized_url = ? AND code = ?
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(params.userPhone, params.normalizedUrl, params.code) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      userPhone: String(row.user_phone),
+      normalizedUrl: String(row.normalized_url),
+      platform: String(row.platform),
+      providerType: String(row.provider_type) as OwnershipVerificationProviderType,
+      code: String(row.code),
+      status: String(row.status) as StoredOwnershipChallenge['status'],
+      observedEvidence: String(row.observed_evidence || ''),
+      expiresAt: String(row.expires_at),
+      consumedAt: row.consumed_at ? String(row.consumed_at) : null,
+      createdAt: String(row.created_at),
+      verifiedAt: row.verified_at ? String(row.verified_at) : null,
+    };
+  }
+
+  public recordOwnershipChallengeResult(params: {
+    challengeId: string;
+    userPhone: string;
+    status: StoredOwnershipChallenge['status'];
+    observedEvidence: string;
+    verified: boolean;
+  }): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE smart_environment_challenges
+         SET status = ?, observed_evidence = ?, consumed_at = CASE WHEN ? = 1 THEN ? ELSE consumed_at END,
+             verified_at = CASE WHEN ? = 1 THEN ? ELSE verified_at END
+         WHERE id = ?`
+      )
+      .run(
+        params.status,
+        params.observedEvidence,
+        params.verified ? 1 : 0,
+        now,
+        params.verified ? 1 : 0,
+        now,
+        params.challengeId
+      );
+
+    const policy = this.getPolicy();
+    this.appendAuditLog({
+      eventType: 'ownership_verification_checked',
+      actorId: params.userPhone,
+      actorRole: 'user',
+      caseId: '',
+      policyVersion: policy.version,
+      promptVersion: policy.promptVersion || 1,
+      summary: `بررسی احراز مالکیت (${params.status}): ${params.observedEvidence.slice(0, 120)}`,
+      payload: {
+        challengeId: params.challengeId,
+        verified: params.verified,
+        status: params.status,
+        observedEvidence: params.observedEvidence,
+      },
+    });
   }
 
   public resetPolicy(updatedBy: string): SmartDossierPolicyConfig {
@@ -631,6 +1312,15 @@ export class SmartDossierRepository {
       evaluatorName: String(row.evaluator_name || ''),
       evaluatorNote: String(row.evaluator_note || ''),
       evaluatedAt: row.evaluated_at ? String(row.evaluated_at) : null,
+      caseStatus: (row.case_status ? String(row.case_status) : 'ai_pre_reviewed') as DossierCaseStatus,
+      queuePriority: (row.queue_priority ? String(row.queue_priority) : 'complete_no_conflict') as SpecialistQueuePriority,
+      fieldAssessments: parseJson<FieldAssessmentRecord[]>(row.field_assessments_json, []),
+      scoreBreakdown: parseJson<DossierScoreBreakdown | null>(row.score_breakdown_json, null),
+      humanReview: parseJson<HumanReviewDecisionRecord | null>(row.human_review_json, null),
+      policyVersion: Number(row.policy_version || 1),
+      promptVersion: Number(row.prompt_version || 1),
+      antiFraudFlags: parseJson<string[]>(row.anti_fraud_flags_json, []),
+      specialistSummary: String(row.specialist_summary || ''),
       createdAt: String(row.created_at || ''),
       updatedAt: String(row.updated_at || ''),
     };
@@ -664,8 +1354,23 @@ export class SmartDossierRepository {
     userConfirmed?: boolean;
     userConfirmationNote?: string;
     isPeriodicRenewal?: boolean;
+    caseStatus?: DossierCaseStatus;
+    queuePriority?: SpecialistQueuePriority;
+    fieldAssessments?: FieldAssessmentRecord[];
+    evidenceRecords?: EvidenceRecord[];
+    scoreBreakdown?: DossierScoreBreakdown | null;
+    antiFraudFlags?: string[];
+    specialistSummary?: string;
   }): SmartSkillDossierCase {
     const policy = this.getPolicy();
+    const catalogEntry = this.getCatalogEntry(String(input.skillId || '').trim());
+    if (!catalogEntry) {
+      throw new Error(`شناسه مهارت «${input.skillId}» در کاتالوگ رسمی ۳۰۱ مهارت وجود ندارد.`);
+    }
+    if (input.caseStatus && HUMAN_ONLY_DOSSIER_STATUSES.has(input.caseStatus)) {
+      throw new Error('وضعیت نهایی پرونده (تأیید، رد یا ارجاع تخصصی) فقط توسط کارشناس انسانی قابل ثبت است.');
+    }
+
     const now = new Date().toISOString();
     const id = `CASE-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`;
     const userPhone = String(input.userPhone || '').trim();
@@ -673,9 +1378,22 @@ export class SmartDossierRepository {
     const canSkipInitial =
       isRenewal &&
       policy.skipInitialVerificationOnRenewal &&
-      this.hasPriorApprovedSkill(userPhone, input.skillId);
+      this.hasPriorApprovedSkill(userPhone, catalogEntry.id);
 
+    // AI NEVER approves a new case; only periodic renewal of a previously human-approved skill can skip initial verification
     const initialStatus: InitialVerificationStatus = canSkipInitial ? 'approved' : 'pending';
+    const safeCaseStatus: DossierCaseStatus =
+      input.caseStatus && !HUMAN_ONLY_DOSSIER_STATUSES.has(input.caseStatus)
+        ? input.caseStatus
+        : 'ready_for_human_review';
+
+    // Cap AI confidence strictly below 90 when no independent evidence is present
+    const hasIndepEvidence = (input.evidenceRecords || []).some(
+      (e) => e.isIndependent && e.reliabilityScore >= 60
+    );
+    const safeAiConfidence = hasIndepEvidence
+      ? Math.min(0.89, Math.max(0, Number(input.aiConfidence || 0)))
+      : Math.min(0.85, Math.max(0, Number(input.aiConfidence || 0)));
 
     this.db
       .prepare(`
@@ -685,12 +1403,16 @@ export class SmartDossierRepository {
           ai_confidence, ai_evidence_json, user_confirmed, user_confirmation_note,
           is_periodic_renewal, skipped_initial_verification,
           initial_verification_status, missing_documents_note, verifier_name, verified_at,
+          case_status, queue_priority, field_assessments_json, score_breakdown_json,
+          policy_version, prompt_version, anti_fraud_flags_json, specialist_summary,
           created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
           ?, ?,
+          ?, ?, ?, ?,
+          ?, ?, ?, ?,
           ?, ?, ?, ?,
           ?, ?
         )
@@ -701,13 +1423,13 @@ export class SmartDossierRepository {
         String(input.userId || ''),
         userPhone,
         String(input.userFullName || ''),
-        String(input.skillId || ''),
-        normalizeRoleNameCanonical(input.role),
-        String(input.domain || ''),
-        String(input.specialty || ''),
-        String(input.tendency || ''),
-        String(input.userLabel || input.tendency || input.specialty || ''),
-        Number(input.aiConfidence || 0),
+        catalogEntry.id,
+        normalizeRoleNameCanonical(catalogEntry.role),
+        String(input.domain || catalogEntry.domain || ''),
+        String(input.specialty || catalogEntry.specialty || ''),
+        String(input.tendency || catalogEntry.tendency || ''),
+        String(input.userLabel || catalogEntry.userLabel || ''),
+        safeAiConfidence,
         JSON.stringify(input.aiEvidence || []),
         input.userConfirmed ? 1 : 0,
         String(input.userConfirmationNote || ''),
@@ -717,11 +1439,195 @@ export class SmartDossierRepository {
         '',
         canSkipInitial ? 'سیستم (تمدید مهارت احرازشده)' : '',
         canSkipInitial ? now : null,
+        safeCaseStatus,
+        input.queuePriority || 'complete_no_conflict',
+        JSON.stringify(input.fieldAssessments || []),
+        input.scoreBreakdown ? JSON.stringify(input.scoreBreakdown) : null,
+        policy.version,
+        policy.promptVersion || 1,
+        JSON.stringify(input.antiFraudFlags || []),
+        String(input.specialistSummary || ''),
         now,
         now
       );
 
+    if (input.evidenceRecords && input.evidenceRecords.length > 0) {
+      this.saveEvidenceRecords(id, String(input.activityCardId || ''), input.evidenceRecords);
+    }
+
+    this.appendAuditLog({
+      eventType: 'case_created',
+      actorId: userPhone || input.userId || 'user',
+      actorRole: 'user',
+      caseId: id,
+      policyVersion: policy.version,
+      promptVersion: policy.promptVersion || 1,
+      summary: `ثبت پرونده پیش‌بررسی هوشمند برای مهارت ${catalogEntry.id} (${catalogEntry.userLabel}) در وضعیت ${safeCaseStatus}`,
+      payload: {
+        skillId: catalogEntry.id,
+        role: catalogEntry.role,
+        caseStatus: safeCaseStatus,
+        queuePriority: input.queuePriority || 'complete_no_conflict',
+      },
+    });
+
     return this.getCase(id)!;
+  }
+
+  public submitHumanReview(
+    caseId: string,
+    input: {
+      reviewerId: string;
+      reviewerName: string;
+      decision: HumanReviewDecisionRecord['decision'];
+      reviewedFields?: HumanReviewFieldDecision[];
+      reviewerNote: string;
+      scores?: SmartWeightedIndicatorScores;
+      correctedSkillId?: string;
+    }
+  ): SmartSkillDossierCase | null {
+    const existing = this.getCase(caseId);
+    if (!existing) return null;
+    const policy = this.getPolicy();
+    const now = new Date().toISOString();
+
+    const updatedFields: FieldAssessmentRecord[] = [...(existing.fieldAssessments || [])];
+    for (const fd of input.reviewedFields || []) {
+      const idx = updatedFields.findIndex((f) => f.fieldKey === fd.fieldKey);
+      const nextStatus: FieldAssessmentRecord['status'] =
+        fd.decision === 'verified'
+          ? 'verified_by_human'
+          : fd.decision === 'rejected'
+          ? 'rejected_by_human'
+          : fd.decision === 'needs_document'
+          ? 'needs_document'
+          : fd.decision === 'needs_revision'
+          ? 'needs_clarification'
+          : 'conflicting';
+      if (idx >= 0) {
+        updatedFields[idx] = {
+          ...updatedFields[idx],
+          status: nextStatus,
+          origin: 'human',
+          humanDecision: fd.decision,
+          humanNote: fd.note || '',
+        };
+      }
+    }
+
+    const mappedInitialStatus: InitialVerificationStatus =
+      input.decision === 'approved' || input.decision === 'approved_with_conditions'
+        ? 'approved'
+        : input.decision === 'rejected'
+        ? 'rejected'
+        : input.decision === 'referred_for_specialist_review'
+        ? 'referred'
+        : 'needs_revision';
+
+    let finalScore = existing.finalScore;
+    let levelLabel = existing.levelLabel;
+    let grade = existing.grade;
+    let weightsUsed = existing.weightsUsed;
+    let indicatorScores = existing.indicatorScores;
+
+    if (input.scores) {
+      const { weights, source } = resolveEffectiveWeights(policy, existing.role, existing.skillId);
+      const evalRes = calculateWeightedDossierScore(
+        input.scores,
+        weights,
+        policy.levelThresholds,
+        source
+      );
+      finalScore = evalRes.finalScore;
+      levelLabel = evalRes.levelLabel;
+      grade = evalRes.grade;
+      weightsUsed = evalRes.weightsUsed;
+      indicatorScores = input.scores;
+    }
+
+    const nextScoreBreakdown: DossierScoreBreakdown = {
+      aiConfidence: existing.scoreBreakdown?.aiConfidence ?? Math.round((existing.aiConfidence || 0) * 100),
+      evidenceScore: existing.scoreBreakdown?.evidenceScore ?? 0,
+      completenessScore: existing.scoreBreakdown?.completenessScore ?? 0,
+      ownershipScore: existing.scoreBreakdown?.ownershipScore ?? 0,
+      consistencyScore: existing.scoreBreakdown?.consistencyScore ?? 100,
+      humanReviewScore: finalScore,
+      finalScore,
+    };
+
+    const evidenceRefs = this.listEvidenceForCase(caseId).map((e) => e.evidenceId);
+    const humanReview: HumanReviewDecisionRecord = {
+      reviewerId: input.reviewerId,
+      reviewerName: input.reviewerName,
+      reviewedAt: now,
+      decision: input.decision,
+      reviewedFields: input.reviewedFields || [],
+      reviewerNote: input.reviewerNote.trim(),
+      evidenceReferences: evidenceRefs,
+      policyVersion: policy.version,
+      promptVersion: policy.promptVersion || 1,
+      scoreSnapshot: nextScoreBreakdown,
+    };
+
+    this.db
+      .prepare(`
+        UPDATE smart_skill_cases SET
+          case_status = ?,
+          initial_verification_status = ?,
+          verifier_name = ?,
+          verified_at = ?,
+          field_assessments_json = ?,
+          score_breakdown_json = ?,
+          human_review_json = ?,
+          indicator_scores_json = ?,
+          weights_used_json = ?,
+          final_score = ?,
+          level_label = ?,
+          grade = ?,
+          evaluator_name = ?,
+          evaluator_note = ?,
+          evaluated_at = CASE WHEN ? IS NOT NULL THEN ? ELSE evaluated_at END,
+          updated_at = ?
+        WHERE id = ?
+      `)
+      .run(
+        input.decision,
+        mappedInitialStatus,
+        input.reviewerName,
+        now,
+        JSON.stringify(updatedFields),
+        JSON.stringify(nextScoreBreakdown),
+        JSON.stringify(humanReview),
+        indicatorScores ? JSON.stringify(indicatorScores) : null,
+        weightsUsed ? JSON.stringify(weightsUsed) : null,
+        finalScore,
+        levelLabel,
+        grade,
+        input.scores ? input.reviewerName : existing.evaluatorName,
+        input.reviewerNote.trim(),
+        input.scores ? now : null,
+        now,
+        now,
+        caseId
+      );
+
+    this.appendAuditLog({
+      eventType: 'human_review_decision',
+      actorId: input.reviewerId,
+      actorRole: 'specialist',
+      caseId,
+      policyVersion: policy.version,
+      promptVersion: policy.promptVersion || 1,
+      summary: `تصمیم کارشناس «${input.reviewerName}» برای پرونده ${caseId}: ${input.decision}`,
+      payload: {
+        decision: input.decision,
+        reviewedFieldsCount: (input.reviewedFields || []).length,
+        finalScore,
+        reviewerNote: input.reviewerNote.trim(),
+      },
+    });
+
+    return this.getCase(caseId);
   }
 
   public getCase(id: string): SmartSkillDossierCase | null {

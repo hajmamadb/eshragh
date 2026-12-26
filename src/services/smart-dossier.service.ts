@@ -2,9 +2,13 @@ import type {
   AiClassificationFeedbackRecord,
   AiSmartSkillOutput,
   GeneralEvidenceRule,
+  HumanReviewDecisionRecord,
+  HumanReviewFieldDecision,
   InitialVerificationStatus,
   RoleReportTemplate,
+  SmartDossierAuditLogEntry,
   SmartDossierPolicyConfig,
+  SmartDossierPolicyVersionSnapshot,
   SmartSkillCatalogEntry,
   SmartSkillDossierCase,
   SmartWeightedIndicatorScores,
@@ -32,6 +36,73 @@ export const smartDossierService = {
       '/api/smart-dossier/policy'
     );
     return res.policy;
+  },
+
+  async getAdminPolicy(): Promise<{
+    policy: SmartDossierPolicyConfig;
+    versions: SmartDossierPolicyVersionSnapshot[];
+  }> {
+    const res = await apiJson<{
+      ok: boolean;
+      policy: SmartDossierPolicyConfig;
+      versions: SmartDossierPolicyVersionSnapshot[];
+    }>('/api/smart-dossier/policy/admin');
+    return { policy: res.policy, versions: res.versions || [] };
+  },
+
+  async listPolicyVersions(): Promise<SmartDossierPolicyVersionSnapshot[]> {
+    const res = await apiJson<{ ok: boolean; versions: SmartDossierPolicyVersionSnapshot[] }>(
+      '/api/smart-dossier/policy/versions'
+    );
+    return res.versions || [];
+  },
+
+  async rollbackPolicy(
+    targetVersion: number,
+    updatedBy: string,
+    reason?: string
+  ): Promise<{
+    policy: SmartDossierPolicyConfig;
+    versions: SmartDossierPolicyVersionSnapshot[];
+  }> {
+    const res = await apiJson<{
+      ok: boolean;
+      policy: SmartDossierPolicyConfig;
+      versions: SmartDossierPolicyVersionSnapshot[];
+    }>('/api/smart-dossier/policy/rollback', {
+      method: 'POST',
+      body: JSON.stringify({ targetVersion, updatedBy, reason }),
+    });
+    return { policy: res.policy, versions: res.versions || [] };
+  },
+
+  async listAuditLogs(caseId?: string): Promise<SmartDossierAuditLogEntry[]> {
+    const qs = caseId ? `?caseId=${encodeURIComponent(caseId)}` : '';
+    const res = await apiJson<{ ok: boolean; items: SmartDossierAuditLogEntry[] }>(
+      `/api/smart-dossier/audit-log${qs}`
+    );
+    return res.items || [];
+  },
+
+  async submitHumanReview(
+    caseId: string,
+    input: {
+      reviewerId?: string;
+      reviewerName: string;
+      decision: HumanReviewDecisionRecord['decision'];
+      reviewedFields?: HumanReviewFieldDecision[];
+      reviewerNote: string;
+      scores?: SmartWeightedIndicatorScores;
+    }
+  ): Promise<SmartSkillDossierCase> {
+    const res = await apiJson<{ ok: boolean; item: SmartSkillDossierCase }>(
+      `/api/smart-dossier/cases/${encodeURIComponent(caseId)}/human-review`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }
+    );
+    return res.item;
   },
 
   async savePolicy(

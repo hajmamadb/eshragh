@@ -27,7 +27,9 @@ import type {
   CertaintyQuestionRule,
   CertaintyRuleScopeType,
   SmartClarificationPlaybook,
+  SmartDossierAuditLogEntry,
   SmartDossierPolicyConfig,
+  SmartDossierPolicyVersionSnapshot,
   SmartSkillCatalogEntry,
   WeightedCriteriaWeights,
 } from '../../types/smart-dossier';
@@ -71,6 +73,9 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
   const [policy, setPolicy] = useState<SmartDossierPolicyConfig>(DEFAULT_SMART_DOSSIER_POLICY);
   const [catalog, setCatalog] = useState<SmartSkillCatalogEntry[]>([]);
   const [feedback, setFeedback] = useState<AiClassificationFeedbackRecord[]>([]);
+  const [policyVersions, setPolicyVersions] = useState<SmartDossierPolicyVersionSnapshot[]>([]);
+  const [auditLogs, setAuditLogs] = useState<SmartDossierAuditLogEntry[]>([]);
+  const [rollingBackVersion, setRollingBackVersion] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [changeReason, setChangeReason] = useState('');
@@ -163,14 +168,17 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [pol, cat, fb] = await Promise.all([
-        smartDossierService.getPolicy(),
+      const [adminPol, cat, fb, logs] = await Promise.all([
+        smartDossierService.getAdminPolicy(),
         smartDossierService.listCatalog(),
         smartDossierService.listAiFeedback(),
+        smartDossierService.listAuditLogs().catch(() => [] as SmartDossierAuditLogEntry[]),
       ]);
-      setPolicy(pol);
+      setPolicy(adminPol.policy);
+      setPolicyVersions(adminPol.versions || []);
       setCatalog(cat);
       setFeedback(fb);
+      setAuditLogs(logs);
     } catch (err) {
       onNotify(
         'error',
@@ -179,6 +187,34 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRollbackToVersion = async (targetVersion: number) => {
+    setRollingBackVersion(targetVersion);
+    try {
+      const res = await smartDossierService.rollbackPolicy(
+        targetVersion,
+        reviewerName || 'مدیر سامانه',
+        `بازگشت دستی مدیر به نسخه ${targetVersion}`
+      );
+      setPolicy(res.policy);
+      setPolicyVersions(res.versions || []);
+      const logs = await smartDossierService.listAuditLogs().catch(() => []);
+      setAuditLogs(logs);
+      onNotify(
+        'success',
+        `بازگشت به نسخه ${targetVersion} انجام شد`,
+        `نسخه جدید سیاست: ${res.policy.version} (پرامپت نسخه ${res.policy.promptVersion || 1})`
+      );
+    } catch (err) {
+      onNotify(
+        'error',
+        'بازگشت نسخه ناموفق بود',
+        err instanceof Error ? err.message : ''
+      );
+    } finally {
+      setRollingBackVersion(null);
     }
   };
 
@@ -1555,34 +1591,114 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
         </div>
       )}
 
-      {/* SUBTAB 4: AI CLASSIFICATION FEEDBACK */}
+      {/* SUBTAB 4: AI CLASSIFICATION FEEDBACK + POLICY VERSIONS / ROLLBACK + AUDIT LOG */}
       {subTab === 'feedback' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-          <h4 className="text-xs font-extrabold text-slate-900">
-            بازخوردهای اصلاح مسیر مهارت توسط کارشناسان (جهت آموزش و بهبود مدل هوش مصنوعی)
-          </h4>
-          {feedback.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-              هنوز اصلاحیه‌ای روی خروجی هوش مصنوعی ثبت نشده است. هر زمان کارشناس مسیر مهارت یک پرونده را اصلاح کند، اینجا ذخیره می‌شود.
+        <div className="space-y-4">
+          {/* Policy & Prompt Versions + Rollback */}
+          <div className="rounded-2xl border border-indigo-200 bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                <History className="h-4 w-4 text-indigo-600" />
+                <span>تاریخچه نسخه‌های سیاست و پرامپت (امکان Rollback ایمن)</span>
+              </h4>
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                نسخه فعلی: v{policy.version} · پرامپت: p{policy.promptVersion || 1}
+              </span>
             </div>
-          ) : (
-            <div className="space-y-2 text-xs">
-              {feedback.map((fb) => (
-                <div key={fb.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>پرونده: {fb.caseId} · کارشناس: {fb.expertName}</span>
-                    <span>{new Date(fb.createdAt).toLocaleDateString('fa-IR')}</span>
+            {policyVersions.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                هنوز نسخه ذخیره‌شده‌ای ثبت نشده است. با اولین ذخیره سیاست، اسنپ‌شات نسخه برای بازگشت ایجاد می‌شود.
+              </div>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {policyVersions.map((pv) => (
+                  <div
+                    key={pv.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-slate-800">
+                        نسخه {pv.version} (پرامپت نسخه {pv.promptVersion}) — {pv.changedBy}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {pv.changeReason || 'بدون توضیح'} ·{' '}
+                        {new Date(pv.createdAt).toLocaleString('fa-IR')}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={rollingBackVersion !== null}
+                      onClick={() => void handleRollbackToVersion(pv.version)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-300 bg-white px-3 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>
+                        {rollingBackVersion === pv.version ? 'در حال بازگشت...' : 'بازگشت به این نسخه'}
+                      </span>
+                    </button>
                   </div>
-                  <div className="text-slate-800">ورودی کاربر: «{fb.inputText}»</div>
-                  <div className="text-[11px]">
-                    <span className="text-rose-700">پیش‌بینی AI: {fb.aiPredictedSkillId} ({fb.aiPredictedPath})</span>
-                    {' ← '}
-                    <span className="text-emerald-700 font-bold">اصلاح کارشناس: {fb.expertCorrectedSkillId} ({fb.expertCorrectedPath})</span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Audit Log */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <h4 className="text-xs font-extrabold text-slate-900">
+              گزارش ممیزی (Audit Log) تصمیم‌های AI، پاسخ کاربران، مالکیت و کارشناسان
+            </h4>
+            {auditLogs.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                هنوز رویداد ممیزی ثبت نشده است.
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-64 overflow-y-auto text-[11px]">
+                {auditLogs.slice(0, 30).map((log) => (
+                  <div
+                    key={log.id}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="text-slate-800">
+                      <span className="font-bold text-indigo-700">[{log.eventType}]</span>{' '}
+                      {log.summary}
+                    </div>
+                    <div className="text-slate-500">
+                      {log.actorId} · v{log.policyVersion}/p{log.promptVersion} ·{' '}
+                      {new Date(log.createdAt).toLocaleString('fa-IR')}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <h4 className="text-xs font-extrabold text-slate-900">
+              بازخوردهای اصلاح مسیر مهارت توسط کارشناسان (جهت آموزش و بهبود مدل هوش مصنوعی)
+            </h4>
+            {feedback.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                هنوز اصلاحیه‌ای روی خروجی هوش مصنوعی ثبت نشده است. هر زمان کارشناس مسیر مهارت یک پرونده را اصلاح کند، اینجا ذخیره می‌شود.
+              </div>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {feedback.map((fb) => (
+                  <div key={fb.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>پرونده: {fb.caseId} · کارشناس: {fb.expertName}</span>
+                      <span>{new Date(fb.createdAt).toLocaleDateString('fa-IR')}</span>
+                    </div>
+                    <div className="text-slate-800">ورودی کاربر: «{fb.inputText}»</div>
+                    <div className="text-[11px]">
+                      <span className="text-rose-700">پیش‌بینی AI: {fb.aiPredictedSkillId} ({fb.aiPredictedPath})</span>
+                      {' ← '}
+                      <span className="text-emerald-700 font-bold">اصلاح کارشناس: {fb.expertCorrectedSkillId} ({fb.expertCorrectedPath})</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -12,7 +12,10 @@ import {
 } from 'lucide-react';
 import { D4StatusChip } from '../../components/ui/StatusBadge';
 import { toPersianDigits } from '../../lib/normalization';
-import { verifyEnvironmentBackend } from '../../services/activity.service';
+import {
+  issueEnvironmentChallengeBackend,
+  verifyEnvironmentBackend,
+} from '../../services/activity.service';
 import {
   ActivityEnvironmentItem,
   PlatformChannelType,
@@ -116,6 +119,7 @@ export const EnvironmentVerificationModal: React.FC<
   const [confirmedPlacement, setConfirmedPlacement] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
+  const [serverCode, setServerCode] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -127,13 +131,35 @@ export const EnvironmentVerificationModal: React.FC<
     setSuccessMsg(null);
   }, [activeEnvId, methodOptions]);
 
+  useEffect(() => {
+    if (!activeEnv) return;
+    let cancelled = false;
+    void issueEnvironmentChallengeBackend({
+      url: activeEnv.url,
+      platform: activeEnv.platform,
+      method: selectedMethod,
+    }).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        setServerCode(res.verificationCode);
+      } else {
+        setServerCode('');
+        setErrorMsg(res.message);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEnv?.url, activeEnv?.platform, selectedMethod]);
+
   if (!activeEnv) return null;
 
+  const effectiveCode = serverCode || activeEnv.verificationCode;
   const currentMethodObj =
     methodOptions.find((m) => m.id === selectedMethod) || methodOptions[0];
-  const snippet = currentMethodObj.getSnippet(activeEnv.verificationCode);
+  const snippet = currentMethodObj.getSnippet(effectiveCode);
   const instruction = currentMethodObj.getInstruction(
-    activeEnv.verificationCode,
+    effectiveCode,
     activeEnv.handleOrDomain
   );
 
@@ -164,7 +190,7 @@ export const EnvironmentVerificationModal: React.FC<
     const result = await verifyEnvironmentBackend({
       url: activeEnv.url,
       platform: activeEnv.platform,
-      verificationCode: activeEnv.verificationCode,
+      verificationCode: effectiveCode,
       method: selectedMethod,
     });
     setIsVerifying(false);

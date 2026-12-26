@@ -1110,6 +1110,7 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
       description: noteDescription.trim(),
       attachments: buildAttachmentsPayload(),
       clarificationAnswers: answers,
+      qaSessionId: preview?.qaSessionId,
       provider: 'auto',
     });
     setIsAnalyzing(false);
@@ -2669,10 +2670,100 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
             </div>
           )}
 
+          {/* Per-field Evidence Status & Score Breakdown (AI Pre-Review vs Human Approval) */}
+          {preview.fieldAssessments && preview.fieldAssessments.length > 0 && (
+            <div className="rounded-[12px] border border-slate-200 bg-white p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-brand-primary">
+                  وضعیت شواهد فیلدهای کارت (پیش‌بررسی هوشمند — در انتظار بررسی کارشناس)
+                </span>
+                <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  تأیید نهایی صرفاً با کارشناس انسانی
+                </span>
+              </div>
+              {preview.scoreBreakdown && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <span className="text-slate-500 block">اطمینان AI</span>
+                    <strong className="text-brand-primary">{preview.scoreBreakdown.aiConfidence}٪</strong>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <span className="text-slate-500 block">امتیاز شواهد</span>
+                    <strong className="text-brand-primary">{preview.scoreBreakdown.evidenceScore}/100</strong>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <span className="text-slate-500 block">تکمیل فیلدها</span>
+                    <strong className="text-brand-primary">{preview.scoreBreakdown.completenessScore}٪</strong>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <span className="text-slate-500 block">مالکیت محیط</span>
+                    <strong className="text-brand-primary">{preview.scoreBreakdown.ownershipScore}٪</strong>
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto">
+                {preview.fieldAssessments
+                  .filter((f) => f.status !== 'not_applicable')
+                  .map((f) => {
+                    const statusLabel =
+                      f.status === 'verified_by_human'
+                        ? 'تأیید کارشناس'
+                        : f.status === 'rejected_by_human'
+                        ? 'رد کارشناس'
+                        : f.status === 'supported_by_evidence'
+                        ? 'دارای شواهد'
+                        : f.status === 'needs_document'
+                        ? 'نیازمند مدرک'
+                        : f.status === 'needs_clarification'
+                        ? 'نیازمند شفاف‌سازی'
+                        : f.status === 'conflicting'
+                        ? 'دارای تناقض'
+                        : f.status === 'user_declared'
+                        ? 'خوداظهاری کاربر'
+                        : 'پیشنهاد AI';
+                    const originLabel =
+                      f.origin === 'crawler'
+                        ? 'خزنده'
+                        : f.origin === 'file'
+                        ? 'فایل'
+                        : f.origin === 'human'
+                        ? 'کارشناس'
+                        : f.origin === 'user'
+                        ? 'کاربر'
+                        : 'AI';
+                    return (
+                      <div
+                        key={f.fieldKey}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-2.5 py-1.5 text-[10.5px]"
+                      >
+                        <span className="font-bold text-slate-700 truncate">{f.label}</span>
+                        <span className="shrink-0 flex items-center gap-1">
+                          <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[9.5px] text-slate-700">
+                            {originLabel}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold ${
+                              f.status === 'supported_by_evidence' || f.status === 'verified_by_human'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : f.status === 'needs_document' || f.status === 'conflicting'
+                                ? 'bg-amber-50 text-amber-800'
+                                : 'bg-indigo-50 text-indigo-700'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
           {/* Verification Next Steps Checklist */}
           <div className="rounded-[12px] border border-indigo-200 bg-indigo-50/50 p-3 space-y-1.5 text-xs">
             <div className="font-bold text-indigo-950">
-              گام بعدی پس از انتشار (مستندات لازم برای احراز قطعی در میزکار):
+              گام بعدی پس از ثبت (در انتظار بررسی کارشناس انسانی و تکمیل مستندات در میزکار):
             </div>
             <ul className="list-disc pr-4 space-y-1 text-[11px] text-slate-700 leading-5">
               {preview.environments && preview.environments.length > 0 && (
@@ -2705,7 +2796,7 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] bg-brand-gradient px-4 text-sm font-bold text-brand-surface"
             >
               <CheckCircle2 className="h-4 w-4" />
-              <span>تأیید و انتشار فعالیت</span>
+              <span>ثبت و ارسال برای بررسی کارشناس</span>
             </button>
 
             <button

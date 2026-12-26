@@ -1,7 +1,8 @@
 import { Router, Request, Response } from 'express';
-import { getSmartDossierRepository } from './database';
-import { requireAccess } from '../auth/access-matrix';
+import { getSmartDossierRepository, SmartDossierRepository } from './database';
+import { requireAccess, resolveCallerIdentity } from '../auth/access-matrix';
 import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
+import { createSlidingWindowRateLimiter } from '../http/rate-limit';
 import { sendError, sendInternalError } from '../http/response';
 import {
   readEnum,
@@ -16,27 +17,100 @@ import {
   searchSmartSkillCatalog,
 } from '../../src/lib/smart-dossier-engine';
 import { callActiveAiChatJson } from '../ai-models/client';
-import type {
-  InitialVerificationStatus,
-  SmartDossierPolicyConfig,
-  SmartSkillCatalogEntry,
-  SmartWeightedIndicatorScores,
+import {
+  maskSensitivePii,
+  sanitizePolicyForPublic,
+} from './pre-review-engine';
+import {
+  HUMAN_ONLY_DOSSIER_STATUSES,
+  type DossierCaseStatus,
+  type HumanReviewDecisionRecord,
+  type HumanReviewFieldDecision,
+  type InitialVerificationStatus,
+  type SmartDossierPolicyConfig,
+  type SmartSkillCatalogEntry,
+  type SmartSkillDossierCase,
+  type SmartWeightedIndicatorScores,
 } from '../../src/types/smart-dossier';
 
 export function createSmartDossierRouter(
-  db: EshraghCoreDatabase = getCoreDatabase()
+  db: EshraghCoreDatabase = getCoreDatabase(),
+  customRepo?: SmartDossierRepository,
+  options?: { aiRateLimitMax?: number; aiRateLimitWindowMs?: number }
 ): Router {
   const router = Router();
-  const repo = getSmartDossierRepository();
+  const repo = customRepo || getSmartDossierRepository();
   const requireUser = requireAccess('authenticated_user', () => db);
   const requireAdmin = requireAccess('admin', () => db);
+  const aiRateLimit = createSlidingWindowRateLimiter({
+    bucketName: 'smart-dossier-ai',
+    windowMs: options?.aiRateLimitWindowMs ?? 5 * 60 * 1000,
+    maxRequests: options?.aiRateLimitMax ?? 30,
+    messageFa: 'تعداد درخواست‌های تحلیل هوشمند پرونده بیش از حد مجاز است. لطفاً کمی صبر کنید.',
+  });
 
-  // GET /api/smart-dossier/policy
+  // GET /api/smart-dossier/policy — Public sanitized policy (NEVER leaks internal prompts)
   router.get('/policy', (_req: Request, res: Response) => {
     try {
-      res.json({ ok: true, policy: repo.getPolicy() });
+      res.json({ ok: true, policy: sanitizePolicyForPublic(repo.getPolicy()) });
     } catch (err) {
       sendInternalError(res, err, 'خطا در دریافت تنظیمات پرونده هوشمند', 'SMART_DOSSIER');
+    }
+  });
+
+  // GET /api/smart-dossier/policy/admin — Full policy including internal prompts (Admin only)
+  router.get('/policy/admin', requireAdmin, (_req: Request, res: Response) => {
+    try {
+      res.json({
+        ok: true,
+        policy: repo.getPolicy(),
+        versions: repo.listPolicyVersions(20),
+      });
+    } catch (err) {
+      sendInternalError(res, err, 'خطا در دریافت تنظیمات کامل مدیریت', 'SMART_DOSSIER');
+    }
+  });
+
+  // GET /api/smart-dossier/policy/versions — Admin only version history
+  router.get('/policy/versions', requireAdmin, (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, versions: repo.listPolicyVersions(50) });
+    } catch (err) {
+      sendInternalError(res, err, 'خطا در دریافت تاریخچه نسخه‌های سیاست', 'SMART_DOSSIER');
+    }
+  });
+
+  // POST /api/smart-dossier/policy/rollback — Admin only rollback to prior version
+  router.post('/policy/rollback', requireAdmin, (req: Request, res: Response) => {
+    try {
+      const body = requireJsonObject(req.body, 'بازگشت نسخه سیاست');
+      const targetVersion = Number(body.targetVersion);
+      if (!Number.isInteger(targetVersion) || targetVersion < 1) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'شماره نسخه مقصد برای بازگشت معتبر نیست.');
+        return;
+      }
+      const caller = resolveCallerIdentity(req, db);
+      const actor = readOptionalString(body, 'updatedBy') || caller.phone || 'مدیر سامانه';
+      const reason = readOptionalString(body, 'reason');
+      const restored = repo.rollbackPolicyToVersion(targetVersion, actor, reason);
+      res.json({ ok: true, policy: restored, versions: repo.listPolicyVersions(20) });
+    } catch (err) {
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'ROLLBACK_ERROR', err instanceof Error ? err.message : 'بازگشت به نسخه قبلی ناموفق بود.');
+    }
+  });
+
+  // GET /api/smart-dossier/audit-log — Admin only audit log
+  router.get('/audit-log', requireAdmin, (req: Request, res: Response) => {
+    try {
+      const caseId = req.query.caseId ? String(req.query.caseId) : undefined;
+      const limit = req.query.limit ? Number(req.query.limit) : 80;
+      res.json({ ok: true, items: repo.listAuditLogs({ caseId, limit }) });
+    } catch (err) {
+      sendInternalError(res, err, 'خطا در دریافت لاگ ممیزی پرونده هوشمند', 'SMART_DOSSIER');
     }
   });
 
@@ -148,14 +222,15 @@ export function createSmartDossierRouter(
   });
 
   // POST /api/smart-dossier/classify — Constrained 301-skill AI + weighted catalog classifier
-  router.post('/classify', async (req: Request, res: Response) => {
+  router.post('/classify', requireUser, aiRateLimit, async (req: Request, res: Response) => {
     try {
       const { text, useAi } = (req.body || {}) as { text?: string; useAi?: boolean };
-      const cleanText = String(text || '').trim();
-      if (!cleanText) {
+      const rawText = String(text || '').trim();
+      if (!rawText) {
         sendError(res, 400, 'VALIDATION_ERROR', 'متن شرح فعالیت الزامی است.');
         return;
       }
+      const { maskedText: cleanText } = maskSensitivePii(rawText);
 
       const policy = repo.getPolicy();
       const catalog = repo.listCatalog();
@@ -195,7 +270,7 @@ export function createSmartDossierRouter(
               const template = getRoleReportTemplate(policy, matched.role);
               const conf = Math.max(
                 0.1,
-                Math.min(0.99, Number(parsed.confidence ?? deterministic?.confidence ?? 0.78))
+                Math.min(0.89, Number(parsed.confidence ?? deterministic?.confidence ?? 0.78))
               );
               const needFollowUp =
                 conf < policy.aiMatching.minConfidence
@@ -273,6 +348,16 @@ export function createSmartDossierRouter(
       const body = requireJsonObject(req.body, 'پرونده هوشمند مهارت');
       const skillId = readRequiredString(body, 'skillId', { label: 'شناسه مهارت' });
       const role = readRequiredString(body, 'role', { label: 'نقش' });
+      const requestedCaseStatus = readOptionalString(body, 'caseStatus') as DossierCaseStatus | undefined;
+      if (requestedCaseStatus && HUMAN_ONLY_DOSSIER_STATUSES.has(requestedCaseStatus)) {
+        sendError(
+          res,
+          403,
+          'HUMAN_REVIEW_REQUIRED',
+          'تأیید نهایی، رد یا ارجاع تخصصی پرونده فقط توسط کارشناس انسانی مجاز است.'
+        );
+        return;
+      }
       const created = repo.createCase({
         activityCardId: readOptionalString(body, 'activityCardId'),
         userId: readOptionalString(body, 'userId'),
@@ -289,6 +374,13 @@ export function createSmartDossierRouter(
         userConfirmed: Boolean(body.userConfirmed),
         userConfirmationNote: readOptionalString(body, 'userConfirmationNote'),
         isPeriodicRenewal: Boolean(body.isPeriodicRenewal),
+        caseStatus: requestedCaseStatus,
+        queuePriority: readOptionalString(body, 'queuePriority') as SmartSkillDossierCase['queuePriority'],
+        fieldAssessments: Array.isArray(body.fieldAssessments) ? body.fieldAssessments : undefined,
+        evidenceRecords: Array.isArray(body.evidenceRecords) ? body.evidenceRecords : undefined,
+        scoreBreakdown: body.scoreBreakdown && typeof body.scoreBreakdown === 'object' ? (body.scoreBreakdown as SmartSkillDossierCase['scoreBreakdown']) : undefined,
+        antiFraudFlags: Array.isArray(body.antiFraudFlags) ? body.antiFraudFlags.map(String) : undefined,
+        specialistSummary: readOptionalString(body, 'specialistSummary'),
       });
       res.status(201).json({ ok: true, item: created });
     } catch (err) {
@@ -359,6 +451,65 @@ export function createSmartDossierRouter(
         return;
       }
       sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ثبت ارزیابی وزن‌دار پرونده');
+    }
+  });
+
+  // PATCH /api/smart-dossier/cases/:id/human-review — Specialist-only final decision & per-field review
+  router.patch('/cases/:id/human-review', requireAdmin, (req: Request, res: Response) => {
+    try {
+      const body = requireJsonObject(req.body, 'تصمیم کارشناس انسانی');
+      const decision = readEnum<HumanReviewDecisionRecord['decision']>(
+        body,
+        'decision',
+        [
+          'approved',
+          'approved_with_conditions',
+          'rejected',
+          'referred_for_specialist_review',
+          'needs_user_revision',
+          'needs_more_documents',
+        ] as const,
+        { required: true, label: 'تصمیم کارشناس' }
+      )!;
+      const caller = resolveCallerIdentity(req, db);
+      const reviewerId = readOptionalString(body, 'reviewerId') || caller.phone || 'specialist';
+      const reviewerName = readOptionalString(body, 'reviewerName') || 'کارشناس احراز';
+      const reviewerNote = readOptionalString(body, 'reviewerNote') || '';
+      const reviewedFields = Array.isArray(body.reviewedFields)
+        ? (body.reviewedFields as HumanReviewFieldDecision[])
+        : [];
+      const rawScores =
+        body.scores && typeof body.scores === 'object'
+          ? (body.scores as Record<string, unknown>)
+          : null;
+      const scores: SmartWeightedIndicatorScores | undefined = rawScores
+        ? {
+            content: Number(rawScores.content ?? 0),
+            medium: Number(rawScores.medium ?? 0),
+            quality: Number(rawScores.quality ?? 0),
+            impact: Number(rawScores.impact ?? 0),
+          }
+        : undefined;
+
+      const updated = repo.submitHumanReview(req.params.id, {
+        reviewerId,
+        reviewerName,
+        decision,
+        reviewedFields,
+        reviewerNote,
+        scores,
+      });
+      if (!updated) {
+        sendError(res, 404, 'NOT_FOUND', 'پرونده مورد نظر یافت نشد.');
+        return;
+      }
+      res.json({ ok: true, item: updated });
+    } catch (err) {
+      if (err instanceof ValidationError) {
+        sendError(res, 400, err.code, err.message, { details: err.details });
+        return;
+      }
+      sendError(res, 400, 'VALIDATION_ERROR', err instanceof Error ? err.message : 'خطا در ثبت تصمیم کارشناس');
     }
   });
 

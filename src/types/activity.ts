@@ -1,3 +1,11 @@
+import type {
+  DossierCaseStatus,
+  DossierScoreBreakdown,
+  EvidenceRecord,
+  FieldAssessmentRecord,
+  SpecialistQueuePriority,
+} from './smart-dossier';
+
 export type ActivityCategoryId =
   | 'media_content'
   | 'social_media_mgmt'
@@ -415,9 +423,17 @@ export interface LinkAnalysisPreview {
   }>;
   needsClarification?: boolean;
   ambiguitySummary?: string;
+  qaSessionId?: string;
   clarificationQuestions?: ClarificationQuestion[];
   aiConfidence: 'high' | 'medium' | 'low';
   aiConfidencePercent: number;
+  caseStatus?: DossierCaseStatus;
+  queuePriority?: SpecialistQueuePriority;
+  fieldAssessments?: FieldAssessmentRecord[];
+  evidenceRecords?: EvidenceRecord[];
+  scoreBreakdown?: DossierScoreBreakdown;
+  specialistSummary?: string;
+  requiresHumanApproval?: boolean;
   aiReasoning: string;
   urlContextUsed: boolean;
   model: string;

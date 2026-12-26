@@ -14,7 +14,19 @@ import {
   buildDeterministicRoleDiagnosis,
 } from '../ai-models/fallback-engine';
 import { getRoleSkillsRepository } from '../role-skills/database';
-import { getSmartDossierRepository } from '../smart-dossier/database';
+import { getSmartDossierRepository, SmartDossierRepository } from '../smart-dossier/database';
+import { requireAccess, resolveCallerIdentity } from '../auth/access-matrix';
+import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
+import { createSlidingWindowRateLimiter } from '../http/rate-limit';
+import {
+  buildPreReviewEvidenceAndFields,
+  constrainRolesAndSkillsToCatalog,
+  maskSensitivePii,
+} from '../smart-dossier/pre-review-engine';
+import {
+  getOwnershipVerificationProvider,
+  mapLegacyMethodToProvider,
+} from '../smart-dossier/ownership-providers';
 import {
   DEFAULT_CARD_PREVIEW_PARAMETERS,
   DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
@@ -1079,19 +1091,82 @@ function buildOptionalEvidenceQuestion(
 }
 
 
-export function createAiActivityRouter(): express.Router {
+export function createAiActivityRouter(
+  db: EshraghCoreDatabase = getCoreDatabase(),
+  customDossierRepo?: SmartDossierRepository,
+  options?: {
+    aiRateLimitMax?: number;
+    aiRateLimitWindowMs?: number;
+    crawlerRateLimitMax?: number;
+    crawlerRateLimitWindowMs?: number;
+  }
+): express.Router {
   const router = express.Router();
+  const dossierRepo = customDossierRepo || getSmartDossierRepository();
+  const requireUser = requireAccess('authenticated_user', () => db);
 
-  router.post('/activity/analyze-links', async (req, res) => {
+  const aiRateLimit = createSlidingWindowRateLimiter({
+    bucketName: 'ai-activity',
+    windowMs: options?.aiRateLimitWindowMs ?? 5 * 60 * 1000,
+    maxRequests: options?.aiRateLimitMax ?? 25,
+    messageFa: 'تعداد درخواست‌های تحلیل هوشمند شما بیش از حد مجاز است. لطفاً کمی بعد دوباره تلاش کنید.',
+    keyGenerator: (req) => {
+      const caller = resolveCallerIdentity(req, db);
+      return `ai:${caller.phone || req.ip || 'anon'}`;
+    },
+  });
+
+  const crawlerRateLimit = createSlidingWindowRateLimiter({
+    bucketName: 'crawler-verify',
+    windowMs: options?.crawlerRateLimitWindowMs ?? 5 * 60 * 1000,
+    maxRequests: options?.crawlerRateLimitMax ?? 30,
+    messageFa: 'تعداد درخواست‌های استعلام لینک یا احراز مالکیت بیش از حد مجاز است. لطفاً کمی صبر کنید.',
+    keyGenerator: (req) => {
+      const caller = resolveCallerIdentity(req, db);
+      return `crawler:${caller.phone || req.ip || 'anon'}`;
+    },
+  });
+
+  router.post('/activity/analyze-links', requireUser, aiRateLimit, async (req, res) => {
     try {
-      const { links, description, attachments, clarificationAnswers, provider, modelId } = req.body as {
+      const caller = resolveCallerIdentity(req, db);
+      const { links, description, attachments, clarificationAnswers, qaSessionId, provider, modelId } = req.body as {
         links?: unknown;
         description?: unknown;
         attachments?: unknown;
         clarificationAnswers?: unknown;
+        qaSessionId?: unknown;
         provider?: 'auto' | 'ismc_qwen38' | 'gemini' | 'gapgpt';
         modelId?: string;
       };
+
+      // Server-side validation of Pass-2 clarification answers against issued QA session & 301 catalog
+      if (Array.isArray(clarificationAnswers) && clarificationAnswers.length > 0) {
+        const sid = typeof qaSessionId === 'string' ? qaSessionId.trim() : '';
+        if (!sid) {
+          sendError(
+            res,
+            400,
+            'INVALID_QA_SESSION',
+            'شناسه نشست پرسش و پاسخ (qaSessionId) برای ارسال پاسخ‌های مرحله دوم الزامی است.'
+          );
+          return;
+        }
+        const normalizedAnswers = clarificationAnswers
+          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+          .map((a) => ({
+            questionId: String(a.questionId || '').trim(),
+            selectedOptionId: typeof a.selectedOptionId === 'string' ? a.selectedOptionId.trim() : undefined,
+            selectedLabel: typeof a.selectedLabel === 'string' ? a.selectedLabel.trim() : undefined,
+            itemName: typeof a.itemName === 'string' ? a.itemName.trim() : undefined,
+            claimAction: typeof a.claimAction === 'string' ? a.claimAction.trim() : undefined,
+          }));
+        const validation = dossierRepo.validateQaAnswers(sid, caller.phone || '', normalizedAnswers);
+        if (!validation.ok) {
+          sendError(res, 400, 'INVALID_QA_ANSWER', validation.error);
+          return;
+        }
+      }
 
       const requestedProvider = provider || 'auto';
       const preferredModelId = typeof modelId === 'string' && modelId.trim() ? modelId.trim() : undefined;
@@ -2575,6 +2650,160 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
       const rawEndDate =
         typeof parsed.endDate === 'string' ? parsed.endDate.trim().slice(0, 40) : '';
 
+      // Constrain roles & skills strictly to official 301 catalog
+      const officialCatalog = dossierRepo.listCatalog();
+      const constrained = constrainRolesAndSkillsToCatalog(
+        finalDetectedRoles,
+        finalGrantedSkills,
+        officialCatalog
+      );
+      const catalogSafeRoles =
+        constrained.validRoles.length > 0 ? constrained.validRoles : [finalPrimaryRole];
+      const catalogSafeSkills = constrained.validSkills.map((s) => s.userLabel || s.officialTitle);
+      const primaryCatalogSkill = constrained.validSkills[0];
+
+      // Build 28-field evidence & score breakdown (AI NEVER issues final approval or >=90% without independent evidence)
+      const preReview = buildPreReviewEvidenceAndFields({
+        title:
+          typeof parsed.title === 'string' && parsed.title.trim()
+            ? parsed.title.trim().slice(0, 100)
+            : fallbackTitle,
+        summary:
+          typeof parsed.summary === 'string' && parsed.summary.trim()
+            ? parsed.summary.trim().slice(0, 700)
+            : fallbackSummary,
+        userDescription: maskSensitivePii(String(description || '')).maskedText,
+        roles: catalogSafeRoles,
+        domain: primaryCatalogSkill?.domain || '',
+        specialty: primaryCatalogSkill?.specialty || detectedSpecialty,
+        tendency: primaryCatalogSkill?.tendency || detectedTendency,
+        skills: catalogSafeSkills,
+        contentTopics:
+          sanitizedTopics.length > 0
+            ? sanitizedTopics
+            : ['معارف دینی و فرهنگی', 'تبیین رسانه‌ای'],
+        activityCategory: (sanitizedCategories[0] as string) || 'media_content',
+        audience: (sanitizedAudiences[0] as string) || 'general_public',
+        geographicScope: demographicInsights?.geographyScope || 'iran',
+        participationType: (sanitizedParticipation[0] as string) || 'individual',
+        realOutputs: sanitizedOutputs,
+        startDate: rawStartDate,
+        endDateOrOngoing: rawEndDate || 'ادامه‌دار',
+        experienceDuration: sanitizedExp,
+        environments: environments.map((env) => ({
+          url: env.url,
+          platform: env.platform,
+          title: env.title,
+          membersCount: env.metrics?.membersCount,
+          avgViews: env.metrics?.avgViewsLast30Posts,
+          avgPostsLastWeek: env.metrics?.avgPostsLastWeek,
+          engagementRate: env.metrics?.engagementRate,
+          activityPulse: env.metrics?.activityPulse,
+          ownershipVerified: false,
+          crawled: crawlerMetricsMap.has(env.url),
+        })),
+        attachments: (Array.isArray(attachments) ? attachments : [])
+          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+          .map((a) => ({
+            id: typeof a.id === 'string' ? a.id : undefined,
+            name: String(a.name || 'پیوست'),
+            category: (['image', 'video', 'audio', 'document', 'other'].includes(String(a.category))
+              ? String(a.category)
+              : 'other') as 'image' | 'video' | 'audio' | 'document' | 'other',
+            mimeType: typeof a.mimeType === 'string' ? a.mimeType : undefined,
+            textExcerpt: typeof a.textExcerpt === 'string' ? a.textExcerpt : undefined,
+            hasOriginalityProof: false,
+          })),
+        rawAiConfidencePercent: finalConfidencePercent,
+      });
+
+      // Strictly cap verdicts & confidence when no independent evidence exists
+      const safeVerdicts = roleSkillVerdicts
+        .filter((v) => {
+          const check = constrainRolesAndSkillsToCatalog(
+            v.itemType === 'role' ? [v.name] : [],
+            v.itemType === 'skill' ? [v.name] : [],
+            officialCatalog
+          );
+          return v.itemType === 'role'
+            ? check.validRoles.length > 0
+            : check.validSkills.length > 0;
+        })
+        .map((v) => ({
+          ...v,
+          confidencePercent: preReview.hasIndependentEvidence
+            ? Math.min(89, v.confidencePercent)
+            : Math.min(85, v.confidencePercent),
+          status:
+            v.status === 'rejected_ai'
+              ? ('rejected_ai' as const)
+              : ('user_claimed_needs_docs' as const),
+        }));
+
+      const safeRequirements = initialRequirements.map((r) => ({
+        ...r,
+        aiDecision:
+          r.aiDecision === 'verified_ai'
+            ? ('requires_docs_dashboard' as const)
+            : r.aiDecision,
+        confidencePercent: Math.min(89, r.confidencePercent),
+      }));
+
+      const enrichedQuestions = needsClarification
+        ? sanitizedQuestions.map((q) => {
+            const enriched = enrichClarificationQuestionFromSmartDossier(q, finalPrimaryRole);
+            return {
+              ...enriched,
+              fieldKey: enriched.itemType === 'skill' ? 'skills' : enriched.itemType === 'role' ? 'roles' : 'summary',
+              evidenceGap: enriched.reason || 'نیازمند شفاف‌سازی یا مدرک مستقل',
+              expectedEvidenceType:
+                enriched.itemType === 'skill' ? 'media_samples' : 'document',
+            };
+          })
+        : [];
+
+      // Issue server-side QA session whenever questions are returned
+      let issuedQaSessionId: string | undefined;
+      if (enrichedQuestions.length > 0) {
+        const qaSess = dossierRepo.createQaSession({
+          userPhone: caller.phone || '',
+          questions: enrichedQuestions.map((q) => ({
+            id: q.id,
+            fieldKey: q.fieldKey,
+            evidenceGap: q.evidenceGap,
+            expectedEvidenceType: q.expectedEvidenceType,
+            itemType: q.itemType,
+            itemName: q.itemName,
+            options: (q.options || []).map((o) => ({
+              id: o.id,
+              label: o.label,
+              claimAction: o.claimAction,
+            })),
+          })),
+          maxQuestions: activePlaybook.maxQuestions || 4,
+        });
+        issuedQaSessionId = qaSess.sessionId;
+      }
+
+      const activePolicyMeta = dossierRepo.getPolicy();
+      dossierRepo.appendAuditLog({
+        eventType: 'ai_pre_review',
+        actorId: caller.phone || 'user',
+        actorRole: 'ai',
+        caseId: '',
+        policyVersion: activePolicyMeta.version,
+        promptVersion: activePolicyMeta.promptVersion || 1,
+        summary: `پیش‌بررسی هوشمند کارت فعالیت (${catalogSafeRoles.join('، ')}) — وضعیت: ${preReview.caseStatus}`,
+        payload: {
+          roles: catalogSafeRoles,
+          skills: catalogSafeSkills,
+          caseStatus: preReview.caseStatus,
+          queuePriority: preReview.queuePriority,
+          aiConfidence: preReview.scoreBreakdown.aiConfidence,
+          hasIndependentEvidence: preReview.hasIndependentEvidence,
+        },
+      });
+
       res.json({
         preview: {
           title:
@@ -2588,18 +2817,18 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
           roleHint:
             typeof parsed.roleHint === 'string' && parsed.roleHint.trim()
               ? parsed.roleHint.trim().slice(0, 90)
-              : `${finalPrimaryRole} · ${detectedSpecialty}`,
-          detectedRole: finalPrimaryRole,
-          detectedRoles: finalDetectedRoles,
-          detectedSpecialty,
-          detectedTendency,
-          detectedSkills: finalGrantedSkills,
+              : `${catalogSafeRoles[0] || finalPrimaryRole} · ${primaryCatalogSkill?.specialty || detectedSpecialty}`,
+          detectedRole: catalogSafeRoles[0] || finalPrimaryRole,
+          detectedRoles: catalogSafeRoles,
+          detectedSpecialty: primaryCatalogSkill?.specialty || detectedSpecialty,
+          detectedTendency: primaryCatalogSkill?.tendency || detectedTendency,
+          detectedSkills: catalogSafeSkills,
           contentTopics:
             sanitizedTopics.length > 0
               ? sanitizedTopics
               : ['معارف دینی و فرهنگی', 'تبیین رسانه‌ای'],
-          initialRequirements,
-          roleSkillVerdicts,
+          initialRequirements: safeRequirements,
+          roleSkillVerdicts: safeVerdicts,
           demographicInsights,
           categories:
             sanitizedCategories.length > 0 ? sanitizedCategories : ['media_content'],
@@ -2640,18 +2869,22 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
           environments,
           needsClarification,
           ambiguitySummary,
-          clarificationQuestions: needsClarification
-            ? sanitizedQuestions.map((q) =>
-                enrichClarificationQuestionFromSmartDossier(q, finalPrimaryRole)
-              )
-            : [],
-          aiConfidence: finalConfidenceBand,
-          aiConfidencePercent: finalConfidencePercent,
+          qaSessionId: issuedQaSessionId,
+          clarificationQuestions: enrichedQuestions,
+          aiConfidence: preReview.scoreBreakdown.aiConfidence >= 75 ? 'medium' : 'low',
+          aiConfidencePercent: preReview.scoreBreakdown.aiConfidence,
+          caseStatus: preReview.caseStatus,
+          queuePriority: preReview.queuePriority,
+          fieldAssessments: preReview.fieldAssessments,
+          evidenceRecords: preReview.evidenceRecords,
+          scoreBreakdown: preReview.scoreBreakdown,
+          specialistSummary: preReview.specialistSummary,
+          requiresHumanApproval: true,
           aiReasoning: (() => {
             const rawReason =
               typeof parsed.aiReasoning === 'string' && parsed.aiReasoning.trim()
                 ? parsed.aiReasoning.trim().slice(0, 420)
-                : 'این پیشنهاد بر اساس تحلیل همیار هوشمند از لینک‌ها، پیوست‌ها و توضیحات شما آماده شده است و قابل اصلاح و تکمیل است.';
+                : 'این پیشنهاد صرفاً پیش‌بررسی همیار هوشمند است و تأیید نهایی پس از بررسی مدارک توسط کارشناس انسانی انجام می‌شود.';
             if (activePlaybook.requireExplicitOwnershipDisclaimer === false) {
               return rawReason;
             }
@@ -2672,7 +2905,7 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
     }
   });
 
-  router.post('/activity/detect-metrics', async (req, res) => {
+  router.post('/activity/detect-metrics', requireUser, crawlerRateLimit, async (req, res) => {
     try {
       const { links, description, screenshot, provider, modelId } = req.body as {
         links?: unknown;
@@ -3027,8 +3260,44 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
     'bot_message',
   ]);
 
-  router.post('/activity/verify-environment', (req, res) => {
-    const { url, platform, verificationCode, method } = req.body as {
+  // Issue a server-side expiring single-use ownership verification challenge
+  router.post('/activity/verify-environment/challenge', requireUser, crawlerRateLimit, (req, res) => {
+    const caller = resolveCallerIdentity(req, db);
+    const { url, platform, method } = (req.body || {}) as {
+      url?: unknown;
+      platform?: unknown;
+      method?: unknown;
+    };
+    const safeUrl = normalizeSafeHttpUrlServer(String(url || ''));
+    if (!safeUrl) {
+      sendError(res, 400, 'VALIDATION_ERROR', 'نشانی محیط فعالیت برای صدور کد احراز معتبر نیست.');
+      return;
+    }
+    const providerType = mapLegacyMethodToProvider(String(method || 'public_bio_code').trim());
+    if (!providerType) {
+      sendError(res, 400, 'VALIDATION_ERROR', 'روش انتخاب‌شده برای احراز مالکیت معتبر نیست.');
+      return;
+    }
+    const challenge = dossierRepo.issueOwnershipChallenge({
+      userPhone: caller.phone || '',
+      normalizedUrl: safeUrl,
+      platform: String(platform || 'other').trim().slice(0, 40),
+      providerType,
+    });
+    res.status(201).json({
+      ok: true,
+      challengeId: challenge.id,
+      verificationCode: challenge.code,
+      providerType: challenge.providerType,
+      expiresAt: challenge.expiresAt,
+      url: challenge.normalizedUrl,
+    });
+  });
+
+  // Real provider-based ownership verification (NEVER returns verified=true without real observation)
+  router.post('/activity/verify-environment', requireUser, crawlerRateLimit, async (req, res) => {
+    const caller = resolveCallerIdentity(req, db);
+    const { url, platform, verificationCode, method } = (req.body || {}) as {
       url?: unknown;
       platform?: unknown;
       verificationCode?: unknown;
@@ -3047,26 +3316,74 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
       return;
     }
 
-    const methodStr = String(method || '').trim();
-    if (!VALID_VERIFICATION_METHODS.has(methodStr)) {
+    const providerType = mapLegacyMethodToProvider(String(method || '').trim());
+    if (!providerType) {
       sendError(res, 400, 'VALIDATION_ERROR', 'روش انتخاب‌شده برای احراز مالکیت معتبر نیست.');
       return;
     }
 
-    const platformStr = String(platform || 'other').trim().slice(0, 40);
+    const challenge = dossierRepo.findValidOwnershipChallenge({
+      userPhone: caller.phone || '',
+      normalizedUrl: safeUrl,
+      code: codeStr,
+    });
+    if (!challenge) {
+      sendError(
+        res,
+        400,
+        'CHALLENGE_NOT_FOUND',
+        'این کد احراز توسط سرور برای حساب کاربری و این محیط صادر نشده است. لطفاً ابتدا کد جدید دریافت کنید.'
+      );
+      return;
+    }
+    if (challenge.consumedAt) {
+      sendError(res, 400, 'CHALLENGE_CONSUMED', 'این کد احراز قبلاً مصرف شده است.');
+      return;
+    }
+    if (Date.now() > new Date(challenge.expiresAt).getTime()) {
+      dossierRepo.recordOwnershipChallengeResult({
+        challengeId: challenge.id,
+        userPhone: caller.phone || '',
+        status: 'expired',
+        observedEvidence: 'کد منقضی شده است.',
+        verified: false,
+      });
+      sendError(res, 400, 'CHALLENGE_EXPIRED', 'مهلت اعتبار این کد احراز به پایان رسیده است. کد جدید دریافت کنید.');
+      return;
+    }
+
+    const provider = getOwnershipVerificationProvider(providerType);
+    const result = await provider.verify({
+      userPhone: caller.phone || '',
+      url: safeUrl,
+      platform: String(platform || challenge.platform || 'other').trim().slice(0, 40),
+      code: codeStr,
+      providerType,
+    });
+
+    dossierRepo.recordOwnershipChallengeResult({
+      challengeId: challenge.id,
+      userPhone: caller.phone || '',
+      status: result.status,
+      observedEvidence: result.observedEvidence,
+      verified: result.verified,
+    });
 
     res.json({
-      verified: true,
-      mode: 'prototype',
-      platform: platformStr,
+      verified: result.verified,
+      status: result.status,
+      mode: result.status === 'prototype' ? 'prototype' : result.verified ? 'verified_live' : 'pending',
+      providerType: result.providerType,
+      platform: String(platform || challenge.platform || 'other').trim().slice(0, 40),
       url: safeUrl,
-      verifiedAt: new Date().toISOString(),
-      message:
-        'فرآیند احراز مالکیت این محیط فعالیت ثبت و تأیید شد (حالت پیش‌نمایش؛ پس از اتصال به بازوی/خزنده رسمی، بررسی خودکار برخط انجام خواهد شد).',
+      observedEvidence: result.observedEvidence,
+      verifiedAt: result.verified ? result.checkedAt : null,
+      checkedAt: result.checkedAt,
+      message: result.message,
     });
   });
 
-  router.post('/diagnose', async (req, res) => {
+  router.post('/diagnose', requireUser, aiRateLimit, async (req, res) => {
     try {
       const { activity, roleCatalog: clientRoleCatalog, followUpAnswers, provider, modelId } = req.body as {
         activity?: Record<string, unknown>;
@@ -3477,7 +3794,7 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
     }
   });
 
-  router.post('/activity/interactive-qa', async (req, res) => {
+  router.post('/activity/interactive-qa', requireUser, aiRateLimit, async (req, res) => {
     try {
       const {
         cardContext,
@@ -3961,10 +4278,20 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
           ? Math.max(91, currentConfidencePercent)
           : currentConfidencePercent;
 
+        const cappedFinalConf = Math.min(89, currentConfidencePercent);
+        const safeQaVerdicts = verdicts.map((v) => ({
+          ...v,
+          confidencePercent: Math.min(89, v.confidencePercent),
+          status:
+            v.status === 'rejected_ai'
+              ? ('rejected_ai' as const)
+              : ('user_claimed_needs_docs' as const),
+        }));
+
         res.json({
           sessionStatus: 'resolved',
           aiMessage,
-          currentConfidencePercent: finalConfidencePercent,
+          currentConfidencePercent: cappedFinalConf,
           targetItemType,
           targetItemName,
           targetItemDefinition,
@@ -3973,8 +4300,9 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
             detectedSpecialty,
             detectedTendency,
             detectedSkills: mergedSkills.length > 0 ? mergedSkills : ['تولید محتوای رسانه‌ای'],
-            verdicts,
-            finalConfidencePercent,
+            verdicts: safeQaVerdicts,
+            finalConfidencePercent: cappedFinalConf,
+            requiresHumanApproval: true,
             summary:
               typeof rawRes.summary === 'string' && rawRes.summary.trim()
                 ? rawRes.summary.trim().slice(0, 360)

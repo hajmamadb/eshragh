@@ -187,16 +187,36 @@ export interface SmartClarificationPlaybook {
   minWeeklyPostsForDistributorRole?: number;
   systemPromptPass1?: string;
   systemPromptPass2?: string;
+  promptInitialAnalysis?: string;
+  promptDocumentAnalysis?: string;
+  promptInteractiveQa?: string;
+  promptSpecialistSummary?: string;
   processPromptRules: string;
   defaultEvidencePrompt: string;
   cardPreviewParameters?: CardPreviewParameterPolicy[];
   rules: CertaintyQuestionRule[];
 }
 
+export interface SmartDossierGovernanceConfig {
+  acceptableEvidenceTypes: EvidenceSourceType[];
+  unacceptableEvidenceTypes: string[];
+  minRoleSkillScore: number;
+  humanReferralThreshold: number;
+  contradictionRules: string[];
+  antiFraudRules: string[];
+  ownershipRequirements: string[];
+  privacyMaskingRules: string[];
+  attachmentEvaluationModel: string;
+  specialistReferralRouting: Record<string, string>;
+  queuePriorityOrder: SpecialistQueuePriority[];
+}
+
 export interface SmartDossierPolicyConfig {
   version: number;
+  promptVersion?: number;
   updatedAt: string;
   updatedBy: string;
+  changeReason?: string;
   baseWeights: WeightedCriteriaWeights;
   roleWeights: Record<string, WeightedCriteriaWeights>;
   skillWeightOverrides: SkillWeightOverride[];
@@ -209,6 +229,253 @@ export interface SmartDossierPolicyConfig {
   allowSharedMultiSkillReport: boolean;
   skipInitialVerificationOnRenewal: boolean;
   clarificationPlaybook?: SmartClarificationPlaybook;
+  governance?: SmartDossierGovernanceConfig;
+}
+
+export type PublicSmartDossierPolicy = Omit<
+  SmartDossierPolicyConfig,
+  'clarificationPlaybook' | 'governance'
+> & {
+  clarificationPlaybook?: {
+    maxQuestions: number;
+    forbidRoleNameQuestions: boolean;
+    forbidExperienceQuestions: boolean;
+    preferLinkOverPlatformQuestion: boolean;
+    autoCrawlSubmittedLinks: boolean;
+    requireExplicitOwnershipDisclaimer?: boolean;
+    showVerificationChecklistInPreview?: boolean;
+    defaultEvidencePrompt: string;
+  };
+};
+
+// ============================================================================
+// Production-Grade Evidence, Per-Field Status & 12-State Case Lifecycle Models
+// ============================================================================
+
+export type ActivityCardFieldKey =
+  | 'title'
+  | 'summary'
+  | 'roles'
+  | 'domain'
+  | 'specialty'
+  | 'tendency'
+  | 'skills'
+  | 'content_topics'
+  | 'activity_category'
+  | 'audience'
+  | 'geographic_scope'
+  | 'participation_type'
+  | 'real_outputs'
+  | 'start_date'
+  | 'end_date_or_ongoing'
+  | 'experience_duration'
+  | 'environments'
+  | 'environment_platform'
+  | 'environment_ownership'
+  | 'members_count'
+  | 'avg_views'
+  | 'posting_regularity'
+  | 'engagement_rate'
+  | 'attachments'
+  | 'screenshots'
+  | 'media_samples'
+  | 'sample_user_role'
+  | 'document_field_mapping';
+
+export const MANDATORY_CARD_FIELD_LABELS: Record<ActivityCardFieldKey, string> = {
+  title: 'عنوان فعالیت',
+  summary: 'خلاصه و شرح فعالیت',
+  roles: 'نقش یا نقش‌های پیشنهادی',
+  domain: 'حوزه تخصصی',
+  specialty: 'تخصص',
+  tendency: 'گرایش',
+  skills: 'مهارت‌ها',
+  content_topics: 'موضوعات محتوا',
+  activity_category: 'دسته‌بندی فعالیت',
+  audience: 'نوع مخاطب',
+  geographic_scope: 'گستره جغرافیایی',
+  participation_type: 'نوع مشارکت',
+  real_outputs: 'خروجی‌های واقعی فعالیت',
+  start_date: 'تاریخ شروع',
+  end_date_or_ongoing: 'تاریخ پایان یا ادامه‌دار بودن',
+  experience_duration: 'سابقه فعالیت',
+  environments: 'محیط‌های فعالیت',
+  environment_platform: 'پلتفرم یا دامنه محیط',
+  environment_ownership: 'مالکیت یا سطح دسترسی به محیط',
+  members_count: 'تعداد اعضا یا مخاطبان',
+  avg_views: 'میانگین بازدید',
+  posting_regularity: 'نظم انتشار',
+  engagement_rate: 'نرخ تعامل',
+  attachments: 'فایل‌ها و پیوست‌ها',
+  screenshots: 'اسکرین‌شات‌ها',
+  media_samples: 'نمونه آثار صوتی/تصویری/متنی/هنری',
+  sample_user_role: 'نقش واقعی کاربر در هر نمونه اثر',
+  document_field_mapping: 'ارتباط هر مدرک با فیلدهای کارت',
+};
+
+export type EvidenceSourceType =
+  | 'user_text'
+  | 'public_link'
+  | 'crawler'
+  | 'screenshot'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'pdf'
+  | 'document'
+  | 'user_confirmation'
+  | 'human_review';
+
+export type FieldEvidenceStatus =
+  | 'ai_inferred'
+  | 'user_declared'
+  | 'supported_by_evidence'
+  | 'needs_clarification'
+  | 'needs_document'
+  | 'conflicting'
+  | 'verified_by_human'
+  | 'rejected_by_human'
+  | 'not_applicable';
+
+export type DossierCaseStatus =
+  | 'draft'
+  | 'ai_pre_reviewed'
+  | 'needs_user_clarification'
+  | 'needs_user_documents'
+  | 'ready_for_human_review'
+  | 'in_human_review'
+  | 'needs_user_revision'
+  | 'needs_more_documents'
+  | 'approved_with_conditions'
+  | 'approved'
+  | 'rejected'
+  | 'referred_for_specialist_review';
+
+export const HUMAN_ONLY_DOSSIER_STATUSES: ReadonlySet<DossierCaseStatus> = new Set([
+  'approved',
+  'approved_with_conditions',
+  'rejected',
+  'referred_for_specialist_review',
+]);
+
+export type SpecialistQueuePriority =
+  | 'complete_no_conflict'
+  | 'has_contradiction'
+  | 'sensitive'
+  | 'needs_specialist'
+  | 'ownership_claim'
+  | 'incomplete_samples'
+  | 'borderline_score';
+
+export type OwnershipVerificationProviderType =
+  | 'website_meta_tag'
+  | 'website_file'
+  | 'dns_txt'
+  | 'public_bio_code'
+  | 'official_bot'
+  | 'manual_screenshot_review';
+
+export interface EvidenceRecord {
+  evidenceId: string;
+  fieldKey: ActivityCardFieldKey;
+  claim: string;
+  sourceType: EvidenceSourceType;
+  sourceReference: string;
+  extractedValue: string;
+  reliabilityScore: number; // 0..100
+  directnessScore: number; // 0..100
+  freshnessScore: number; // 0..100
+  relevanceScore: number; // 0..100
+  isDirect: boolean;
+  isIndependent: boolean;
+  isFresh: boolean;
+  relatedTargets: string[];
+  contradictionStatus: 'none' | 'possible' | 'confirmed';
+  privacyStatus: 'clean' | 'masked' | 'needs_redaction';
+  requiresHumanReview: boolean;
+  extractedBy: 'ai' | 'crawler' | 'user' | 'attachment_analyzer' | 'human_reviewer';
+  createdAt: string;
+}
+
+export interface FieldAssessmentRecord {
+  fieldKey: ActivityCardFieldKey;
+  label: string;
+  value: string;
+  status: FieldEvidenceStatus;
+  origin: 'ai' | 'user' | 'crawler' | 'file' | 'human';
+  evidenceIds: string[];
+  confidencePercent: number;
+  missingEvidenceNote?: string;
+  contradictionNote?: string;
+  humanDecision?: 'verified' | 'rejected' | 'needs_document' | 'needs_revision' | 'unverifiable';
+  humanNote?: string;
+}
+
+export interface DossierScoreBreakdown {
+  aiConfidence: number; // 0..100 (strictly <= 89 without independent evidence)
+  evidenceScore: number; // 0..100
+  completenessScore: number; // 0..100
+  ownershipScore: number; // 0..100
+  consistencyScore: number; // 0..100
+  humanReviewScore: number | null; // 0..100 only set by human specialist
+  finalScore: number | null; // 0..100 computed from 4 weighted criteria by human
+}
+
+export interface HumanReviewFieldDecision {
+  fieldKey: ActivityCardFieldKey;
+  decision: 'verified' | 'rejected' | 'needs_document' | 'needs_revision' | 'unverifiable';
+  note?: string;
+}
+
+export interface HumanReviewDecisionRecord {
+  reviewerId: string;
+  reviewerName: string;
+  reviewedAt: string;
+  decision:
+    | 'approved'
+    | 'approved_with_conditions'
+    | 'rejected'
+    | 'referred_for_specialist_review'
+    | 'needs_user_revision'
+    | 'needs_more_documents';
+  reviewedFields: HumanReviewFieldDecision[];
+  reviewerNote: string;
+  evidenceReferences: string[];
+  policyVersion: number;
+  promptVersion: number;
+  scoreSnapshot: DossierScoreBreakdown;
+}
+
+export interface SmartDossierPolicyVersionSnapshot {
+  id: string;
+  version: number;
+  promptVersion: number;
+  changeReason: string;
+  changedBy: string;
+  createdAt: string;
+  snapshot: SmartDossierPolicyConfig;
+}
+
+export interface SmartDossierAuditLogEntry {
+  id: string;
+  eventType:
+    | 'ai_pre_review'
+    | 'user_qa_answer'
+    | 'ownership_challenge_issued'
+    | 'ownership_verification_checked'
+    | 'case_created'
+    | 'human_review_decision'
+    | 'policy_updated'
+    | 'policy_rollback'
+    | 'catalog_updated';
+  actorId: string;
+  actorRole: 'user' | 'ai' | 'specialist' | 'admin' | 'system';
+  caseId: string;
+  policyVersion: number;
+  promptVersion: number;
+  summary: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface AiSmartSkillAlternative {
@@ -293,6 +560,16 @@ export interface SmartSkillDossierCase {
   evaluatorName: string;
   evaluatorNote: string;
   evaluatedAt: string | null;
+  caseStatus?: DossierCaseStatus;
+  queuePriority?: SpecialistQueuePriority;
+  fieldAssessments?: FieldAssessmentRecord[];
+  evidenceRecords?: EvidenceRecord[];
+  scoreBreakdown?: DossierScoreBreakdown | null;
+  humanReview?: HumanReviewDecisionRecord | null;
+  policyVersion?: number;
+  promptVersion?: number;
+  antiFraudFlags?: string[];
+  specialistSummary?: string;
   createdAt: string;
   updatedAt: string;
 }
