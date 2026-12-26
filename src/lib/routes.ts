@@ -11,6 +11,7 @@ export type AppPageKey =
   | 'role-qa'
   | 'group-profile'
   | 'points'
+  | 'services'
   | 'admin';
 
 export type AdminNavGroupKey =
@@ -35,6 +36,7 @@ export type AdminSectionKey =
   | 'role-skills'
   | 'gamification'
   | 'announcements'
+  | 'hub-services'
   | 'feedback'
   | 'core-settings'
   | 'permissions'
@@ -91,7 +93,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroupDefinition[] = [
   {
     key: 'comms-content',
     label: 'ارتباطات و محتوا',
-    sections: ['announcements', 'feedback'],
+    sections: ['announcements', 'hub-services', 'feedback'],
   },
   {
     key: 'settings',
@@ -230,6 +232,16 @@ export const ADMIN_SECTION_META: Record<AdminSectionKey, AdminSectionMeta> = {
     subtitle: 'انتشار اطلاعیه‌های هدفمند در سامانه و ربات بله',
     routePath: '/admin/announcements',
     code: 'ADM_ANN',
+  },
+  'hub-services': {
+    key: 'hub-services',
+    groupKey: 'comms-content',
+    groupLabel: 'ارتباطات و محتوا',
+    navLabel: 'خدمات اشراق',
+    fullTitle: 'مدیریت خدمات و فضاهای اشراق',
+    subtitle: 'ایجاد، ویرایش و مدیریت خدمات، فضاهای کاری و درخواست‌های اعضا',
+    routePath: '/admin/hub-services',
+    code: 'ADM_HUB',
   },
   feedback: {
     key: 'feedback',
@@ -413,6 +425,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     moduleGroup: 'portal',
     requiresAuth: true,
   },
+  {
+    pageKey: 'services',
+    code: 'SRVS',
+    routePath: '/services',
+    titleFa: 'خدمات اشراق',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
   ...Object.values(ADMIN_SECTION_META).map((meta) => ({
     pageKey: `admin-${meta.key}`,
     code: meta.code,
@@ -452,6 +472,7 @@ const ADMIN_PATH_TO_SECTION: Record<string, AdminSectionKey> = {
   'role-skills': 'role-skills',
   gamification: 'gamification',
   announcements: 'announcements',
+  'hub-services': 'hub-services',
   feedback: 'feedback',
   settings: 'core-settings',
   'core-settings': 'core-settings',
@@ -544,6 +565,9 @@ export function parseAppLocation(loc: {
   if (cleanPath === '/points') {
     return { page: 'points' };
   }
+  if (cleanPath === '/services') {
+    return { page: 'services' };
+  }
   if (cleanPath.startsWith('/group/')) {
     const encoded = cleanPath.slice('/group/'.length);
     try {
@@ -594,6 +618,8 @@ export function buildAppRouteUrl(params: {
       return '/role-qa';
     case 'points':
       return '/points';
+    case 'services':
+      return '/services';
     case 'group-profile':
       return params.groupName
         ? `/group/${encodeURIComponent(params.groupName)}`

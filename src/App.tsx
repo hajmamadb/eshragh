@@ -58,10 +58,9 @@ import {
 } from './services/direct.service';
 import { logoutRoleDocumentSession } from './services/role-documents.service';
 import {
-  emitGamificationEvent,
   fetchGamificationState,
-  getGamificationUserId,
   syncLiveUserToGamification,
+  syncOnboardingMilestonePoints,
 } from './services/gamification.service';
 import { fetchRoleSkillsCatalog } from './services/role-skills.service';
 import { hydrateReferenceCatalogsFromDb } from './services/catalog.service';
@@ -87,6 +86,7 @@ const ExplorePage = lazyWithRetry(() => import('./features/explore/ExplorePage')
 const GroupProfilePage = lazyWithRetry(() => import('./features/groups/GroupProfilePage').then(m => ({ default: m.GroupProfilePage })));
 const MyPage = lazyWithRetry(() => import('./features/my-page/MyPage').then(m => ({ default: m.MyPage })));
 const UserPointsPage = lazyWithRetry(() => import('./features/points/UserPointsPage').then(m => ({ default: m.UserPointsPage })));
+const ServicesHubPage = lazyWithRetry(() => import('./features/services/ServicesHubPage').then(m => ({ default: m.ServicesHubPage })));
 
 // Initialize automatic write-through persistence to server SQLite immediately
 initDatabaseStateSync();
@@ -101,6 +101,7 @@ const POST_SETUP_PAGES: AppPage[] = [
   'role-qa',
   'group-profile',
   'points',
+  'services',
 ];
 
 interface ToastMessage {
@@ -573,16 +574,9 @@ export default function App() {
     if (nextSession.user) {
       void hydrateGlobalStateFromDb();
       void hydrateAccountFromServerDb(nextSession.user, nextScopeKey);
-      void syncLiveUserToGamification(nextSession.user, nextActivity).then(() => {
-        if (nextSession.user) {
-          void emitGamificationEvent({
-            userId: getGamificationUserId(nextSession.user),
-            eventType: 'UserRegistered',
-            trustTier: nextSession.user.shahkarVerified ? 'verified' : 'self_declared',
-            payload: { phone: nextSession.user.phone, province: nextSession.user.province },
-            idempotencyKey: `UserRegistered::${getGamificationUserId(nextSession.user)}`,
-          });
-        }
+      void syncOnboardingMilestonePoints(nextSession.user, nextActivity, {
+        profileCompleted: !needsProfileCompletion,
+        hasActivity: hasRegisteredActivity(nextActivity),
       });
     }
   };
@@ -626,6 +620,11 @@ export default function App() {
     saveAuthSession(nextSession);
     setRegisteredUserProfile(updatedUser);
 
+    void syncOnboardingMilestonePoints(updatedUser, activity, {
+      profileCompleted: true,
+      hasActivity: hasRegisteredActivity(activity),
+    });
+
     if (!hasConfiguredPassword(updatedUser)) {
       setCurrentPage('security-setup');
     } else if (!hasRegisteredActivity(activity)) {
@@ -668,8 +667,15 @@ export default function App() {
   };
 
   const handleChangeActivity = (next: ActivityRecord) => {
+    const hadActivityBefore = hasRegisteredActivity(activity);
     const saved = saveActivityRecord(next, accountScopeKey);
     setActivity(saved);
+    if (session.user && !hadActivityBefore && hasRegisteredActivity(saved)) {
+      void syncOnboardingMilestonePoints(session.user, saved, {
+        profileCompleted: hasCompleteInitialProfile(session),
+        hasActivity: true,
+      });
+    }
   };
 
   const handleUpdateUserProfile = (
@@ -854,6 +860,8 @@ export default function App() {
       ? 'پرسش و پاسخ نقش و تخصص'
       : currentPage === 'points'
       ? 'امتیازات من'
+      : currentPage === 'services'
+      ? 'خدمات اشراق'
       : currentPage === 'group-profile'
       ? 'پروفایل گروه و تشکل'
       : 'ثبت فعالیت';
@@ -952,7 +960,8 @@ export default function App() {
             currentPage === 'security-setup' ||
             currentPage === 'profile-completion' ||
             currentPage === 'role-qa' ||
-            currentPage === 'points'
+            currentPage === 'points' ||
+            currentPage === 'activity'
               ? 'dashboard'
               : currentPage === 'group-profile'
               ? groupReturnPage
@@ -1084,6 +1093,14 @@ export default function App() {
               user={session.user}
               activity={activity}
               onNavigateToAddActivity={() => handleSelectMobileTab('activity')}
+            />
+          )}
+
+          {currentPage === 'services' && (
+            <ServicesHubPage
+              key={accountScopeKey}
+              user={session.user}
+              onNotify={pushToast}
             />
           )}
         </MobileAppShell>

@@ -18,7 +18,10 @@ import {
   syncAllUsersProgress,
   updateBadgeGrantStatus,
 } from '../gamification/engine';
-import { createInitialGamificationSeed } from '../gamification/seed';
+import {
+  createInitialGamificationSeed,
+  ensureOnboardingMilestonesInSnapshot,
+} from '../gamification/seed';
 import {
   advanceMultiRoleCollabParticipant,
   reviewSkillRoadmapMission,
@@ -109,6 +112,7 @@ export function getCachedGamificationSnapshot(): GamificationDatabaseSnapshot {
     Array.isArray(cached.servicePaths) &&
     Array.isArray(cached.skillRoadmaps)
   ) {
+    ensureOnboardingMilestonesInSnapshot(cached);
     memorySnapshot = cached;
     return cached;
   }
@@ -1066,6 +1070,80 @@ export async function syncLiveUserToGamification(
   }
 
   return snapshot;
+}
+
+export function isUserProfileCompletedForPoints(user: UserProfile): boolean {
+  if (user.shahkarVerified) return true;
+  if (!user.identifierValue?.trim()) return false;
+  if (!user.firstName?.trim() || !user.lastName?.trim()) return false;
+  if (
+    user.firstName.trim() === 'کاربر' ||
+    /^کاربر/.test(user.firstName.trim()) ||
+    /^کاربر/.test(user.lastName.trim())
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function hasRegisteredActivityForPoints(activity: ActivityRecord): boolean {
+  return (
+    activity.profileCards.length > 0 ||
+    activity.categories.length > 0 ||
+    activity.description.trim().length >= 20
+  );
+}
+
+/**
+ * Idempotently syncs the user profile to the gamification engine and emits
+ * the 3 configurable onboarding milestone events:
+ *  - UserRegistered (default: 5 pts)
+ *  - ProfileCompleted (default: 10 pts)
+ *  - FirstActivityRegistered (default: 20 pts)
+ */
+export async function syncOnboardingMilestonePoints(
+  user: UserProfile,
+  activity: ActivityRecord,
+  overrides?: { profileCompleted?: boolean; hasActivity?: boolean }
+): Promise<GamificationDatabaseSnapshot> {
+  let latestSnap = await syncLiveUserToGamification(user, activity);
+  const userId = getGamificationUserId(user);
+
+  const regRes = await emitGamificationEvent({
+    userId,
+    eventType: 'UserRegistered',
+    trustTier: user.shahkarVerified ? 'verified' : 'self_declared',
+    payload: { phone: user.phone, province: user.province },
+    idempotencyKey: `Onboarding::UserRegistered::${userId}`,
+  });
+  latestSnap = regRes.snapshot;
+
+  const profileCompleted =
+    overrides?.profileCompleted ?? isUserProfileCompletedForPoints(user);
+  if (profileCompleted) {
+    const profRes = await emitGamificationEvent({
+      userId,
+      eventType: 'ProfileCompleted',
+      trustTier: user.shahkarVerified ? 'verified' : 'self_declared',
+      payload: { province: user.province, identifierType: user.identifierType },
+      idempotencyKey: `Onboarding::ProfileCompleted::${userId}`,
+    });
+    latestSnap = profRes.snapshot;
+  }
+
+  const hasActivity = overrides?.hasActivity ?? hasRegisteredActivityForPoints(activity);
+  if (hasActivity) {
+    const actRes = await emitGamificationEvent({
+      userId,
+      eventType: 'FirstActivityRegistered',
+      trustTier: 'documented',
+      payload: { activityCount: Math.max(1, activity.profileCards.length) },
+      idempotencyKey: `Onboarding::FirstActivityRegistered::${userId}`,
+    });
+    latestSnap = actRes.snapshot;
+  }
+
+  return latestSnap;
 }
 
 // ----------------------------------------------------------------------------

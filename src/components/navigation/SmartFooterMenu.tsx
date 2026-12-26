@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { motion } from 'motion/react';
 import {
   Briefcase,
+  Layers,
   LayoutDashboard,
-  PlusCircle,
   Search,
   UserCircle2,
 } from 'lucide-react';
@@ -27,7 +27,7 @@ const NAV_TABS: NavTabItem[] = [
   { id: 'explore', label: 'اکسپلور', icon: Search },
   { id: 'workspace', label: 'میزکار', icon: Briefcase },
   { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
-  { id: 'activity', label: 'ثبت فعالیت', icon: PlusCircle },
+  { id: 'services', label: 'خدمات', icon: Layers },
 ];
 
 const SMART_SPRING = {

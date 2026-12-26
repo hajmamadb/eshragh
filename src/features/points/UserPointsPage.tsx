@@ -24,6 +24,7 @@ import { getAccountScopeKey } from '../../lib/storage';
 import {
   fetchGamificationState,
   getGamificationUserId,
+  syncOnboardingMilestonePoints,
 } from '../../services/gamification.service';
 import {
   ExplorePeerEvaluationRecord,
@@ -117,8 +118,9 @@ export const UserPointsPage: React.FC<UserPointsPageProps> = ({
       else setLoading(true);
       setLoadError(null);
       try {
+        const syncedSnap = await syncOnboardingMilestonePoints(user, activity).catch(() => null);
         const [snap, evalMap, peerList] = await Promise.all([
-          fetchGamificationState().catch(() => null),
+          syncedSnap ? Promise.resolve(syncedSnap) : fetchGamificationState(true).catch(() => null),
           fetchSkillEvaluationsFromDb().catch(() => ({} as Record<string, SkillEvaluationRecord>)),
           fetchExplorePeerEvaluationsFromDb().catch(() => [] as ExplorePeerEvaluationRecord[]),
         ]);

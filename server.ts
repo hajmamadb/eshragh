@@ -23,6 +23,7 @@ import { runExpiryReminderScan } from './server/evaluation-policy/expiry-dispatc
 import { createEvaluationPolicyRouter } from './server/evaluation-policy/router';
 import { createFeedbackRouter } from './server/feedback/router';
 import { createGamificationRouter } from './server/gamification/router';
+import { createHubServicesRouter } from './server/hub-services/router';
 import { createOperationalRouter } from './server/ops/router';
 import { createRoleDocumentsRouter } from './server/role-documents/router';
 import { createRoleSkillsRouter } from './server/role-skills/router';
@@ -54,6 +55,7 @@ app.use('/api/evaluation-policy', createEvaluationPolicyRouter());
 app.use('/api/smart-dossier', createSmartDossierRouter());
 app.use('/r', createShortLinksRouter());
 app.use('/api/gamification', createGamificationRouter());
+app.use('/api/hub-services', createHubServicesRouter());
 app.use('/api/role-skills', createRoleSkillsRouter());
 app.use('/api/role-documents', createRoleDocumentsRouter());
 app.use('/api/state', createStateRouter());

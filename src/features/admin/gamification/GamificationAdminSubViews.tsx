@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -28,6 +28,10 @@ import {
 } from '../../../gamification/field-catalog';
 import { createEmptyRuleGroup } from '../../../gamification/rule-engine';
 import {
+  createOnboardingMilestoneRules,
+  ONBOARDING_MILESTONE_RULE_IDS,
+} from '../../../gamification/seed';
+import {
   BadgeCategory,
   BadgeChain,
   BadgeTier,
@@ -37,6 +41,7 @@ import {
   GamificationDatabaseSnapshot,
   GamificationEngineType,
   GamificationLevel,
+  GamificationRule,
   PointType,
 } from '../../../gamification/types';
 import { toPersianDigits } from '../../../lib/normalization';
@@ -52,6 +57,7 @@ import {
   saveBadgeChain,
   saveLevel,
   savePointType,
+  saveRule,
 } from '../../../services/gamification.service';
 import { RewardActionsEditor } from './RewardActionsEditor';
 import { RuleBuilderVisual } from './RuleBuilderVisual';
@@ -1407,6 +1413,112 @@ export const PointsManagementView: React.FC<{
   const [manualAmount, setManualAmount] = useState(50);
   const [manualReason, setManualReason] = useState('');
   const [ledgerPointFilter, setLedgerPointFilter] = useState<string>('all');
+  const [savingOnboarding, setSavingOnboarding] = useState(false);
+
+  const onboardingConfigs = useMemo(() => {
+    const defaults = createOnboardingMilestoneRules();
+    const metaList = [
+      {
+        ruleId: ONBOARDING_MILESTONE_RULE_IDS.userRegistered,
+        label: 'ثبت‌نام در سامانه',
+        eventLabel: 'UserRegistered',
+        defaultAmount: 5,
+      },
+      {
+        ruleId: ONBOARDING_MILESTONE_RULE_IDS.profileCompleted,
+        label: 'تکمیل پروفایل کاربری',
+        eventLabel: 'ProfileCompleted',
+        defaultAmount: 10,
+      },
+      {
+        ruleId: ONBOARDING_MILESTONE_RULE_IDS.firstActivityRegistered,
+        label: 'ثبت اولین فعالیت',
+        eventLabel: 'FirstActivityRegistered',
+        defaultAmount: 20,
+      },
+    ];
+    return metaList.map((m) => {
+      const existing =
+        snapshot.rules.find((r) => r.id === m.ruleId || r.code === m.ruleId) ||
+        defaults.find((r) => r.id === m.ruleId)!;
+      const awardAction = existing.actions.find((a) => a.type === 'award_points');
+      return {
+        ...m,
+        rule: existing,
+        amount: typeof awardAction?.amount === 'number' ? awardAction.amount : m.defaultAmount,
+        pointTypeId: awardAction?.pointTypeId || snapshot.pointTypes[0]?.id || 'point_progress',
+        active: existing.status === 'active',
+      };
+    });
+  }, [snapshot.rules, snapshot.pointTypes]);
+
+  const [onboardingDrafts, setOnboardingDrafts] = useState<
+    Record<string, { amount: number; pointTypeId: string; active: boolean }>
+  >({});
+
+  useEffect(() => {
+    const next: Record<string, { amount: number; pointTypeId: string; active: boolean }> = {};
+    for (const cfg of onboardingConfigs) {
+      next[cfg.ruleId] = {
+        amount: cfg.amount,
+        pointTypeId: cfg.pointTypeId,
+        active: cfg.active,
+      };
+    }
+    setOnboardingDrafts(next);
+  }, [onboardingConfigs]);
+
+  const handleSaveOnboardingPoints = async () => {
+    setSavingOnboarding(true);
+    try {
+      const nowIso = new Date().toISOString();
+      for (const cfg of onboardingConfigs) {
+        const draft = onboardingDrafts[cfg.ruleId];
+        if (!draft) continue;
+        const safeAmount = Math.max(0, Math.round(Number(draft.amount) || 0));
+        const hasAwardAction = cfg.rule.actions.some((a) => a.type === 'award_points');
+        const nextActions = hasAwardAction
+          ? cfg.rule.actions.map((a) =>
+              a.type === 'award_points'
+                ? { ...a, amount: safeAmount, pointTypeId: draft.pointTypeId }
+                : a
+            )
+          : [
+              ...cfg.rule.actions,
+              {
+                id: `ra-${cfg.ruleId}-1`,
+                type: 'award_points' as const,
+                pointTypeId: draft.pointTypeId,
+                amount: safeAmount,
+              },
+            ];
+
+        const updatedRule: GamificationRule = {
+          ...cfg.rule,
+          actions: nextActions,
+          status: draft.active ? 'active' : 'inactive',
+          updatedAt: nowIso,
+        };
+        await saveRule(
+          updatedRule,
+          `به‌روزرسانی امتیاز «${cfg.label}» به ${toPersianDigits(safeAmount)} امتیاز`
+        );
+      }
+      onNotify(
+        'success',
+        'تنظیمات امتیازات اولیه ذخیره شد',
+        'مقادیر جدید برای اعطای امتیاز ثبت‌نام، تکمیل پروفایل و ثبت اولین فعالیت اعمال شدند.'
+      );
+    } catch (err) {
+      onNotify(
+        'error',
+        'خطا در ذخیره امتیازات اولیه',
+        err instanceof Error ? err.message : 'لطفاً دوباره تلاش کنید.'
+      );
+    } finally {
+      setSavingOnboarding(false);
+    }
+  };
 
   const filteredLedger = useMemo(() => {
     return snapshot.pointLedger.filter(
@@ -1452,6 +1564,108 @@ export const PointsManagementView: React.FC<{
 
   return (
     <div className="space-y-5">
+      {/* Configurable Onboarding Milestone Points */}
+      <div className="rounded-[16px] border border-brand-primary/20 bg-brand-surface p-4 space-y-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-brand-primary flex items-center gap-1.5">
+              <Sparkles className="h-4 w-4 text-brand-secondary" />
+              <span>امتیاز مراحل اولیه کاربر (ثبت‌نام، تکمیل پروفایل، اولین فعالیت)</span>
+            </h3>
+            <p className="mt-0.5 text-[11px] text-ui-muted">
+              مقدار هر امتیاز به‌صورت پویا به موتور قوانین متصل است و از این بخش (یا تب قواعد و شروط) قابل تغییر و فعال/غیرفعال‌سازی است.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={savingOnboarding}
+            onClick={() => void handleSaveOnboardingPoints()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-brand-primary px-3.5 text-xs font-bold text-brand-surface disabled:opacity-60"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            <span>{savingOnboarding ? 'در حال ذخیره...' : 'ذخیره امتیازات اولیه'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {onboardingConfigs.map((cfg) => {
+            const draft = onboardingDrafts[cfg.ruleId] || {
+              amount: cfg.amount,
+              pointTypeId: cfg.pointTypeId,
+              active: cfg.active,
+            };
+            return (
+              <div
+                key={cfg.ruleId}
+                className="rounded-[12px] border border-ui-border bg-ui-bg/40 p-3 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-brand-primary">{cfg.label}</p>
+                    <p className="text-[10px] text-ui-muted font-mono">{cfg.eventLabel}</p>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-brand-primary cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.active}
+                      onChange={(e) =>
+                        setOnboardingDrafts((prev) => ({
+                          ...prev,
+                          [cfg.ruleId]: { ...draft, active: e.target.checked },
+                        }))
+                      }
+                      className="h-4 w-4 accent-brand-primary"
+                    />
+                    <span>{draft.active ? 'فعال' : 'غیرفعال'}</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[10px] font-bold text-ui-muted">مقدار امتیاز</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      value={draft.amount}
+                      onChange={(e) =>
+                        setOnboardingDrafts((prev) => ({
+                          ...prev,
+                          [cfg.ruleId]: {
+                            ...draft,
+                            amount: Math.max(0, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-[9px] border border-ui-border bg-brand-surface px-2.5 py-1.5 text-xs font-bold text-brand-primary"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] font-bold text-ui-muted">نوع امتیاز</span>
+                    <select
+                      value={draft.pointTypeId}
+                      onChange={(e) =>
+                        setOnboardingDrafts((prev) => ({
+                          ...prev,
+                          [cfg.ruleId]: { ...draft, pointTypeId: e.target.value },
+                        }))
+                      }
+                      className="w-full rounded-[9px] border border-ui-border bg-brand-surface px-2 py-1.5 text-xs text-brand-primary"
+                    >
+                      {snapshot.pointTypes.map((pt) => (
+                        <option key={pt.id} value={pt.id}>
+                          {pt.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Point Types Cards */}
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-bold text-brand-primary">انواع امتیاز مستقل (با دفترکل مجزا)</h3>

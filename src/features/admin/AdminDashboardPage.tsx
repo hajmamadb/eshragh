@@ -88,6 +88,11 @@ const SystemAnnouncementsAdminWorkspace = lazy(() =>
     default: m.SystemAnnouncementsAdminWorkspace,
   }))
 );
+const HubServicesAdminWorkspace = lazy(() =>
+  import('./HubServicesAdminWorkspace').then((m) => ({
+    default: m.HubServicesAdminWorkspace,
+  }))
+);
 const RoleSkillsAdminWorkspace = lazy(() =>
   import('./RoleSkillsAdminWorkspace').then((m) => ({ default: m.RoleSkillsAdminWorkspace }))
 );
@@ -680,6 +685,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
         return <Trophy className={cls} />;
       case 'announcements':
         return <Megaphone className={cls} />;
+      case 'hub-services':
+        return <Layers className={cls} />;
       case 'feedback':
         return <Bug className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-rose-500'}`} />;
       case 'core-settings':
@@ -1173,6 +1180,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = ({
             />
           ) : adminSection === 'activity-cards' ? (
             <ActivityCardsAdminWorkspace />
+          ) : adminSection === 'hub-services' ? (
+            <HubServicesAdminWorkspace onNotify={onNotify} />
           ) : adminSection === 'gamification' ? (
             <EvaluationPolicyAdminWorkspace
               reviewerName={reviewerName}

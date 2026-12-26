@@ -126,6 +126,8 @@ function createDefaultEventDefinitions(): EventDefinition[] {
     { code: 'CollaborationVerified', title: 'تأیید نتیجه همکاری توسط طرف مقابل/ناظر', description: 'مرحله ۵ همکاری: تکمیل قطعی همکاری موفق و اعطای پاداش', engine: 'collaboration', defaultTrustTier: 'real_verified_outcome', payloadSchemaHint: '{ collaborationId, qualityRating }' },
     { code: 'CollectiveActivityJoined', title: 'مشارکت در فعالیت جمعی', description: 'حضور مؤثر در پویش یا کارگروه جمعی', engine: 'collaboration', defaultTrustTier: 'verified', payloadSchemaHint: '{ activityTitle }' },
     { code: 'SpecialCallParticipated', title: 'شرکت در فراخوان / پروژه ویژه', description: 'ثبت‌نام و مشارکت در فراخوان‌های اختصاصی پلتفرم', engine: 'progression', defaultTrustTier: 'verified', payloadSchemaHint: '{ callTitle }' },
+    { code: 'ProfileCompleted', title: 'تکمیل پروفایل کاربری', description: 'تکمیل اطلاعات هویتی و پروفایل اولیه عضو در سامانه', engine: 'progression', defaultTrustTier: 'self_declared', payloadSchemaHint: '{ province }' },
+    { code: 'FirstActivityRegistered', title: 'ثبت اولین فعالیت', description: 'ثبت نخستین کارت فعالیت کاربر در سامانه اشراق', engine: 'progression', defaultTrustTier: 'documented', payloadSchemaHint: '{ activityCount }' },
   ];
 
   return list.map((item, idx) => ({
@@ -1451,8 +1453,157 @@ function createDefaultServicePaths(): ServicePath[] {
   ];
 }
 
+export const ONBOARDING_MILESTONE_RULE_IDS = {
+  userRegistered: 'rule_user_registered',
+  profileCompleted: 'rule_profile_completed',
+  firstActivityRegistered: 'rule_first_activity_registered',
+} as const;
+
+export function createOnboardingMilestoneRules(): GamificationRule[] {
+  return [
+    {
+      id: ONBOARDING_MILESTONE_RULE_IDS.userRegistered,
+      code: ONBOARDING_MILESTONE_RULE_IDS.userRegistered,
+      title: 'امتیاز ثبت‌نام در سامانه',
+      description: 'اعطای امتیاز اولیه یک‌بارپس‌از ثبت‌نام کاربر در سامانه (مقدار امتیاز از پنل مدیریت قابل ویرایش است).',
+      engine: 'progression',
+      triggerEvents: ['UserRegistered'],
+      audienceId: 'aud_all',
+      conditionTree: {
+        id: 'cg-r-reg',
+        kind: 'group',
+        combinator: 'AND',
+        children: [],
+      },
+      actions: [
+        { id: 'ra-reg-1', type: 'award_points', pointTypeId: 'point_progress', amount: 5 },
+      ],
+      priority: 110,
+      isOneTime: true,
+      maxExecutionsPerUser: 1,
+      cooldownMinutes: 0,
+      dailyCap: 1,
+      requireVerifiedEvent: false,
+      status: 'active',
+      publishAt: null,
+      expireAt: null,
+      campaignId: null,
+      version: 1,
+      createdBy: 'مدیر سامانه',
+      createdAt: SEED_TIME,
+      updatedAt: SEED_TIME,
+    },
+    {
+      id: ONBOARDING_MILESTONE_RULE_IDS.profileCompleted,
+      code: ONBOARDING_MILESTONE_RULE_IDS.profileCompleted,
+      title: 'امتیاز تکمیل پروفایل کاربری',
+      description: 'اعطای امتیاز یک‌باره پس از تکمیل اطلاعات اولیه پروفایل کاربری (مقدار امتیاز از پنل مدیریت قابل ویرایش است).',
+      engine: 'progression',
+      triggerEvents: ['ProfileCompleted'],
+      audienceId: 'aud_all',
+      conditionTree: {
+        id: 'cg-r-prof',
+        kind: 'group',
+        combinator: 'AND',
+        children: [],
+      },
+      actions: [
+        { id: 'ra-prof-1', type: 'award_points', pointTypeId: 'point_progress', amount: 10 },
+      ],
+      priority: 108,
+      isOneTime: true,
+      maxExecutionsPerUser: 1,
+      cooldownMinutes: 0,
+      dailyCap: 1,
+      requireVerifiedEvent: false,
+      status: 'active',
+      publishAt: null,
+      expireAt: null,
+      campaignId: null,
+      version: 1,
+      createdBy: 'مدیر سامانه',
+      createdAt: SEED_TIME,
+      updatedAt: SEED_TIME,
+    },
+    {
+      id: ONBOARDING_MILESTONE_RULE_IDS.firstActivityRegistered,
+      code: ONBOARDING_MILESTONE_RULE_IDS.firstActivityRegistered,
+      title: 'امتیاز ثبت اولین فعالیت',
+      description: 'اعطای امتیاز یک‌باره پس از ثبت نخستین فعالیت کاربر در سامانه (مقدار امتیاز از پنل مدیریت قابل ویرایش است).',
+      engine: 'progression',
+      triggerEvents: ['FirstActivityRegistered'],
+      audienceId: 'aud_all',
+      conditionTree: {
+        id: 'cg-r-act1',
+        kind: 'group',
+        combinator: 'AND',
+        children: [],
+      },
+      actions: [
+        { id: 'ra-act1-1', type: 'award_points', pointTypeId: 'point_progress', amount: 20 },
+      ],
+      priority: 106,
+      isOneTime: true,
+      maxExecutionsPerUser: 1,
+      cooldownMinutes: 0,
+      dailyCap: 1,
+      requireVerifiedEvent: false,
+      status: 'active',
+      publishAt: null,
+      expireAt: null,
+      campaignId: null,
+      version: 1,
+      createdBy: 'مدیر سامانه',
+      createdAt: SEED_TIME,
+      updatedAt: SEED_TIME,
+    },
+  ];
+}
+
+export function ensureOnboardingMilestonesInSnapshot(
+  state: GamificationDatabaseSnapshot
+): boolean {
+  let changed = false;
+
+  const defaultEvents = createDefaultEventDefinitions();
+  const requiredEventCodes = new Set([
+    'UserRegistered',
+    'ProfileCompleted',
+    'FirstActivityRegistered',
+  ]);
+  for (const def of defaultEvents) {
+    if (!requiredEventCodes.has(def.code)) continue;
+    const exists = state.eventDefinitions.some((e) => e.code === def.code);
+    if (!exists) {
+      state.eventDefinitions.push(def);
+      changed = true;
+    }
+  }
+
+  const defaultOnboardingRules = createOnboardingMilestoneRules();
+  for (const rule of defaultOnboardingRules) {
+    const exists = state.rules.some((r) => r.id === rule.id || r.code === rule.code);
+    if (!exists) {
+      state.rules.unshift(rule);
+      state.ruleVersions.unshift({
+        id: `rv-${rule.id}-v1`,
+        ruleId: rule.id,
+        version: 1,
+        snapshot: JSON.parse(JSON.stringify(rule)) as GamificationRule,
+        changeNote: 'افزودن قانون پیش‌فرض امتیاز مراحل اولیه کاربر',
+        publishedBy: 'سامانه اشراق',
+        publishedAt: new Date().toISOString(),
+      });
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
 function createDefaultRules(): GamificationRule[] {
   return [
+    ...createOnboardingMilestoneRules(),
     {
       id: 'rule_skill_verified_single',
       code: 'rule_skill_verified_single',

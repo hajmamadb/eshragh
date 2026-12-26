@@ -1,6 +1,9 @@
 import { openDatabase } from '../database/unified';
 import { DatabaseSync } from 'node:sqlite';
-import { createInitialGamificationSeed } from '../../src/gamification/seed';
+import {
+  createInitialGamificationSeed,
+  ensureOnboardingMilestonesInSnapshot,
+} from '../../src/gamification/seed';
 import { GamificationDatabaseSnapshot } from '../../src/gamification/types';
 
 // ============================================================================
@@ -87,7 +90,11 @@ export class GamificationSqliteRepository {
         .all();
       snapshot[spec.key] = rows.map((row) => JSON.parse(String(row.payload)));
     }
-    return snapshot as unknown as GamificationDatabaseSnapshot;
+    const loaded = snapshot as unknown as GamificationDatabaseSnapshot;
+    if (ensureOnboardingMilestonesInSnapshot(loaded)) {
+      this.saveSnapshot(loaded);
+    }
+    return loaded;
   }
 
   public getSnapshot(): GamificationDatabaseSnapshot {

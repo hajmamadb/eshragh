@@ -106,3 +106,15 @@ test('/points user score page parses and builds canonically', () => {
   assert.equal(meta.routePath, '/points');
   assert.equal(meta.titleFa, 'امتیازات من');
 });
+
+test('/services and /admin/hub-services parse and build canonically', () => {
+  const userSrv = parseAppLocation({ pathname: '/services', search: '', hash: '' });
+  assert.equal(userSrv.page, 'services');
+  assert.equal(buildAppRouteUrl({ page: 'services' }), '/services');
+  assert.equal(getPageMetaForContext('services').titleFa, 'خدمات اشراق');
+
+  const adminSrv = parseAppLocation({ pathname: '/admin/hub-services', search: '', hash: '' });
+  assert.equal(adminSrv.page, 'admin');
+  assert.equal(adminSrv.adminSection, 'hub-services');
+  assert.equal(buildAppRouteUrl({ page: 'admin', adminSection: 'hub-services' }), '/admin/hub-services');
+});
