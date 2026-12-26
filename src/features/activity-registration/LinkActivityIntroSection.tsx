@@ -53,6 +53,7 @@ import {
   normalizeSafeHttpUrl,
   sanitizeDigitsOnly,
 } from '../../lib/validation';
+import { humanizePersianDisplayToken } from '../../lib/smart-dossier-engine';
 import {
   analyzeLinksWithAi,
   generateVerificationCode,
@@ -2378,20 +2379,20 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               </div>
               {preview.detectedSpecialty && (
                 <div className="flex items-center justify-between gap-2 border-t border-ui-border pt-2">
-                  <span className="text-status-gray">تخصص</span>
+                  <span className="text-status-gray">حوزه و تخصص</span>
                   <span className="font-bold text-brand-primary text-end">
-                    {preview.detectedSpecialty}
+                    {humanizePersianDisplayToken(preview.detectedSpecialty) || preview.detectedSpecialty}
                   </span>
                 </div>
               )}
-              {preview.detectedTendency && (
+              {preview.detectedTendency && humanizePersianDisplayToken(preview.detectedTendency) && (
                 <div className="flex items-center justify-between gap-2 border-t border-ui-border pt-2">
                   <span className="inline-flex items-center gap-1 text-status-gray">
                     <Compass className="h-3.5 w-3.5 text-brand-tertiary" />
-                    <span>گرایش</span>
+                    <span>گرایش / مهارت رسمی</span>
                   </span>
                   <span className="font-bold text-brand-text text-end">
-                    {preview.detectedTendency}
+                    {humanizePersianDisplayToken(preview.detectedTendency)}
                   </span>
                 </div>
               )}
@@ -2401,23 +2402,33 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               <div>
                 <span className="font-bold text-brand-primary">مهارت‌ها: </span>
                 <span className="font-normal text-brand-text">
-                  {preview.detectedSkills.length > 0
-                    ? preview.detectedSkills.join(' · ')
-                    : 'پیشنهاد نشده — قابل تکمیل در اصلاح'}
+                  {(() => {
+                    const cleanSkills = (preview.detectedSkills || [])
+                      .map((s) => humanizePersianDisplayToken(s))
+                      .filter(Boolean);
+                    return cleanSkills.length > 0
+                      ? cleanSkills.join(' · ')
+                      : 'پیشنهاد نشده — قابل تکمیل در اصلاح';
+                  })()}
                 </span>
               </div>
               <div>
                 <span className="font-bold text-brand-primary">قالب‌های ارائه و تولید: </span>
                 <span className="font-normal text-brand-text">
-                  {preview.outputs && preview.outputs.length > 0
-                    ? preview.outputs.join(' · ')
-                    : 'پیشنهاد نشده — قابل تکمیل در اصلاح'}
+                  {(() => {
+                    const cleanOutputs = (preview.outputs || [])
+                      .map((o) => humanizePersianDisplayToken(o))
+                      .filter(Boolean);
+                    return cleanOutputs.length > 0
+                      ? cleanOutputs.join(' · ')
+                      : 'پیشنهاد نشده — قابل تکمیل در اصلاح';
+                  })()}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* 4. Target Audience & Demographics */}
+          {/* 4. Target Audience & Demographics (Deduplicated & 100% Persian) */}
           <div className="rounded-[12px] border border-ui-border bg-ui-subtle p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-primary">
@@ -2427,30 +2438,27 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               <span className="text-[11px] font-medium text-brand-tertiary">پیشنهاد همیار</span>
             </div>
 
-            <div className="text-xs font-bold text-brand-primary">
-              {preview.audiences && preview.audiences.length > 0
-                ? preview.audiences
-                    .map((a) => AUDIENCE_OPTIONS.find((opt) => opt.id === a)?.label || a)
-                    .join(' · ')
-                : 'پیشنهاد نشده — قابل تکمیل در اصلاح'}
-            </div>
-
-            {preview.demographicInsights && (
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-[8px] border border-ui-border bg-brand-surface p-2">
-                  <div className="text-[10px] text-status-gray">مخاطب اصلی</div>
-                  <div className="mt-0.5 font-bold text-brand-primary">
-                    {preview.demographicInsights.primaryAudience}
-                  </div>
-                </div>
-                <div className="rounded-[8px] border border-ui-border bg-brand-surface p-2">
-                  <div className="text-[10px] text-status-gray">گستره جغرافیایی</div>
-                  <div className="mt-0.5 font-bold text-brand-text">
-                    {preview.demographicInsights.geographyScope}
-                  </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="rounded-[8px] border border-ui-border bg-brand-surface p-2">
+                <div className="text-[10px] text-status-gray">مخاطب اصلی</div>
+                <div className="mt-0.5 font-bold text-brand-primary">
+                  {preview.audiences && preview.audiences.length > 0
+                    ? preview.audiences
+                        .map((a) => AUDIENCE_OPTIONS.find((opt) => opt.id === a)?.label || humanizePersianDisplayToken(a))
+                        .filter(Boolean)
+                        .join(' · ')
+                    : humanizePersianDisplayToken(preview.demographicInsights?.primaryAudience || '') ||
+                      'عموم مردم'}
                 </div>
               </div>
-            )}
+              <div className="rounded-[8px] border border-ui-border bg-brand-surface p-2">
+                <div className="text-[10px] text-status-gray">گستره جغرافیایی</div>
+                <div className="mt-0.5 font-bold text-brand-text">
+                  {humanizePersianDisplayToken(preview.demographicInsights?.geographyScope || '') ||
+                    'سراسر ایران'}
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* 7 & 8. Individual/Group + Start & End Dates + Experience */}
@@ -2660,6 +2668,28 @@ export const LinkActivityIntroSection: React.FC<LinkActivityIntroSectionProps> =
               لینکی برای این فعالیت ثبت نشده است (قابل افزودن از بخش اصلاح).
             </div>
           )}
+
+          {/* Verification Next Steps Checklist */}
+          <div className="rounded-[12px] border border-indigo-200 bg-indigo-50/50 p-3 space-y-1.5 text-xs">
+            <div className="font-bold text-indigo-950">
+              گام بعدی پس از انتشار (برای احراز در میزکار):
+            </div>
+            <ul className="list-disc pr-4 space-y-1 text-[11px] text-slate-700 leading-5">
+              {preview.environments && preview.environments.length > 0 && (
+                <li>
+                  <strong>احراز مالکیت محیط:</strong> لینک شناسایی و آمار آن استخراج شد؛ احراز مالکیت کانال/صفحه از طریق کد تأیید یا اسکرین‌شات پنل ادمین در میزکار انجام می‌شود.
+                </li>
+              )}
+              <li>
+                <strong>احراز نقش و مهارت:</strong> ارائه نمونه اثر یا گزارش فعالیت متناسب با نقش‌های پیشنهادی (
+                {(preview.detectedRoles && preview.detectedRoles.length > 0
+                  ? preview.detectedRoles
+                  : [preview.detectedRole]
+                ).join('، ')}
+                ) در میزکار.
+              </li>
+            </ul>
+          </div>
 
           <div className="rounded-[12px] bg-ui-subtle p-3 text-xs font-normal text-status-gray">
             <strong className="font-bold text-brand-primary">توضیح همیار هوشمند: </strong>

@@ -179,6 +179,14 @@ export interface SmartClarificationPlaybook {
   forbidExperienceQuestions: boolean;
   preferLinkOverPlatformQuestion: boolean;
   autoCrawlSubmittedLinks: boolean;
+  forbidFabricatedExperience?: boolean;
+  stripEnglishEnumLeaks?: boolean;
+  requireExplicitOwnershipDisclaimer?: boolean;
+  showVerificationChecklistInPreview?: boolean;
+  minChannelMembersForDistributorRole?: number;
+  minWeeklyPostsForDistributorRole?: number;
+  systemPromptPass1?: string;
+  systemPromptPass2?: string;
   processPromptRules: string;
   defaultEvidencePrompt: string;
   cardPreviewParameters?: CardPreviewParameterPolicy[];

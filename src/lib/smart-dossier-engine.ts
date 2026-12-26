@@ -147,6 +147,25 @@ export const DEFAULT_SMART_CLARIFICATION_PLAYBOOK: SmartClarificationPlaybook = 
   forbidExperienceQuestions: true,
   preferLinkOverPlatformQuestion: true,
   autoCrawlSubmittedLinks: true,
+  forbidFabricatedExperience: true,
+  stripEnglishEnumLeaks: true,
+  requireExplicitOwnershipDisclaimer: true,
+  showVerificationChecklistInPreview: true,
+  minChannelMembersForDistributorRole: 500,
+  minWeeklyPostsForDistributorRole: 3,
+  systemPromptPass1: [
+    'شما «همیار هوشمند کاربر» برای ساخت «کارت استاندارد فعالیت» در سامانه «اشراق» هستید.',
+    'تمام مقادیر قابل نمایش برای کاربر (title, summary, detectedSpecialty, detectedTendency, detectedSkills, outputs, primaryAudience, geographyScope, aiReasoning) باید ۱۰۰٪ فارسی روان باشند؛ هرگز کلیدهای انگلیسی (مثل art_production، audio_content، general_public، iran) یا کدهای داخلی کاتالوگ (مثل SK-096) را در فیلدهای نمایشی ننویسید.',
+    'مسیر ۴ سطحی کاتالوگ ۳۰۱ را دقیق رعایت کنید: detectedRole = نقش، detectedSpecialty = حوزه تخصصی یا تخصص، detectedTendency = گرایش/مهارت رسمی.',
+    'اگر لینک کانال/صفحه فعال با مخاطب و انتشار منظم وجود دارد و کاربر در انتشار آن نقش دارد، نقش «توزیعگر» را نیز در کنار نقش تولیدی لحاظ کنید.',
+    'اگر تاریخ شروع/پایان یا سابقه فعالیت در متن یا داده‌های کرالر وجود ندارد، هرگز سابقه جعلی (مثل «کمتر از یک سال» یا under_1) حدس نزنید و مقدار "" برگردانید.',
+    'هرگز ننویسید «لینک یا مالکیت تأیید شده است»؛ کرالر فقط عمومی بودن لینک و آمار آن را می‌خواند و احراز مالکیت در میزکار انجام می‌شود.',
+  ].join('\n'),
+  systemPromptPass2: [
+    'پاسخ‌های رفتاری کاربر و داده‌های کرالر لینک‌های جدید را در تمام فیلدهای کارت اعمال کنید و مسیر ۴ سطحی کاتالوگ ۳۰۱ را قطعی نمایید.',
+    'تمام فیلدهای نمایشی باید کاملاً فارسی بدون کد انگلیسی یا کد SK-xxx باشند.',
+    'در این مرحله needsClarification باید false و clarificationQuestions آرایه خالی [] باشد.',
+  ].join('\n'),
   processPromptRules: [
     'هرگز از کاربر نپرسید «نقش شما چیست؟» یا «آیا نقش/مهارت X از کاتالوگ ۳۰۱ را دارید؟». کاربر نیازی به دانستن نام رسمی نقش‌ها ندارد.',
     'بر اساس توضیح ولو کوتاه و مبهم کاربر و نزدیک‌ترین مهارت‌های کاتالوگ ۳۰۱، فرضیه‌های محتمل را در ذهن حدس بزنید و فقط با ۱ تا ۲ سؤال رفتاری و روزمره درباره کار واقعی و خروجی ملموس کاربر، حدس را به یقین تبدیل کنید.',
@@ -614,6 +633,65 @@ export function normalizeRoleNameCanonical(role: string): string {
   const cleaned = String(role || '').trim();
   if (cleaned === 'مرجع پاسخ') return 'مرجع پاسخگو';
   return cleaned;
+}
+
+const ENGLISH_ENUM_TO_PERSIAN: Record<string, string> = {
+  art_production: 'تولید اثر هنری',
+  media_content: 'تولید محتوای رسانه‌ای',
+  social_media_mgmt: 'مدیریت شبکه اجتماعی و کانال',
+  religious_propagation: 'تبلیغ و معارف دینی',
+  teaching_training: 'آموزش و تربیت',
+  religious_research: 'پژوهش دینی و فرهنگی',
+  film_documentary: 'فیلم و مستند',
+  graphic_design: 'طراحی گرافیک',
+  programming_tech: 'فناوری و برنامه‌نویسی',
+  cultural_mgmt: 'مدیریت فرهنگی',
+  social_organizational: 'فعالیت اجتماعی و تشکلی',
+  executive_support: 'پشتیبانی اجرایی',
+  group_activity: 'فعالیت گروهی و هیئتی',
+  other_activity: 'سایر فعالیت‌های فرهنگی',
+  audio_content: 'محتوای صوتی',
+  video_content: 'محتوای ویدئویی',
+  text_content: 'محتوای متنی',
+  visual_content: 'محتوای تصویری و گرافیکی',
+  religious_content: 'محتوای دینی و آیینی',
+  educational_content: 'محتوای آموزشی',
+  news_content: 'محتوای خبری و تحلیلی',
+  podcast: 'پادکست',
+  short_video: 'ویدئوی کوتاه و کلیپ',
+  poster: 'پوستر و گرافیک',
+  channel: 'کانال و صفحه رسانه‌ای',
+  website: 'وب‌سایت',
+  general_public: 'عموم مردم',
+  children_teens: 'کودکان و نوجوانان',
+  youth: 'جوانان و دانشجویان',
+  family: 'خانواده',
+  seminary_scholars: 'طلاب و پژوهشگران حوزوی',
+  cultural_media_activists: 'کنشگران فرهنگی و رسانه‌ای',
+  managers_officials: 'مدیران و مسئولان',
+  other_groups: 'سایر مخاطبان',
+  iran: 'سراسر ایران',
+  national: 'سراسر کشور',
+  international: 'بین‌المللی',
+  local: 'محلی و استانی',
+  regional: 'منطقه‌ای',
+  global: 'بین‌المللی',
+};
+
+export function humanizePersianDisplayToken(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  // Strip raw catalog skill IDs like SK-096
+  if (/^SK-\d+$/i.test(trimmed)) return '';
+  const lower = trimmed.toLowerCase();
+  if (ENGLISH_ENUM_TO_PERSIAN[lower]) {
+    return ENGLISH_ENUM_TO_PERSIAN[lower];
+  }
+  // If string is purely snake_case/ASCII enum code without Persian letters, drop it
+  if (/^[a-z0-9_/-]+$/i.test(trimmed) && !/[آ-ی]/.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
 }
 
 export function normalizePersianSearchText(value: string): string {

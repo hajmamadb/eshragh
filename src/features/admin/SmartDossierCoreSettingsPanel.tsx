@@ -1016,11 +1016,114 @@ export const SmartDossierCoreSettingsPanel: React.FC<SmartDossierCoreSettingsPan
                 />
                 <span>بررسی خودکار لینک‌های ارسالی کاربر با کرالر (پلتفرم، اعضا، نرخ انتشار)</span>
               </label>
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playbook.stripEnglishEnumLeaks !== false}
+                  onChange={(e) => updatePlaybook({ stripEnglishEnumLeaks: e.target.checked })}
+                />
+                <span>پاکسازی و فارسی‌سازی خودکار کدهای انگلیسی (art_production، SK-xxx و...)</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playbook.forbidFabricatedExperience !== false}
+                  onChange={(e) => updatePlaybook({ forbidFabricatedExperience: e.target.checked })}
+                />
+                <span>جلوگیری از حدس سابقه جعلی («کمتر از یک سال») در نبود تاریخ یا شاهد واقعی</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playbook.requireExplicitOwnershipDisclaimer !== false}
+                  onChange={(e) =>
+                    updatePlaybook({ requireExplicitOwnershipDisclaimer: e.target.checked })
+                  }
+                />
+                <span>تفکیک صریح شناسایی لینک توسط کرالر از «احراز مالکیت محیط» در میزکار</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playbook.showVerificationChecklistInPreview !== false}
+                  onChange={(e) =>
+                    updatePlaybook({ showVerificationChecklistInPreview: e.target.checked })
+                  }
+                />
+                <span>نمایش چک‌لیست گام بعدی احراز مالکیت و مهارت در کارت پیش‌نمایش</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+              <label className="space-y-1">
+                <span className="block text-[11px] font-bold text-slate-700">
+                  آستانه ممبر کانال برای افزودن خودکار نقش «توزیعگر»:
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={playbook.minChannelMembersForDistributorRole ?? 500}
+                  onChange={(e) =>
+                    updatePlaybook({
+                      minChannelMembersForDistributorRole: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[11px] font-bold text-slate-700">
+                  آستانه پست هفتگی کانال برای افزودن خودکار نقش «توزیعگر»:
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={playbook.minWeeklyPostsForDistributorRole ?? 3}
+                  onChange={(e) =>
+                    updatePlaybook({
+                      minWeeklyPostsForDistributorRole: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
             </div>
 
             <div className="space-y-1">
               <label className="block text-[11px] font-bold text-slate-700">
-                دستورالعمل فرآیند هوش مصنوعی (تزریق مستقیم به پرامپت سیستم):
+                پرامپت سیستمی مرحله ۱ (تحلیل اولیه، استخراج استاندارد فارسی و مسیر ۴ سطحی کاتالوگ ۳۰۱):
+              </label>
+              <textarea
+                rows={5}
+                value={
+                  playbook.systemPromptPass1 ??
+                  DEFAULT_SMART_CLARIFICATION_PLAYBOOK.systemPromptPass1 ??
+                  ''
+                }
+                onChange={(e) => updatePlaybook({ systemPromptPass1: e.target.value })}
+                className="w-full rounded-xl border border-indigo-200 bg-indigo-50/20 p-2.5 text-xs leading-6"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-bold text-slate-700">
+                پرامپت سیستمی مرحله ۲ (قطعی‌سازی کارت پس از پاسخ‌های کاربر و کرال لینک‌ها):
+              </label>
+              <textarea
+                rows={3}
+                value={
+                  playbook.systemPromptPass2 ??
+                  DEFAULT_SMART_CLARIFICATION_PLAYBOOK.systemPromptPass2 ??
+                  ''
+                }
+                onChange={(e) => updatePlaybook({ systemPromptPass2: e.target.value })}
+                className="w-full rounded-xl border border-indigo-200 bg-indigo-50/20 p-2.5 text-xs leading-6"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-bold text-slate-700">
+                دستورالعمل فرآیند تبدیل حدسیات به قطعیات (تزریق مستقیم به پرامپت سیستم):
               </label>
               <textarea
                 rows={4}

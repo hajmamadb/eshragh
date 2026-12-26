@@ -19,6 +19,7 @@ import {
   DEFAULT_CARD_PREVIEW_PARAMETERS,
   DEFAULT_SMART_CLARIFICATION_PLAYBOOK,
   getRoleReportTemplate,
+  humanizePersianDisplayToken,
   normalizeRoleNameCanonical,
   resolveCertaintyQuestionRule,
   searchSmartSkillCatalog,
@@ -1309,33 +1310,44 @@ export function createAiActivityRouter(): express.Router {
         .map(([name, def]) => `- ${name}: ${def}`)
         .join('\n');
 
-      const systemInstruction = `شما «همیار هوشمند کاربر» برای ساخت «کارت استاندارد فعالیت» در سامانه «اشراق» هستید.
+      const editablePass1Prompt =
+        (activePlaybook.systemPromptPass1 || '').trim() ||
+        DEFAULT_SMART_CLARIFICATION_PLAYBOOK.systemPromptPass1 ||
+        '';
+      const editablePass2Prompt =
+        (activePlaybook.systemPromptPass2 || '').trim() ||
+        DEFAULT_SMART_CLARIFICATION_PLAYBOOK.systemPromptPass2 ||
+        '';
+
+      const systemInstruction = `${editablePass1Prompt}
+
   وظیفه شما بررسی لینک‌ها، داده‌های استخراج‌شده توسط کرالر عمومی، توضیحات کاربر و فایل‌های رسانه‌ای پیوست‌شده است تا تا حد ممکن فیلدهای کارت استاندارد فعالیت را پیشنهاد دهید و هر موردی را که قابل تشخیص نبود، در پرسش‌های تعاملی گزینه‌ای از کاربر بپرسید.
 
   فیلدهای کارت استاندارد فعالیت (هر کدام از شواهد قابل تشخیص بود پیشنهاد دهید و اگر نبود خالی یا در پرسش تعاملی بگذارید):
-  1. title: عنوان دقیق و کوتاه فعالیت
-  2. summary: توضیحات روان و خلاصه فعالیت
-  3. detectedSkills و outputs: مهارت‌ها و قالب/خروجی‌های رسانه‌ای (مثل ویدئو کوتاه، پادکست، پوستر، کانال خبری، وبلاگ و...)
+  1. title: عنوان دقیق و کوتاه فعالیت (کاملاً فارسی)
+  2. summary: توضیحات روان و خلاصه فعالیت (فقط بر اساس شواهد واقعی؛ بدون حدس سابقه)
+  3. detectedSkills و outputs: مهارت‌ها (فقط عنوان رسمی فارسی کاتالوگ ۳۰۱ بدون کد SK-xxx) و قالب/خروجی‌های رسانه‌ای به فارسی (مثل ویدئو کوتاه، پادکست، فایل صوتی، پوستر، کانال خبری، وبلاگ)
   4. audiences: مخاطبان هدف از میان مقادیر مجاز
   5. environments: لینک‌ها و عناوین محیط‌های فعالیت
   6. participationTypes: نوع مشارکت (فردی یا گروهی و...)
-  7. startDate و endDate: تاریخ شروع و پایان فعالیت (مثلاً «۱۴۰۱/۰۵» یا «بهار ۱۴۰۲» و در صورت تداوم «ادامه دارد»؛ اگر از متن یا لینک قابل استخراج نیست، هرگز تاریخ جعلی نسازید و مقدار "" برگردانید).
+  7. startDate و endDate: تاریخ شروع و پایان فعالیت (مثلاً «۱۴۰۱/۰۵» یا «بهار ۱۴۰۲» و در صورت تداوم «ادامه دارد»؛ اگر از متن یا لینک قابل استخراج نیست، هرگز تاریخ یا سابقه جعلی نسازید و مقدار "" برگردانید).
 
   تعاریف نقش‌های پیشنهادی اشراق:
   ${roleDefinitionsGuide}
 
   نکته بسیار مهم در لحن:
-  - در تمام متن‌های خروجی (aiReasoning، summary، question، reason، experienceBasis، participationBasis) از ادبیات «پیشنهاد همیار هوشمند» استفاده کنید و به هیچ وجه درباره مراحل احراز هویت یا احراز مالکیت یا رد احراز صحبت نکنید.
+  - در تمام متن‌های خروجی (aiReasoning، summary، question، reason، experienceBasis، participationBasis) از ادبیات «پیشنهاد همیار هوشمند» استفاده کنید؛ هرگز ننویسید «لینک یا مالکیت تأیید شد» (کرالر فقط عمومی بودن لینک و آمار آن را می‌خواند و احراز مالکیت در میزکار انجام می‌شود).
 
   قوانین ارزیابی داخلی نقش و مهارت (roleSkillVerdicts) و پرسش‌های تعاملی:
   ۱. برای هر نقش و مهارت کلیدی، در آرایه roleSkillVerdicts یک شیء بسازید با کلیدهای:
      { id, itemType ("role" | "skill"), name, definition (تعریف دقیق به فارسی), confidencePercent (۰ تا ۱۰۰), status, reasoning, requiredDocumentHint }.
   ۲. آستانه اطمینان مستقیم ۹۰ درصد است:
      - اگر بر اساس شواهد، confidencePercent >= 90 است => status: "confirmed_ai".
-     - اگر در مرحله اول درباره نقش، مهارت، قالب اثر، مخاطب هدف، فردی/گروهی بودن یا بازه زمانی (تاریخ شروع و پایان) ابهام وجود داشت => در clarificationQuestions پرسش گزینه‌ای کوتاه و شفاف بسازید (targetField می‌تواند role, specialty, skills, format, audience, participation, dates باشد).
+     - اگر در مرحله اول درباره کار واقعی کاربر ابهام وجود داشت => در clarificationQuestions پرسش گزینه‌ای کوتاه و رفتاری بسازید.
   ${
     isClarificationFinalPass
-      ? `۳. قانون مرحله نهایی پس از پاسخ کاربر:
+      ? `۳. قانون مرحله نهایی پس از پاسخ کاربر (قابل ویرایش از تنظیمات اساسی):
+${editablePass2Prompt}
      - پاسخ‌های کاربر را در تمام فیلدهای کارت (از جمله audiences، participationTypes، outputs، startDate، endDate، detectedRoles و detectedSkills) اعمال کنید.
      - اگر پاسخ کاربر و شواهد اطمینان را به ۹۰ یا بالاتر رساند => status: "confirmed_ai" و confidencePercent >= 90.
      - اگر کاربر موردی را تأیید کرد ولی شاهد مستقلی در لینک نبود => status: "user_claimed_needs_docs".
@@ -1676,18 +1688,25 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
           ).slice(0, 4)
         : [];
 
+      const stripEnglishLeaks = activePlaybook.stripEnglishEnumLeaks !== false;
+      const cleanDisplayText = (val: string) =>
+        stripEnglishLeaks ? humanizePersianDisplayToken(val) : val.trim();
+
       const sanitizedOutputs = Array.isArray(parsed.outputs)
-        ? parsed.outputs
-            .map((o) => String(o || '').trim())
-            .filter(Boolean)
-            .slice(0, 5)
+        ? Array.from(
+            new Set(
+              parsed.outputs
+                .map((o) => cleanDisplayText(String(o || '')))
+                .filter(Boolean)
+            )
+          ).slice(0, 5)
         : [];
 
       const sanitizedSkills = Array.isArray(parsed.detectedSkills)
         ? Array.from(
             new Set(
               parsed.detectedSkills
-                .map((s) => String(s || '').trim())
+                .map((s) => cleanDisplayText(String(s || '')))
                 .filter(Boolean)
             )
           ).slice(0, 6)
@@ -1697,7 +1716,7 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
         ? Array.from(
             new Set(
               parsed.contentTopics
-                .map((t) => String(t || '').trim())
+                .map((t) => cleanDisplayText(String(t || '')))
                 .filter(Boolean)
             )
           ).slice(0, 6)
@@ -1707,39 +1726,91 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
         ? Array.from(
             new Set(
               parsed.detectedRoles
-                .map((r) => String(r || '').trim().slice(0, 60))
+                .map((r) => normalizeRoleNameCanonical(String(r || '').trim().slice(0, 60)))
                 .filter(Boolean)
             )
           ).slice(0, 4)
         : [];
 
+      // Anchor 4-level 301-catalog path deterministically when a strong catalog match exists
+      let anchoredCatalogEntry:
+        | { role: string; domain: string; specialty: string; tendency: string; officialTitle: string }
+        | undefined;
+      try {
+        const smartRepo = getSmartDossierRepository();
+        const anchorHits = searchSmartSkillCatalog(
+          [cleanDescription, ...sanitizedSkills, String(parsed.detectedSpecialty || '')]
+            .filter(Boolean)
+            .join(' '),
+          smartRepo.listCatalog(),
+          smartRepo.getPolicy(),
+          1
+        );
+        if (anchorHits[0] && anchorHits[0].rawScore >= 18) {
+          anchoredCatalogEntry = anchorHits[0].entry;
+        }
+      } catch {
+        // ignore
+      }
+
       const primaryRoleRaw =
         typeof parsed.detectedRole === 'string' && parsed.detectedRole.trim()
-          ? parsed.detectedRole.trim().slice(0, 60)
-          : sanitizedRolesList[0] || 'آفرینشگر';
+          ? normalizeRoleNameCanonical(parsed.detectedRole.trim().slice(0, 60))
+          : sanitizedRolesList[0] || anchoredCatalogEntry?.role || 'آفرینشگر';
+
+      // Auto-include توزیعگر role when a live crawled channel/page exceeds configured distributor thresholds
+      const crawlerMetricsList = Array.from(crawlerMetricsMap.values());
+      const maxCrawledMembers = crawlerMetricsList.reduce(
+        (max, m) => Math.max(max, Number(String(m.membersCount || '').replace(/[^\d]/g, '')) || 0),
+        0
+      );
+      const maxCrawledWeeklyPosts = crawlerMetricsList.reduce(
+        (max, m) => Math.max(max, Number(String(m.avgPostsLastWeek || '').replace(/[^\d]/g, '')) || 0),
+        0
+      );
+      const minMembersForDist = activePlaybook.minChannelMembersForDistributorRole ?? 500;
+      const minPostsForDist = activePlaybook.minWeeklyPostsForDistributorRole ?? 3;
+      const shouldIncludeDistributor =
+        normalizedLinks.some((l) => l.platform !== 'website') &&
+        (maxCrawledMembers >= minMembersForDist || maxCrawledWeeklyPosts >= minPostsForDist);
 
       const detectedRoles = Array.from(
-        new Set([primaryRoleRaw, ...sanitizedRolesList])
+        new Set([
+          primaryRoleRaw,
+          ...sanitizedRolesList,
+          ...(shouldIncludeDistributor ? ['توزیعگر'] : []),
+        ])
       ).slice(0, 4);
       const detectedRole = detectedRoles[0];
 
-      const detectedSpecialty =
-        typeof parsed.detectedSpecialty === 'string' && parsed.detectedSpecialty.trim()
-          ? parsed.detectedSpecialty.trim().slice(0, 90)
-          : sanitizedSkills[0] || 'تولید و مدیریت محتوای رسانه‌ای';
+      const rawSpecialtyClean = cleanDisplayText(String(parsed.detectedSpecialty || '').slice(0, 90));
+      const rawTendencyClean = cleanDisplayText(String(parsed.detectedTendency || '').slice(0, 90));
 
-      const detectedTendency =
-        typeof parsed.detectedTendency === 'string' && parsed.detectedTendency.trim()
-          ? parsed.detectedTendency.trim().slice(0, 90)
-          : sanitizedTopics[0] || 'معارف دینی و تبیین اجتماعی';
+      const detectedSpecialty = anchoredCatalogEntry
+        ? `${anchoredCatalogEntry.domain} ← ${anchoredCatalogEntry.specialty}`
+        : rawSpecialtyClean || sanitizedSkills[0] || 'تولید و مدیریت محتوای رسانه‌ای';
+
+      const detectedTendency = anchoredCatalogEntry
+        ? anchoredCatalogEntry.tendency || anchoredCatalogEntry.officialTitle
+        : rawTendencyClean || sanitizedTopics[0] || '';
 
       const finalSkills =
         sanitizedSkills.length > 0
           ? sanitizedSkills
-          : ['تولید محتوای رسانه‌ای', 'مدیریت انتشار در شبکه‌های اجتماعی'];
+          : anchoredCatalogEntry
+          ? [anchoredCatalogEntry.officialTitle]
+          : ['تولید محتوای رسانه‌ای'];
 
       const rawExp = String(parsed.experience || '').trim();
-      const sanitizedExp = VALID_EXPERIENCE.has(rawExp) ? rawExp : '';
+      const hasExplicitDurationEvidence =
+        /سال|ماه|سابقه|۱۴۰[۰-۹]|۱۳[89][0-9]|20[12][0-9]/.test(
+          `${cleanDescription} ${livePreviewBlock} ${sanitizedClarificationAnswers.map((a) => a.selectedLabels.join(' ')).join(' ')}`
+        );
+      const sanitizedExp =
+        VALID_EXPERIENCE.has(rawExp) &&
+        (activePlaybook.forbidFabricatedExperience === false || hasExplicitDurationEvidence)
+          ? rawExp
+          : '';
 
       const rawConf = String(parsed.aiConfidence || '').trim();
       const rawConfPercent = Number(parsed.aiConfidencePercent);
@@ -2373,30 +2444,33 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
           ? sanitizedAudiences.map((a) => audienceLabelMap[a] || a).join('، ')
           : 'عموم مخاطبان فارسی‌زبان و علاقه‌مندان معارف';
 
+      const rawPrimaryAudClean =
+        typeof rawDemo.primaryAudience === 'string'
+          ? cleanDisplayText(rawDemo.primaryAudience.slice(0, 120))
+          : '';
+      const rawGeoClean =
+        typeof rawDemo.geographyScope === 'string'
+          ? cleanDisplayText(rawDemo.geographyScope.slice(0, 80))
+          : '';
+
       const demographicInsights = {
-        primaryAudience:
-          typeof rawDemo.primaryAudience === 'string' && rawDemo.primaryAudience.trim()
-            ? rawDemo.primaryAudience.trim().slice(0, 120)
-            : fallbackAudienceStr,
+        primaryAudience: rawPrimaryAudClean || fallbackAudienceStr,
         ageRange:
-          typeof rawDemo.ageRange === 'string' && rawDemo.ageRange.trim()
-            ? rawDemo.ageRange.trim().slice(0, 80)
+          typeof rawDemo.ageRange === 'string' && cleanDisplayText(rawDemo.ageRange)
+            ? cleanDisplayText(rawDemo.ageRange).slice(0, 80)
             : sanitizedAudiences.includes('children_teens')
             ? '۱۲ تا ۱۸ سال'
             : sanitizedAudiences.includes('youth')
             ? '۱۸ تا ۳۵ سال'
             : '۱۸ تا ۴۵ سال',
-        geographyScope:
-          typeof rawDemo.geographyScope === 'string' && rawDemo.geographyScope.trim()
-            ? rawDemo.geographyScope.trim().slice(0, 80)
-            : 'سراسری (مخاطبان فارسی‌زبان ایران)',
+        geographyScope: rawGeoClean || 'سراسر ایران',
         genderBalance:
-          typeof rawDemo.genderBalance === 'string' && rawDemo.genderBalance.trim()
-            ? rawDemo.genderBalance.trim().slice(0, 60)
+          typeof rawDemo.genderBalance === 'string' && cleanDisplayText(rawDemo.genderBalance)
+            ? cleanDisplayText(rawDemo.genderBalance).slice(0, 60)
             : 'ترکیبی (عمومی)',
         activityPulseLabel:
-          typeof rawDemo.activityPulseLabel === 'string' && rawDemo.activityPulseLabel.trim()
-            ? rawDemo.activityPulseLabel.trim().slice(0, 60)
+          typeof rawDemo.activityPulseLabel === 'string' && cleanDisplayText(rawDemo.activityPulseLabel)
+            ? cleanDisplayText(rawDemo.activityPulseLabel).slice(0, 60)
             : avgPostsLastWeek
             ? `${avgPostsLastWeek} انتشار در هفته`
             : 'پایش خودکار فعال',
@@ -2527,10 +2601,18 @@ ${(activePlaybook.cardPreviewParameters && activePlaybook.cardPreviewParameters.
             : [],
           aiConfidence: finalConfidenceBand,
           aiConfidencePercent: finalConfidencePercent,
-          aiReasoning:
-            typeof parsed.aiReasoning === 'string' && parsed.aiReasoning.trim()
-              ? parsed.aiReasoning.trim().slice(0, 420)
-              : 'این پیشنهاد بر اساس تحلیل همیار هوشمند از لینک‌ها، پیوست‌ها و توضیحات شما آماده شده است و قابل اصلاح و تکمیل است.',
+          aiReasoning: (() => {
+            const rawReason =
+              typeof parsed.aiReasoning === 'string' && parsed.aiReasoning.trim()
+                ? parsed.aiReasoning.trim().slice(0, 420)
+                : 'این پیشنهاد بر اساس تحلیل همیار هوشمند از لینک‌ها، پیوست‌ها و توضیحات شما آماده شده است و قابل اصلاح و تکمیل است.';
+            if (activePlaybook.requireExplicitOwnershipDisclaimer === false) {
+              return rawReason;
+            }
+            return rawReason
+              .replace(/لینک([^،.\n]{0,35})تأیید\s*شده/g, 'لینک$1شناسایی شد (احراز مالکیت در میزکار انجام می‌شود)')
+              .replace(/لینک([^،.\n]{0,35})تایید\s*شده/g, 'لینک$1شناسایی شد (احراز مالکیت در میزکار انجام می‌شود)');
+          })(),
           urlContextUsed: urlContextUsed || crawlerMetricsMap.size > 0,
           model: usedModelName,
         },
