@@ -150,8 +150,23 @@ export const DeveloperInlineTextEditor: React.FC<DeveloperInlineTextEditorProps>
     const pickEditableElement = (target: EventTarget | null): HTMLElement | null => {
       if (!(target instanceof HTMLElement)) return null;
       if (target.closest('[data-dev-editor-ignore="true"]')) return null;
+
+      // If the user directly hovers/clicks a leaf container (like a <div>) that holds direct text, allow editing it directly
+      const hasDirectText = Array.from(target.childNodes).some(
+        (n) => n.nodeType === Node.TEXT_NODE && (n.textContent || '').trim().length > 0
+      );
+      if (
+        hasDirectText &&
+        !['INPUT', 'TEXTAREA', 'SELECT', 'SCRIPT', 'STYLE', 'CODE'].includes(target.tagName)
+      ) {
+        const directTxt = getDirectOrLeafText(target);
+        if (directTxt && directTxt.length <= 600) {
+          return target;
+        }
+      }
+
       const candidate = target.closest(
-        'h1, h2, h3, h4, h5, p, button, a, label, th, li, span'
+        'h1, h2, h3, h4, h5, h6, p, button, a, label, th, td, li, span, strong, small, em'
       ) as HTMLElement | null;
       if (!candidate || candidate.closest('[data-dev-editor-ignore="true"]')) return null;
       const txt = getDirectOrLeafText(candidate);

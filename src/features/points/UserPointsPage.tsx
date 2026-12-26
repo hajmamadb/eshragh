@@ -519,9 +519,9 @@ export const UserPointsPage: React.FC<UserPointsPageProps> = ({
                   className="rounded-[14px] border border-ui-border bg-brand-surface p-3.5 flex items-start justify-between gap-3"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-xs font-bold text-brand-primary leading-5">
+                    <h3 className="text-xs font-bold text-brand-primary leading-5">
                       {row.title}
-                    </div>
+                    </h3>
                     <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-status-gray">
                       <span className="rounded bg-ui-subtle px-1.5 py-0.5 font-medium text-brand-text">
                         {row.sourceLabel}
