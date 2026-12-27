@@ -1243,6 +1243,52 @@ export class EshraghCoreDatabase {
     return Boolean(row);
   }
 
+  public getProfileByPhone(phone: string): Record<string, unknown> | null {
+    const normalizedPhone = normalizePhone(toEnglishDigits(phone));
+    if (!normalizedPhone) return null;
+
+    const row = this.db
+      .prepare(
+        `SELECT phone, identifier_value, password_mock, profile_json
+         FROM user_accounts_state
+         WHERE phone = ? AND profile_json IS NOT NULL AND profile_json != ''
+         ORDER BY updated_at DESC
+         LIMIT 1`
+      )
+      .get(normalizedPhone) as Record<string, unknown> | undefined;
+
+    if (row) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(row.profile_json);
+      if (profile && typeof profile === 'object') {
+        const storedPassword = String(row.password_mock || '');
+        const hasPassword = Boolean(storedPassword && storedPassword !== 'eshragh1404');
+        return {
+          ...profile,
+          phone: normalizedPhone,
+          ...(row.identifier_value && !profile.identifierValue
+            ? { identifierValue: String(row.identifier_value) }
+            : {}),
+          ...(hasPassword ? { passwordSet: true } : {}),
+        };
+      }
+    }
+
+    const legacy = this.db
+      .prepare(
+        `SELECT profile_json FROM users_registry
+         WHERE phone = ? AND profile_json IS NOT NULL AND profile_json != ''
+         ORDER BY updated_at DESC LIMIT 1`
+      )
+      .get(normalizedPhone) as { profile_json?: string } | undefined;
+    if (legacy?.profile_json) {
+      const profile = this.safeJsonParse<Record<string, unknown>>(legacy.profile_json);
+      if (profile && typeof profile === 'object') {
+        return { ...profile, phone: normalizedPhone };
+      }
+    }
+    return null;
+  }
+
   public verifyPasswordLogin(
     phone: string,
     identifierValue: string,

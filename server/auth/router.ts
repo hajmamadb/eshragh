@@ -82,7 +82,8 @@ export function createPasswordSessionRouter(
 
       failedAttempts.delete(rateLimitKey);
       issuePasswordVerifiedSession(res, verifiedPhone, db);
-      return res.json({ ok: true });
+      const profile = db.getProfileByPhone(verifiedPhone);
+      return res.json({ ok: true, profile });
     } catch (err) {
       return sendInternalError(res, err, 'خطا در بررسی ورود با گذرواژه.', 'AUTH_PASSWORD_SESSION');
     }

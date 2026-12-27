@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpDown,
   Award,
   CalendarClock,
   CheckCircle2,
@@ -48,6 +49,7 @@ interface UserPointsPageProps {
 
 type PointsTab = 'ledger' | 'skills' | 'peer';
 type LedgerFilter = 'all' | 'active' | 'pending' | 'reversed';
+type LedgerSort = 'newest' | 'oldest' | 'amount_desc' | 'amount_asc' | 'source_asc';
 
 interface UnifiedPointRow {
   id: string;
@@ -96,6 +98,7 @@ export const UserPointsPage: React.FC<UserPointsPageProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<PointsTab>('ledger');
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('all');
+  const [ledgerSort, setLedgerSort] = useState<LedgerSort>('newest');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -250,9 +253,22 @@ export const UserPointsPage: React.FC<UserPointsPageProps> = ({
   }, [peerPointRows, pointTypeMap, userLedgerEntries]);
 
   const filteredLedger = useMemo(() => {
-    if (ledgerFilter === 'all') return unifiedLedger;
-    return unifiedLedger.filter((row) => row.status === ledgerFilter);
-  }, [ledgerFilter, unifiedLedger]);
+    const base =
+      ledgerFilter === 'all'
+        ? unifiedLedger
+        : unifiedLedger.filter((row) => row.status === ledgerFilter);
+    return base.slice().sort((a, b) => {
+      const tA = Date.parse(a.createdAt || '') || 0;
+      const tB = Date.parse(b.createdAt || '') || 0;
+      if (ledgerSort === 'oldest') return tA - tB;
+      if (ledgerSort === 'amount_desc') return b.amount - a.amount || tB - tA;
+      if (ledgerSort === 'amount_asc') return a.amount - b.amount || tB - tA;
+      if (ledgerSort === 'source_asc') {
+        return a.sourceLabel.localeCompare(b.sourceLabel, 'fa') || b.amount - a.amount;
+      }
+      return tB - tA;
+    });
+  }, [ledgerFilter, ledgerSort, unifiedLedger]);
 
   // Totals & Level Progression
   const summary = useMemo(() => {
@@ -465,30 +481,48 @@ export const UserPointsPage: React.FC<UserPointsPageProps> = ({
         <AdminTableSkeleton label="در حال بارگذاری امتیازات کاربر" rows={4} />
       ) : activeTab === 'ledger' ? (
         <section className="space-y-3">
-          {/* Status Filter Pills */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['all', 'همه'],
-                ['active', 'فعال'],
-                ['pending', 'در انتظار تأیید'],
-                ['reversed', 'اصلاح / لغو'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={ledgerFilter === key}
-                onClick={() => setLedgerFilter(key)}
-                className={`min-h-[34px] rounded-[8px] px-3 text-[11px] font-bold transition-colors ${
-                  ledgerFilter === key
-                    ? 'bg-brand-primary text-white'
-                    : 'bg-brand-surface border border-ui-border text-status-gray hover:text-brand-primary'
-                }`}
+          {/* Status Filter Pills + Sort Selector */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['all', 'همه'],
+                  ['active', 'فعال'],
+                  ['pending', 'در انتظار تأیید'],
+                  ['reversed', 'اصلاح / لغو'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={ledgerFilter === key}
+                  onClick={() => setLedgerFilter(key)}
+                  className={`min-h-[34px] rounded-[8px] px-3 text-[11px] font-bold transition-colors ${
+                    ledgerFilter === key
+                      ? 'bg-brand-primary text-white'
+                      : 'bg-brand-surface border border-ui-border text-status-gray hover:text-brand-primary'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <label className="inline-flex items-center gap-1.5 rounded-[8px] border border-ui-border bg-brand-surface px-2.5 min-h-[34px] text-[11px] font-bold text-brand-primary">
+              <ArrowUpDown className="h-3.5 w-3.5 text-brand-secondary shrink-0" />
+              <select
+                aria-label="مرتب‌سازی ریز امتیازات"
+                value={ledgerSort}
+                onChange={(e) => setLedgerSort(e.target.value as LedgerSort)}
+                className="bg-transparent text-[11px] font-bold text-brand-primary focus:outline-none cursor-pointer"
               >
-                {label}
-              </button>
-            ))}
+                <option value="newest">جدیدترین تاریخ</option>
+                <option value="oldest">قدیمی‌ترین تاریخ</option>
+                <option value="amount_desc">بیشترین امتیاز</option>
+                <option value="amount_asc">کمترین امتیاز</option>
+                <option value="source_asc">بر اساس منبع امتیاز</option>
+              </select>
+            </label>
           </div>
 
           {filteredLedger.length === 0 ? (

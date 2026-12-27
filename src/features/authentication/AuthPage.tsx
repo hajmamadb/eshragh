@@ -221,15 +221,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess }) => {
       return;
     }
     try {
-      const result = await loginWithPasswordMock(loginPhone, loginPassword, rememberMe);
-      if (!result.ok) {
-        setLoginError(result.error);
-        return;
-      }
+      // Verify credentials directly against the server DB first (works on any fresh browser/device)
       const verified = await verifyPasswordSession(loginPhone, loginPassword);
       if (!verified.ok) {
         clearAuthSession();
-        setLoginError(verified.message || 'ورود امن با گذرواژه تأیید نشد.');
+        setLoginError(verified.message || 'شماره یا گذرواژه درست نیست.');
+        return;
+      }
+      const result = await loginWithPasswordMock(
+        loginPhone,
+        loginPassword,
+        rememberMe,
+        verified.profile
+      );
+      if (!result.ok) {
+        setLoginError(result.error);
         return;
       }
       onAuthSuccess(result.session, 'ورود به سامانه اشراق با موفقیت انجام شد.');

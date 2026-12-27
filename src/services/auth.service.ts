@@ -201,7 +201,9 @@ async function postOtpRequest(
       },
       body: JSON.stringify(payload),
     });
-    const data = (await response.json().catch(() => ({}))) as OtpRequestResponse;
+    const data = (await response.json().catch(() => ({}))) as OtpRequestResponse & {
+      profile?: UserProfile | null;
+    };
     if (!response.ok || !data.ok) {
       reportDiagnosticEvent(failedEvent, {
         traceId,
@@ -217,6 +219,9 @@ async function postOtpRequest(
             ? data.retryAfterSeconds
             : undefined,
       };
+    }
+    if (operation === 'verify' && data.profile && typeof data.profile === 'object') {
+      cacheVerifiedServerProfile(data.profile);
     }
     reportDiagnosticEvent(succeededEvent, {
       traceId,
@@ -266,6 +271,7 @@ export async function requestBaleApprovalStatus(
     const data = (await response.json()) as {
       ok?: boolean;
       status?: BaleApprovalStatus;
+      profile?: UserProfile | null;
     };
     if (
       !data.ok ||
@@ -274,6 +280,9 @@ export async function requestBaleApprovalStatus(
         data.status !== 'expired')
     ) {
       return { ok: false, errorName: 'InvalidBaleApprovalResponse' };
+    }
+    if (data.status === 'approved' && data.profile && typeof data.profile === 'object') {
+      cacheVerifiedServerProfile(data.profile);
     }
     return { ok: true, status: data.status };
   } catch (error) {
@@ -292,11 +301,32 @@ export function verifyOtpCode(phone: string, code: string): Promise<OtpRequestRe
   );
 }
 
+let cachedServerVerifiedProfile: UserProfile | null = null;
+
+function cacheVerifiedServerProfile(profile: UserProfile | null | undefined): void {
+  if (profile && typeof profile === 'object' && profile.phone) {
+    cachedServerVerifiedProfile = profile;
+  }
+}
+
+function consumeCachedServerProfile(phone: string): UserProfile | null {
+  const target = normalizePhone(phone);
+  if (
+    cachedServerVerifiedProfile &&
+    normalizePhone(cachedServerVerifiedProfile.phone || '') === target
+  ) {
+    const found = cachedServerVerifiedProfile;
+    cachedServerVerifiedProfile = null;
+    return found;
+  }
+  return null;
+}
+
 export async function verifyPasswordSession(
   phone: string,
   password: string,
   identifierValue = ''
-): Promise<{ ok: boolean; message?: string }> {
+): Promise<{ ok: boolean; message?: string; profile?: UserProfile | null }> {
   try {
     const response = await fetch('/api/auth/password-session', {
       method: 'POST',
@@ -315,6 +345,7 @@ export async function verifyPasswordSession(
     const data = (await response.json().catch(() => ({}))) as {
       ok?: boolean;
       message?: string;
+      profile?: UserProfile | null;
     };
     if (!response.ok || !data.ok) {
       return {
@@ -322,7 +353,8 @@ export async function verifyPasswordSession(
         message: data.message || 'ورود امن با گذرواژه در سرور تأیید نشد.',
       };
     }
-    return { ok: true };
+    if (data.profile) cacheVerifiedServerProfile(data.profile);
+    return { ok: true, profile: data.profile ?? null };
   } catch {
     return {
       ok: false,
@@ -705,7 +737,8 @@ export function registerMockUser(
 export async function loginWithPasswordMock(
   phone: string,
   password: string,
-  rememberMe: boolean
+  rememberMe: boolean,
+  serverProfile?: UserProfile | null
 ): Promise<{ ok: true; session: AuthSession } | { ok: false; error: string }> {
   const normalizedPhone = normalizePhone(phone);
   if (!password.trim()) {
@@ -713,58 +746,36 @@ export async function loginWithPasswordMock(
   }
 
   const found = findUserByPhone(normalizedPhone);
-  if (!found) {
+  const effectiveProfile = serverProfile || found?.profile || null;
+  if (!effectiveProfile) {
     return {
       ok: false,
       error: 'حسابی با این شماره یافت نشد. با رمز یک‌بارمصرف وارد شوید یا حساب جدید بسازید.',
     };
   }
-  if (found && !hasConfiguredPassword(found.profile)) {
-    return {
-      ok: false,
-      error: 'برای این حساب هنوز رمز عبور تنظیم نشده است؛ با رمز یک‌بارمصرف وارد شوید.',
-    };
-  }
-  if (
-    found &&
-    (!found.passwordMock || !(await verifyPassword(password, found.passwordMock)))
-  ) {
-    return { ok: false, error: 'رمز عبور واردشده صحیح نیست.' };
+  if (!serverProfile) {
+    if (found && !hasConfiguredPassword(found.profile)) {
+      return {
+        ok: false,
+        error: 'برای این حساب هنوز رمز عبور تنظیم نشده است؛ با رمز یک‌بارمصرف وارد شوید.',
+      };
+    }
+    if (
+      found &&
+      (!found.passwordMock || !(await verifyPassword(password, found.passwordMock)))
+    ) {
+      return { ok: false, error: 'رمز عبور واردشده صحیح نیست.' };
+    }
   }
   const now = new Date().toISOString();
-  const scopeKey = getAccountScopeKey({
-    phone: normalizedPhone,
-    nationality: 'iranian',
-    identifierType: 'national_code',
-    identifierValue: '',
-  });
 
-  const profile: UserProfile = found
-    ? {
-        ...found.profile,
-        passwordSet: true,
-        rememberMe,
-        updatedAt: now,
-      }
-    : {
-        id: `usr_${scopeKey}`,
-        phone: normalizedPhone,
-        nationality: 'iranian',
-        identifierType: 'national_code',
-        identifierValue: '',
-        firstName: 'کاربر',
-        lastName: normalizedPhone.slice(-4),
-        province: '',
-        seminaryStatus: 'non_seminary',
-        nonSeminaryEducation: '',
-        acceptedTerms: true,
-        isPhoneVerifiedMock: true,
-        passwordSet: true,
-        rememberMe,
-        status: 'initial_info',
-        createdAt: now,
-        updatedAt: now,
-      };
+  const profile: UserProfile = {
+    ...effectiveProfile,
+    phone: normalizedPhone,
+    passwordSet: true,
+    rememberMe,
+    updatedAt: now,
+  };
 
   const passwordHash = found?.passwordMock || (await hashPassword(password));
   upsertRegisteredUser(profile, passwordHash);
@@ -844,19 +855,31 @@ export async function loginWithForeignUniqueCodeMock(
   return { ok: true, session };
 }
 
-export function loginWithOtpMock(phone: string, rememberMe = true): AuthSession {
+export function loginWithOtpMock(
+  phone: string,
+  rememberMe = true,
+  serverProfile?: UserProfile | null
+): AuthSession {
   const normalizedPhone = normalizePhone(phone);
   const found = findUserByPhone(normalizedPhone);
+  const resolvedServerProfile = serverProfile || consumeCachedServerProfile(normalizedPhone);
+  const baseProfile = resolvedServerProfile || found?.profile || null;
   const now = new Date().toISOString();
   const scopeKey = getAccountScopeKey({
     phone: normalizedPhone,
-    nationality: 'iranian',
-    identifierType: 'national_code',
-    identifierValue: '',
+    nationality: baseProfile?.nationality || 'iranian',
+    identifierType: baseProfile?.identifierType || 'national_code',
+    identifierValue: baseProfile?.identifierValue || '',
   });
 
-  const profile: UserProfile = found
-    ? { ...found.profile, isPhoneVerifiedMock: true, rememberMe, updatedAt: now }
+  const profile: UserProfile = baseProfile
+    ? {
+        ...baseProfile,
+        phone: normalizedPhone,
+        isPhoneVerifiedMock: true,
+        rememberMe,
+        updatedAt: now,
+      }
     : {
         id: `usr_${scopeKey}`,
         phone: normalizedPhone,

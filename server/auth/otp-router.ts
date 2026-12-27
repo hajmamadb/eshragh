@@ -1,6 +1,7 @@
 import express from 'express';
 import { getBaleBotUrl } from '../bale/client';
 import { issueOtpVerifiedSession } from '../auth-sessions';
+import { getCoreDatabase } from '../database/core';
 import {
   consumeBaleLoginApproval,
   OtpChannelPreference,
@@ -56,7 +57,8 @@ export function createOtpRouter(): express.Router {
       return;
     }
     issueOtpVerifiedSession(res, phone);
-    res.json({ ok: true });
+    const profile = getCoreDatabase().getProfileByPhone(phone);
+    res.json({ ok: true, profile });
   });
 
   router.post('/bale-approval/status', (req, res) => {
@@ -67,8 +69,12 @@ export function createOtpRouter(): express.Router {
       return;
     }
     const approval = consumeBaleLoginApproval(token);
-    if (approval.status === 'approved' && approval.phone) issueOtpVerifiedSession(res, approval.phone);
-    res.json({ ok: true, status: approval.status });
+    let profile: Record<string, unknown> | null = null;
+    if (approval.status === 'approved' && approval.phone) {
+      issueOtpVerifiedSession(res, approval.phone);
+      profile = getCoreDatabase().getProfileByPhone(approval.phone);
+    }
+    res.json({ ok: true, status: approval.status, ...(profile ? { profile } : {}) });
   });
   return router;
 }
