@@ -20,6 +20,7 @@ interface MobileAppShellProps {
   fullBleed?: boolean;
   onSelectTab: (tab: MobileNavTab) => void;
   onOpenPoints?: () => void;
+  onOpenNotifications?: () => void;
   onOpenAdmin?: () => void;
   onLogout: () => void;
   children: React.ReactNode;
@@ -34,6 +35,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   fullBleed = false,
   onSelectTab,
   onOpenPoints,
+  onOpenNotifications,
   onOpenAdmin,
   onLogout,
   children,
@@ -85,6 +87,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                 user={user}
                 unreadDirectCount={unreadDirectCount}
                 onSelectTab={onSelectTab}
+                onOpenNotifications={onOpenNotifications}
               />
 
               <button

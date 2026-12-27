@@ -12,6 +12,7 @@ export type AppPageKey =
   | 'group-profile'
   | 'points'
   | 'services'
+  | 'notifications'
   | 'admin';
 
 export type AdminNavGroupKey =
@@ -433,6 +434,14 @@ export const APP_PAGES_CATALOG: AppPageDefinition[] = [
     moduleGroup: 'portal',
     requiresAuth: true,
   },
+  {
+    pageKey: 'notifications',
+    code: 'NTFS',
+    routePath: '/notifications',
+    titleFa: 'اطلاعیه‌ها و پیام‌ها',
+    moduleGroup: 'portal',
+    requiresAuth: true,
+  },
   ...Object.values(ADMIN_SECTION_META).map((meta) => ({
     pageKey: `admin-${meta.key}`,
     code: meta.code,
@@ -568,6 +577,9 @@ export function parseAppLocation(loc: {
   if (cleanPath === '/services') {
     return { page: 'services' };
   }
+  if (cleanPath === '/notifications') {
+    return { page: 'notifications' };
+  }
   if (cleanPath.startsWith('/group/')) {
     const encoded = cleanPath.slice('/group/'.length);
     try {
@@ -620,6 +632,8 @@ export function buildAppRouteUrl(params: {
       return '/points';
     case 'services':
       return '/services';
+    case 'notifications':
+      return '/notifications';
     case 'group-profile':
       return params.groupName
         ? `/group/${encodeURIComponent(params.groupName)}`

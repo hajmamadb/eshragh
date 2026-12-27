@@ -264,6 +264,7 @@ export class EshraghCoreDatabase {
     this.seedSystemAdminsFromEnvironment();
     this.installAccountHistory();
     this.ensureSkillEvaluationColumns();
+    this.ensureBaleOutboxColumns();
     this.syncPagesRegistry();
     this.seedReferenceCatalogsIfEmpty();
     this.seedGroupsRegistryIfEmpty();
@@ -449,6 +450,115 @@ export class EshraghCoreDatabase {
     return trimmed;
   }
 
+  private ensureBaleOutboxColumns(): void {
+    try {
+      const cols = this.db
+        .prepare('PRAGMA table_info(bale_notification_outbox)')
+        .all() as Array<{ name: string }>;
+      const names = new Set(cols.map((c) => c.name));
+      if (!names.has('button_text')) {
+        this.db.exec(
+          "ALTER TABLE bale_notification_outbox ADD COLUMN button_text TEXT NOT NULL DEFAULT ''"
+        );
+      }
+      if (!names.has('callback_data')) {
+        this.db.exec(
+          "ALTER TABLE bale_notification_outbox ADD COLUMN callback_data TEXT NOT NULL DEFAULT ''"
+        );
+      }
+    } catch {
+      // ignore if table freshly created
+    }
+  }
+
+  public createBaleCallbackIntent(input: {
+    phone: string;
+    chatId?: string;
+    targetPath?: string;
+    purpose?: string;
+    ttlMs?: number;
+  }): string | null {
+    const cleanPhone = normalizePhone(input.phone);
+    if (!/^09\d{9}$/.test(cleanPhone)) return null;
+    const linkedChatId = this.getBaleChatId(cleanPhone);
+    if (!linkedChatId) return null;
+    if (input.chatId && String(input.chatId).trim() !== linkedChatId) return null;
+
+    const targetPath = this.sanitizeInternalTargetPath(input.targetPath);
+    const purpose = String(input.purpose || 'notification').trim().slice(0, 60) || 'notification';
+    const now = Date.now();
+    const ttlMs = Math.max(
+      60_000,
+      Math.min(14 * 24 * 60 * 60 * 1000, Number(input.ttlMs || 7 * 24 * 60 * 60 * 1000))
+    );
+    const intentId = crypto.randomBytes(12).toString('base64url'); // 16 URL-safe chars
+
+    this.db.prepare('DELETE FROM bale_callback_intents WHERE expires_at_ms <= ?').run(now);
+    this.db
+      .prepare(
+        `INSERT INTO bale_callback_intents
+          (intent_id, phone, chat_id, target_path, purpose, expires_at_ms, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(intentId, cleanPhone, linkedChatId, targetPath, purpose, now + ttlMs, now);
+
+    return `open_esh_${intentId}`;
+  }
+
+  public mintOneTimeLinkFromBaleCallback(input: {
+    intentId: string;
+    senderChatId: string;
+  }): { ok: true; shortUrl: string; targetPath: string } | { ok: false; reason: 'invalid' | 'expired' | 'forbidden' | 'unlinked' } {
+    const cleanIntentId = String(input.intentId || '').trim();
+    const cleanSenderChatId = String(input.senderChatId || '').trim();
+    if (!/^[A-Za-z0-9_-]{8,32}$/.test(cleanIntentId) || !/^\d+$/.test(cleanSenderChatId)) {
+      return { ok: false, reason: 'invalid' };
+    }
+    const now = Date.now();
+    const row = this.db
+      .prepare(
+        `SELECT intent_id, phone, chat_id, target_path, purpose, expires_at_ms
+         FROM bale_callback_intents WHERE intent_id = ?`
+      )
+      .get(cleanIntentId) as
+      | {
+          intent_id: string;
+          phone: string;
+          chat_id: string;
+          target_path: string;
+          purpose: string;
+          expires_at_ms: number;
+        }
+      | undefined;
+
+    if (!row) return { ok: false, reason: 'invalid' };
+    if (Number(row.expires_at_ms) <= now) {
+      this.db.prepare('DELETE FROM bale_callback_intents WHERE intent_id = ?').run(cleanIntentId);
+      return { ok: false, reason: 'expired' };
+    }
+    // CRITICAL SECURITY CHECK: Only the exact Bale owner whose chat_id matches may mint a link
+    if (row.chat_id !== cleanSenderChatId) {
+      return { ok: false, reason: 'forbidden' };
+    }
+    // Re-verify Bale link is still active for this phone
+    if (this.getBaleChatId(row.phone) !== cleanSenderChatId) {
+      this.db.prepare('DELETE FROM bale_callback_intents WHERE intent_id = ?').run(cleanIntentId);
+      return { ok: false, reason: 'unlinked' };
+    }
+
+    // Mint strictly SINGLE-USE (maxUses: 1), 60-second short link
+    const shortUrl = this.createBaleMagicShortLink({
+      phone: row.phone,
+      chatId: cleanSenderChatId,
+      targetPath: row.target_path,
+      purpose: row.purpose,
+      ttlMs: 60_000,
+      maxUses: 1,
+    });
+    if (!shortUrl) return { ok: false, reason: 'unlinked' };
+    return { ok: true, shortUrl, targetPath: row.target_path };
+  }
+
   public createBaleMagicShortLink(input: {
     phone: string;
     chatId?: string;
@@ -531,9 +641,13 @@ export class EshraghCoreDatabase {
       return { ok: false, reason: 'unlinked' };
     }
 
-    this.db
-      .prepare('UPDATE bale_magic_links SET used_count = used_count + 1 WHERE code = ?')
-      .run(code);
+    if (Number(row.used_count) + 1 >= Number(row.max_uses)) {
+      this.db.prepare('DELETE FROM bale_magic_links WHERE code = ?').run(code);
+    } else {
+      this.db
+        .prepare('UPDATE bale_magic_links SET used_count = used_count + 1 WHERE code = ?')
+        .run(code);
+    }
 
     return {
       ok: true,
@@ -543,7 +657,12 @@ export class EshraghCoreDatabase {
     };
   }
 
-  public queueBaleNotification(id: string, chatId: string, message: string): boolean {
+  public queueBaleNotification(
+    id: string,
+    chatId: string,
+    message: string,
+    button?: { text: string; callbackData: string }
+  ): boolean {
     const cleanId = String(id || '').trim();
     const cleanChatId = String(chatId || '').trim();
     const rawMessage = String(message || '').trim();
@@ -553,14 +672,16 @@ export class EshraghCoreDatabase {
       characters.length > 4096
         ? `${characters.slice(0, 4095).join('')}…`
         : rawMessage;
+    const buttonText = String(button?.text || '').trim().slice(0, 120);
+    const callbackData = String(button?.callbackData || '').trim().slice(0, 120);
     const now = Date.now();
     this.db
       .prepare(
         `INSERT OR IGNORE INTO bale_notification_outbox
-          (id, chat_id, message_text, status, next_attempt_at_ms, created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, 'pending', ?, ?, ?)`
+          (id, chat_id, message_text, button_text, callback_data, status, next_attempt_at_ms, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
       )
-      .run(cleanId, cleanChatId, cleanMessage, now, now, now);
+      .run(cleanId, cleanChatId, cleanMessage, buttonText, callbackData, now, now, now);
     return true;
   }
 
@@ -573,19 +694,20 @@ export class EshraghCoreDatabase {
     const cleanPhone = normalizePhone(phone);
     const chatId = this.getBaleChatId(cleanPhone);
     if (!chatId) return false;
-    let finalMessage = String(message || '').trim();
+    const finalMessage = String(message || '').trim();
+    let button: { text: string; callbackData: string } | undefined;
     if (finalMessage && options?.targetPath) {
-      const shortLink = this.createBaleMagicShortLink({
+      const callbackData = this.createBaleCallbackIntent({
         phone: cleanPhone,
         chatId,
         targetPath: options.targetPath,
         purpose: options.purpose || 'notification',
       });
-      if (shortLink) {
-        finalMessage = `${finalMessage}\n\nورود مستقیم و مشاهده:\n${shortLink}`;
+      if (callbackData) {
+        button = { text: 'ورود مستقیم و مشاهده در اشراق', callbackData };
       }
     }
-    return this.queueBaleNotification(id, chatId, finalMessage);
+    return this.queueBaleNotification(id, chatId, finalMessage, button);
   }
 
   public queueBaleBroadcast(
@@ -598,33 +720,36 @@ export class EshraghCoreDatabase {
     if (!cleanId || !cleanMessage) return 0;
     let queued = 0;
     for (const link of this.listBaleChatLinks()) {
-      let personalized = cleanMessage;
+      let button: { text: string; callbackData: string } | undefined;
       if (options?.targetPath) {
-        const shortLink = this.createBaleMagicShortLink({
+        const callbackData = this.createBaleCallbackIntent({
           phone: link.phone,
           chatId: link.chatId,
           targetPath: options.targetPath,
           purpose: options.purpose || 'announcement',
         });
-        if (shortLink) {
-          personalized = `${cleanMessage}\n\nورود مستقیم و مشاهده:\n${shortLink}`;
+        if (callbackData) {
+          button = { text: 'ورود مستقیم و مشاهده در اشراق', callbackData };
         }
       }
-      if (this.queueBaleNotification(`${cleanId}:${link.chatId}`, link.chatId, personalized)) {
+      if (this.queueBaleNotification(`${cleanId}:${link.chatId}`, link.chatId, cleanMessage, button)) {
         queued += 1;
       }
     }
     return queued;
   }
 
-  public claimBaleNotificationBatch(limit = 20): Array<{ id: string; chatId: string; message: string }> {
+  public claimBaleNotificationBatch(
+    limit = 20
+  ): Array<{ id: string; chatId: string; message: string; buttonText?: string; callbackData?: string }> {
     const now = Date.now();
     const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const rows = this.db
         .prepare(
-          `SELECT id, chat_id AS chatId, message_text AS message
+          `SELECT id, chat_id AS chatId, message_text AS message,
+                  button_text AS buttonText, callback_data AS callbackData
            FROM bale_notification_outbox
            WHERE (status = 'pending' AND next_attempt_at_ms <= ?)
               OR (status = 'processing' AND updated_at_ms <= ?)
@@ -635,6 +760,8 @@ export class EshraghCoreDatabase {
           id: string;
           chatId: string;
           message: string;
+          buttonText?: string;
+          callbackData?: string;
         }>;
       const update = this.db.prepare(
         `UPDATE bale_notification_outbox
@@ -707,6 +834,7 @@ export class EshraghCoreDatabase {
     this.db.prepare('DELETE FROM bale_chat_links WHERE chat_id = ?').run(chatId);
     this.db.prepare('DELETE FROM bale_pending_phone_shares WHERE chat_id = ?').run(chatId);
     this.db.prepare('DELETE FROM bale_magic_links WHERE chat_id = ?').run(chatId);
+    this.db.prepare('DELETE FROM bale_callback_intents WHERE chat_id = ?').run(chatId);
     this.db
       .prepare(
         "DELETE FROM bale_notification_outbox WHERE chat_id = ? AND status IN ('pending', 'processing')"
@@ -4079,7 +4207,7 @@ export class EshraghCoreDatabase {
 
       if (sendViaBale) {
         const message = `${title}\n\n${body}`;
-        const announcementTargetPath = `/dashboard?announcement=${encodeURIComponent(id)}`;
+        const announcementTargetPath = `/notifications?announcement=${encodeURIComponent(id)}`;
         if (criteria.mode === 'all') {
           this.queueBaleBroadcast(`announcement:${id}`, message, {
             targetPath: announcementTargetPath,

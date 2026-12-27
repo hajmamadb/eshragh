@@ -13,7 +13,7 @@ interface BaleReplyKeyboardMarkup {
 }
 
 interface BaleInlineKeyboardMarkup {
-  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+  inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
 }
 
 type BaleReplyMarkup = BaleReplyKeyboardMarkup | BaleInlineKeyboardMarkup;
@@ -63,6 +63,34 @@ export async function sendBaleLoginApprovalMessage(
   }
   return sendBaleMessageWithMarkup(chatId, text, {
     inline_keyboard: [[{ text: 'تأیید ورود به اشراق', callback_data: callbackData }]],
+  });
+}
+
+export async function sendBaleInlineCallbackMessage(
+  chatId: string,
+  text: string,
+  buttonText: string,
+  callbackData: string
+): Promise<void> {
+  if (!buttonText.trim() || !/^[A-Za-z0-9_-]{4,120}$/.test(callbackData)) {
+    return sendBaleMessageWithMarkup(chatId, text);
+  }
+  return sendBaleMessageWithMarkup(chatId, text, {
+    inline_keyboard: [[{ text: buttonText.trim(), callback_data: callbackData }]],
+  });
+}
+
+export async function sendBaleInlineUrlMessage(
+  chatId: string,
+  text: string,
+  buttonText: string,
+  url: string
+): Promise<void> {
+  if (!buttonText.trim() || !/^https?:\/\//i.test(url)) {
+    return sendBaleMessageWithMarkup(chatId, text);
+  }
+  return sendBaleMessageWithMarkup(chatId, text, {
+    inline_keyboard: [[{ text: buttonText.trim(), url }]],
   });
 }
 

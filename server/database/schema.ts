@@ -210,6 +210,8 @@ export function initializeCoreSchema(db: DatabaseSync): void {
         id TEXT PRIMARY KEY,
         chat_id TEXT NOT NULL,
         message_text TEXT NOT NULL,
+        button_text TEXT NOT NULL DEFAULT '',
+        callback_data TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending'
           CHECK (status IN ('pending', 'processing', 'sent', 'failed')),
         attempts INTEGER NOT NULL DEFAULT 0,
@@ -236,6 +238,18 @@ export function initializeCoreSchema(db: DatabaseSync): void {
         ON bale_magic_links (chat_id, expires_at_ms);
       CREATE INDEX IF NOT EXISTS idx_bale_magic_links_expires
         ON bale_magic_links (expires_at_ms);
+
+      CREATE TABLE IF NOT EXISTS bale_callback_intents (
+        intent_id TEXT PRIMARY KEY,
+        phone TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        target_path TEXT NOT NULL,
+        purpose TEXT NOT NULL DEFAULT 'notification',
+        expires_at_ms INTEGER NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_bale_callback_intents_chat
+        ON bale_callback_intents (chat_id, expires_at_ms);
 
       CREATE TABLE IF NOT EXISTS role_document_files (
         id TEXT PRIMARY KEY,

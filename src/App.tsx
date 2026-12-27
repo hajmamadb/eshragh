@@ -89,6 +89,7 @@ const GroupProfilePage = lazyWithRetry(() => import('./features/groups/GroupProf
 const MyPage = lazyWithRetry(() => import('./features/my-page/MyPage').then(m => ({ default: m.MyPage })));
 const UserPointsPage = lazyWithRetry(() => import('./features/points/UserPointsPage').then(m => ({ default: m.UserPointsPage })));
 const ServicesHubPage = lazyWithRetry(() => import('./features/services/ServicesHubPage').then(m => ({ default: m.ServicesHubPage })));
+const NotificationsHubPage = lazyWithRetry(() => import('./features/notifications/NotificationsHubPage').then(m => ({ default: m.NotificationsHubPage })));
 
 // Initialize automatic write-through persistence to server SQLite immediately
 initDatabaseStateSync();
@@ -104,6 +105,7 @@ const POST_SETUP_PAGES: AppPage[] = [
   'group-profile',
   'points',
   'services',
+  'notifications',
 ];
 
 interface ToastMessage {
@@ -1021,6 +1023,7 @@ export default function App() {
             currentPage === 'profile-completion' ||
             currentPage === 'role-qa' ||
             currentPage === 'points' ||
+            currentPage === 'notifications' ||
             currentPage === 'activity'
               ? 'dashboard'
               : currentPage === 'group-profile'
@@ -1035,6 +1038,10 @@ export default function App() {
           onSelectTab={handleSelectMobileTab}
           onOpenPoints={() => {
             setCurrentPage('points');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenNotifications={() => {
+            setCurrentPage('notifications');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onOpenAdmin={handleOpenAdmin}
@@ -1160,6 +1167,30 @@ export default function App() {
             <ServicesHubPage
               key={accountScopeKey}
               user={session.user}
+              onNotify={pushToast}
+            />
+          )}
+
+          {currentPage === 'notifications' && (
+            <NotificationsHubPage
+              key={accountScopeKey}
+              user={session.user}
+              unreadDirectCount={unreadDirectCount}
+              onOpenDirect={() => handleSelectMobileTab('direct')}
+              onNavigatePath={(targetPath) => {
+                if (typeof window !== 'undefined') {
+                  window.history.pushState({}, '', targetPath);
+                  const parsed = parseAppLocation(window.location);
+                  if (parsed.directThreadId) {
+                    setDirectTargetThreadId(parsed.directThreadId);
+                    setIsInsideDirectChat(true);
+                  }
+                  if (parsed.page && parsed.page !== 'auth') {
+                    setCurrentPage(parsed.page);
+                  }
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
               onNotify={pushToast}
             />
           )}

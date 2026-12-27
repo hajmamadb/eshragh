@@ -43,6 +43,7 @@ interface NotificationCenterProps {
   user: UserProfile | null;
   unreadDirectCount: number;
   onSelectTab: (tab: MobileNavTab) => void;
+  onOpenNotifications?: () => void;
 }
 
 type NotificationSource = 'announcement' | 'renewal' | 'direct';
@@ -157,6 +158,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   user,
   unreadDirectCount,
   onSelectTab,
+  onOpenNotifications,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [filter, setFilter] = useState<NotificationFilter>('all');
@@ -890,6 +892,22 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 </div>
               )}
             </div>
+
+            {onOpenNotifications && (
+              <div className="border-t border-ui-border bg-ui-subtle/60 px-3 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenNotifications();
+                  }}
+                  className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[11px] bg-brand-primary px-3 text-xs font-bold text-white hover:opacity-95 transition-opacity"
+                >
+                  <Megaphone className="h-3.5 w-3.5" />
+                  <span>مشاهده صفحه کامل اطلاعیه‌ها، پیام‌ها و پشتیبانی</span>
+                </button>
+              </div>
+            )}
           </motion.section>
         )}
       </AnimatePresence>

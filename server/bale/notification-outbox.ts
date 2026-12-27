@@ -1,5 +1,5 @@
 import { getCoreDatabase } from '../database/core';
-import { sendBaleMessage } from './client';
+import { sendBaleInlineCallbackMessage, sendBaleMessage } from './client';
 
 let isDispatching = false;
 
@@ -11,7 +11,16 @@ export async function dispatchBaleNotificationOutbox(): Promise<void> {
     const notifications = db.claimBaleNotificationBatch(10);
     for (const notification of notifications) {
       try {
-        await sendBaleMessage(notification.chatId, notification.message);
+        if (notification.buttonText && notification.callbackData) {
+          await sendBaleInlineCallbackMessage(
+            notification.chatId,
+            notification.message,
+            notification.buttonText,
+            notification.callbackData
+          );
+        } else {
+          await sendBaleMessage(notification.chatId, notification.message);
+        }
         db.markBaleNotificationSent(notification.id);
       } catch (error) {
         const message =

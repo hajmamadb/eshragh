@@ -77,13 +77,14 @@ test('system announcements send full text to linked chats only when Bale deliver
   assert.ok(
     notifications.every(
       (notification) =>
-        notification.message.startsWith('عنوان اطلاعیه\n\nمتن کامل اطلاعیه') &&
-        /https?:\/\/[^/\s]+\/l\/[A-Za-z0-9_-]{8,32}/.test(notification.message)
+        notification.message === 'عنوان اطلاعیه\n\nمتن کامل اطلاعیه' &&
+        Boolean(notification.buttonText) &&
+        /^open_esh_[A-Za-z0-9_-]{8,32}$/.test(String(notification.callbackData || ''))
     )
   );
-  // Each linked user gets a distinct personalized short link
-  const codes = notifications.map((n) => n.message.match(/\/l\/([A-Za-z0-9_-]{8,32})/)?.[1]);
-  assert.equal(new Set(codes).size, 2);
+  // Each linked user gets a distinct owner-bound callback intent (NO forwardable login URL in message text!)
+  const callbacks = notifications.map((n) => n.callbackData);
+  assert.equal(new Set(callbacks).size, 2);
 });
 
 test('system admin seed creates root records from server configuration without source literals', () => {
@@ -314,14 +315,32 @@ test('Bale magic short links require verified Bale link, resist preview bots, au
   db.requestBalePhoneShare(chatId);
   assert.equal(db.linkBaleChat(phone, chatId), true);
 
-  const shortUrl = db.createBaleMagicShortLink({
+  // Create owner-bound Bale callback intent (no raw login URL in message text!)
+  const callbackData = db.createBaleCallbackIntent({
     phone,
     chatId,
     targetPath: '/direct?thread=dm-1',
     purpose: 'direct_message',
   });
-  assert.ok(shortUrl);
-  const code = shortUrl!.split('/l/')[1];
+  assert.ok(callbackData && callbackData.startsWith('open_esh_'));
+  const intentId = callbackData!.slice('open_esh_'.length);
+
+  // Another Bale user clicking a forwarded button MUST be rejected with forbidden
+  const foreignMint = db.mintOneTimeLinkFromBaleCallback({
+    intentId,
+    senderChatId: '99999999',
+  });
+  assert.deepEqual(foreignMint, { ok: false, reason: 'forbidden' });
+
+  // Only the verified Bale owner can mint a strictly single-use 60s link
+  const ownerMint = db.mintOneTimeLinkFromBaleCallback({
+    intentId,
+    senderChatId: chatId,
+  });
+  assert.equal(ownerMint.ok, true);
+  if (!ownerMint.ok) return;
+  const shortUrl = ownerMint.shortUrl;
+  const code = shortUrl.split('/l/')[1];
   assert.match(code, /^[A-Za-z0-9_-]{10,16}$/);
 
   const app = express();
@@ -366,14 +385,21 @@ test('Bale magic short links require verified Bale link, resist preview bots, au
     assert.equal(sessionData.phone, phone);
     assert.equal(sessionData.profile?.firstName, 'محمد');
 
-    // 4. Unlinking Bale (/stop) immediately revokes any active magic links
-    db.unlinkBaleChat(chatId);
-    const afterUnlink = await fetch(`${base}/l/${code}`, {
+    // 4. Single-use burn: reusing the same link a second time MUST FAIL immediately
+    const secondClick = await fetch(`${base}/l/${code}`, {
       headers: { 'User-Agent': 'Mozilla/5.0 Chrome/124.0' },
       redirect: 'manual',
     });
-    assert.equal(afterUnlink.status, 302);
-    assert.match(String(afterUnlink.headers.get('location')), /^\/auth\?bale_link=/);
+    assert.equal(secondClick.status, 302);
+    assert.match(String(secondClick.headers.get('location')), /^\/auth\?bale_link=/);
+
+    // 5. Unlinking Bale (/stop) immediately revokes any active callback intents
+    db.unlinkBaleChat(chatId);
+    const afterUnlinkMint = db.mintOneTimeLinkFromBaleCallback({
+      intentId,
+      senderChatId: chatId,
+    });
+    assert.equal(afterUnlinkMint.ok, false);
   } finally {
     server.close();
   }

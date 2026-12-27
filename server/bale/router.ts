@@ -4,6 +4,7 @@ import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
 import {
   answerBaleCallbackQuery,
   sendBaleContactRequest,
+  sendBaleInlineUrlMessage,
   sendBaleMessage,
 } from './client';
 import { getBaleSettingsRepository } from './settings';
@@ -75,6 +76,47 @@ async function handleUpdate(
       callbackChat?.type === 'private' ||
       (callbackChat?.type === undefined && callbackSenderId !== null && callbackSenderId === callbackChatId);
     if (callbackId && isPrivateChat && callbackChatId) {
+      // 1. On-demand Bale-verified 60s single-use magic link for notifications/announcements
+      const openMatch = /^open_esh_([A-Za-z0-9_-]{8,32})$/.exec(callbackData);
+      if (openMatch) {
+        const minted =
+          callbackSenderId === callbackChatId
+            ? database.mintOneTimeLinkFromBaleCallback({
+                intentId: openMatch[1],
+                senderChatId: callbackSenderId,
+              })
+            : ({ ok: false, reason: 'forbidden' } as const);
+        try {
+          await answerBaleCallbackQuery(
+            callbackId,
+            minted.ok
+              ? 'لینک یک‌بارمصرف اختصاصی شما آماده شد (معتبر ۶۰ ثانیه).'
+              : minted.reason === 'forbidden'
+                ? 'این دکمه فقط برای صاحب حساب معتبر است.'
+                : 'این درخواست منقضی یا لغو شده است.'
+          );
+        } catch {
+          // Non-blocking
+        }
+        if (minted.ok) {
+          await sendBaleInlineUrlMessage(
+            callbackChatId,
+            `لینک یک‌بارمصرف و اختصاصی شما برای ورود بدون رمز (فقط برای ۱ بار باز کردن و تا ۶۰ ثانیه معتبر است — آن را برای دیگران نفرستید):\n${minted.shortUrl}`,
+            'باز کردن در مرورگر',
+            minted.shortUrl
+          );
+        } else {
+          await sendBaleMessage(
+            callbackChatId,
+            minted.reason === 'forbidden'
+              ? 'دسترسی غیرمجاز: این دکمه فقط از حساب بله صاحب پیام قابل استفاده است.'
+              : 'مهلت این درخواست پایان یافته یا اتصال ربات بله شما لغو شده است.'
+          );
+        }
+        return;
+      }
+
+      // 2. OTP quick login approval button
       const tokenMatch = /^otp_approve_([A-Za-z0-9_-]{43})$/.exec(callbackData);
       const result = tokenMatch && callbackSenderId === callbackChatId
         ? approveBaleLogin(

@@ -1,5 +1,5 @@
 import { getCoreDatabase } from '../database/core';
-import { sendBaleMessage } from '../bale/client';
+import { sendBaleInlineCallbackMessage, sendBaleMessage } from '../bale/client';
 import { sendPlainNotificationSms } from '../sms/tsms';
 
 export interface ExpiryDispatchRunSummary {
@@ -147,16 +147,22 @@ export async function runExpiryReminderScan(options?: {
         const chatId = db.getBaleChatIdForPhone(userPhone);
         if (chatId) {
           try {
-            const magicLink = db.createBaleMagicShortLink({
+            const callbackData = db.createBaleCallbackIntent({
               phone: userPhone,
               chatId,
               targetPath: `/my-page?renewalCard=${encodeURIComponent(cardId)}&renewalItem=${encodeURIComponent(itemId)}`,
               purpose: 'skill_expiry_reminder',
             });
-            const baleMessage = magicLink
-              ? `${message}\n\nورود مستقیم و مشاهده:\n${magicLink}`
-              : message;
-            await sendBaleMessage(chatId, baleMessage);
+            if (callbackData) {
+              await sendBaleInlineCallbackMessage(
+                chatId,
+                message,
+                'ورود مستقیم و مشاهده در اشراق',
+                callbackData
+              );
+            } else {
+              await sendBaleMessage(chatId, message);
+            }
             deliveryResults.bale = 'sent';
           } catch (err) {
             deliveryResults.bale = `error:${err instanceof Error ? err.message : 'failed'}`;

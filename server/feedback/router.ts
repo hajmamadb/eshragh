@@ -5,7 +5,7 @@ import {
   FeedbackReportStatus,
 } from '../../src/types/feedback';
 import { EshraghCoreDatabase, getCoreDatabase } from '../database/core';
-import { requireAccess } from '../auth/access-matrix';
+import { requireAccess, resolveCallerIdentity } from '../auth/access-matrix';
 import { sendError, sendInternalError } from '../http/response';
 import { isJsonObject } from '../http/validation';
 
@@ -13,7 +13,23 @@ export function createFeedbackRouter(
   db: EshraghCoreDatabase = getCoreDatabase()
 ): express.Router {
   const router = express.Router();
+  const requireUser = requireAccess('authenticated_user', () => db);
   const requireAdmin = requireAccess('admin', () => db);
+
+  router.get('/mine', requireUser, (req, res) => {
+    try {
+      const caller = resolveCallerIdentity(req, db);
+      const callerPhoneDigits = String(caller.phone || '').replace(/\D/g, '');
+      const all = db.listFeedbackReports({}).reports;
+      const mine = all.filter((report) => {
+        const rp = String(report.reporterPhone || '').replace(/\D/g, '');
+        return Boolean(callerPhoneDigits && rp && rp === callerPhoneDigits);
+      });
+      res.json({ ok: true, reports: mine });
+    } catch (err) {
+      sendInternalError(res, err, 'خطا در دریافت تیکت‌ها و پیام‌های پشتیبانی شما.', 'FEEDBACK_MINE');
+    }
+  });
 
   router.get('/overview', requireAdmin, (_req, res) => {
     try {
