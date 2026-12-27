@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { normalizePhone } from '../../src/lib/validation';
 import { toEnglishDigits } from '../../src/lib/normalization';
 import {
+  getAuthenticatedAppPhone,
   issuePasswordVerifiedSession,
 } from '../auth-sessions';
 import { getCoreDatabase } from '../database/core';
@@ -31,6 +32,16 @@ export function createPasswordSessionRouter(
 ): Router {
   const router = Router();
   const failedAttempts = new Map<string, { count: number; resetAt: number }>();
+
+  router.get('/session', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const phone = getAuthenticatedAppPhone(req, db);
+    if (!phone) {
+      return res.json({ ok: true, authenticated: false });
+    }
+    const profile = db.getProfileByPhone(phone);
+    return res.json({ ok: true, authenticated: true, phone, profile });
+  });
 
   router.post('/password-session', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

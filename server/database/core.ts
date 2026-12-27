@@ -428,6 +428,121 @@ export class EshraghCoreDatabase {
     return rows.map((row) => row.chat_id);
   }
 
+  public listBaleChatLinks(): Array<{ phone: string; chatId: string }> {
+    const rows = this.db
+      .prepare('SELECT phone, chat_id FROM bale_chat_links ORDER BY linked_at')
+      .all() as Array<{ phone: string; chat_id: string }>;
+    return rows.map((row) => ({ phone: row.phone, chatId: row.chat_id }));
+  }
+
+  private sanitizeInternalTargetPath(rawPath: string | undefined): string {
+    const trimmed = String(rawPath || '').trim();
+    if (
+      !trimmed ||
+      !trimmed.startsWith('/') ||
+      trimmed.startsWith('//') ||
+      /[\r\n\\]/.test(trimmed) ||
+      trimmed.length > 400
+    ) {
+      return '/dashboard';
+    }
+    return trimmed;
+  }
+
+  public createBaleMagicShortLink(input: {
+    phone: string;
+    chatId?: string;
+    targetPath?: string;
+    purpose?: string;
+    ttlMs?: number;
+    maxUses?: number;
+  }): string | null {
+    const cleanPhone = normalizePhone(input.phone);
+    if (!/^09\d{9}$/.test(cleanPhone)) return null;
+    // Protocol check: only generate magic login links for verified Bale-linked users
+    const linkedChatId = this.getBaleChatId(cleanPhone);
+    if (!linkedChatId) return null;
+    if (input.chatId && String(input.chatId).trim() !== linkedChatId) return null;
+
+    const targetPath = this.sanitizeInternalTargetPath(input.targetPath);
+    const purpose = String(input.purpose || 'notification').trim().slice(0, 60) || 'notification';
+    const now = Date.now();
+    const ttlMs = Math.max(60_000, Math.min(14 * 24 * 60 * 60 * 1000, Number(input.ttlMs || 72 * 60 * 60 * 1000)));
+    const maxUses = Math.max(1, Math.min(20, Math.floor(Number(input.maxUses || 5))));
+    const code = crypto.randomBytes(8).toString('base64url'); // 11 URL-safe chars, 64 bits entropy
+
+    this.db.prepare('DELETE FROM bale_magic_links WHERE expires_at_ms <= ?').run(now);
+    this.db
+      .prepare(
+        `INSERT INTO bale_magic_links
+          (code, phone, chat_id, target_path, purpose, expires_at_ms, used_count, max_uses, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
+      )
+      .run(code, cleanPhone, linkedChatId, targetPath, purpose, now + ttlMs, maxUses, now);
+
+    const baseOrigin = (
+      process.env.DEPLOY_SITE_URL ||
+      process.env.PUBLIC_SITE_URL ||
+      'https://masalname.ir'
+    ).replace(/\/+$/, '');
+    return `${baseOrigin}/l/${code}`;
+  }
+
+  public consumeBaleMagicShortLink(
+    rawCode: string
+  ):
+    | { ok: true; phone: string; targetPath: string; purpose: string }
+    | { ok: false; reason: 'invalid' | 'expired' | 'unlinked' | 'exhausted' } {
+    const code = String(rawCode || '').trim();
+    if (!/^[A-Za-z0-9_-]{8,32}$/.test(code)) {
+      return { ok: false, reason: 'invalid' };
+    }
+    const now = Date.now();
+    const row = this.db
+      .prepare(
+        `SELECT code, phone, chat_id, target_path, purpose, expires_at_ms, used_count, max_uses
+         FROM bale_magic_links WHERE code = ?`
+      )
+      .get(code) as
+      | {
+          code: string;
+          phone: string;
+          chat_id: string;
+          target_path: string;
+          purpose: string;
+          expires_at_ms: number;
+          used_count: number;
+          max_uses: number;
+        }
+      | undefined;
+
+    if (!row) return { ok: false, reason: 'invalid' };
+    if (Number(row.expires_at_ms) <= now) {
+      this.db.prepare('DELETE FROM bale_magic_links WHERE code = ?').run(code);
+      return { ok: false, reason: 'expired' };
+    }
+    if (Number(row.used_count) >= Number(row.max_uses)) {
+      return { ok: false, reason: 'exhausted' };
+    }
+    // Re-verify protocol: user must STILL be verified & linked to the exact same Bale chat
+    const currentChatId = this.getBaleChatId(row.phone);
+    if (!currentChatId || currentChatId !== row.chat_id) {
+      this.db.prepare('DELETE FROM bale_magic_links WHERE code = ?').run(code);
+      return { ok: false, reason: 'unlinked' };
+    }
+
+    this.db
+      .prepare('UPDATE bale_magic_links SET used_count = used_count + 1 WHERE code = ?')
+      .run(code);
+
+    return {
+      ok: true,
+      phone: row.phone,
+      targetPath: this.sanitizeInternalTargetPath(row.target_path),
+      purpose: row.purpose,
+    };
+  }
+
   public queueBaleNotification(id: string, chatId: string, message: string): boolean {
     const cleanId = String(id || '').trim();
     const cleanChatId = String(chatId || '').trim();
@@ -449,18 +564,55 @@ export class EshraghCoreDatabase {
     return true;
   }
 
-  public queueBaleNotificationForPhone(id: string, phone: string, message: string): boolean {
-    const chatId = this.getBaleChatId(normalizePhone(phone));
-    return chatId ? this.queueBaleNotification(id, chatId, message) : false;
+  public queueBaleNotificationForPhone(
+    id: string,
+    phone: string,
+    message: string,
+    options?: { targetPath?: string; purpose?: string }
+  ): boolean {
+    const cleanPhone = normalizePhone(phone);
+    const chatId = this.getBaleChatId(cleanPhone);
+    if (!chatId) return false;
+    let finalMessage = String(message || '').trim();
+    if (finalMessage && options?.targetPath) {
+      const shortLink = this.createBaleMagicShortLink({
+        phone: cleanPhone,
+        chatId,
+        targetPath: options.targetPath,
+        purpose: options.purpose || 'notification',
+      });
+      if (shortLink) {
+        finalMessage = `${finalMessage}\n\nورود مستقیم و مشاهده:\n${shortLink}`;
+      }
+    }
+    return this.queueBaleNotification(id, chatId, finalMessage);
   }
 
-  public queueBaleBroadcast(id: string, message: string): number {
+  public queueBaleBroadcast(
+    id: string,
+    message: string,
+    options?: { targetPath?: string; purpose?: string }
+  ): number {
     const cleanId = String(id || '').trim();
     const cleanMessage = String(message || '').trim();
     if (!cleanId || !cleanMessage) return 0;
     let queued = 0;
-    for (const chatId of this.listBaleChatIds()) {
-      if (this.queueBaleNotification(`${cleanId}:${chatId}`, chatId, cleanMessage)) queued += 1;
+    for (const link of this.listBaleChatLinks()) {
+      let personalized = cleanMessage;
+      if (options?.targetPath) {
+        const shortLink = this.createBaleMagicShortLink({
+          phone: link.phone,
+          chatId: link.chatId,
+          targetPath: options.targetPath,
+          purpose: options.purpose || 'announcement',
+        });
+        if (shortLink) {
+          personalized = `${cleanMessage}\n\nورود مستقیم و مشاهده:\n${shortLink}`;
+        }
+      }
+      if (this.queueBaleNotification(`${cleanId}:${link.chatId}`, link.chatId, personalized)) {
+        queued += 1;
+      }
     }
     return queued;
   }
@@ -554,6 +706,7 @@ export class EshraghCoreDatabase {
   public unlinkBaleChat(chatId: string): void {
     this.db.prepare('DELETE FROM bale_chat_links WHERE chat_id = ?').run(chatId);
     this.db.prepare('DELETE FROM bale_pending_phone_shares WHERE chat_id = ?').run(chatId);
+    this.db.prepare('DELETE FROM bale_magic_links WHERE chat_id = ?').run(chatId);
     this.db
       .prepare(
         "DELETE FROM bale_notification_outbox WHERE chat_id = ? AND status IN ('pending', 'processing')"
@@ -1979,10 +2132,15 @@ export class EshraghCoreDatabase {
       activity_closed: 'ثبت پایان فعالیت',
       role_confirmed: 'ثبت نهایی نقش',
     };
+    const targetPath =
+      input.notificationType === 'role_confirmed'
+        ? '/my-page'
+        : `/my-page?renewalCard=${encodeURIComponent(input.cardId)}&renewalItem=${encodeURIComponent(input.itemId)}`;
     this.queueBaleNotificationForPhone(
       `renewal:${id}`,
       input.userPhone,
-      `${notificationPrefix[input.notificationType]}\n${input.messageFa}`
+      `${notificationPrefix[input.notificationType]}\n${input.messageFa}`,
+      { targetPath, purpose: input.notificationType }
     );
 
     return {
@@ -3698,7 +3856,11 @@ export class EshraghCoreDatabase {
       this.queueBaleNotificationForPhone(
         `direct-message:${id}`,
         recipientPhone,
-        'پیام تازه‌ای در گفت‌وگوی خصوصی سامانهٔ اشراق دارید. برای مشاهده وارد سامانه شوید.'
+        'پیام تازه‌ای در گفت‌وگوی خصوصی سامانهٔ اشراق دارید.',
+        {
+          targetPath: `/direct?thread=${encodeURIComponent(`dm-${conversationId}`)}`,
+          purpose: 'direct_message',
+        }
       );
       this.db.exec('COMMIT');
     } catch (error) {
@@ -3917,8 +4079,12 @@ export class EshraghCoreDatabase {
 
       if (sendViaBale) {
         const message = `${title}\n\n${body}`;
+        const announcementTargetPath = `/dashboard?announcement=${encodeURIComponent(id)}`;
         if (criteria.mode === 'all') {
-          this.queueBaleBroadcast(`announcement:${id}`, message);
+          this.queueBaleBroadcast(`announcement:${id}`, message, {
+            targetPath: announcementTargetPath,
+            purpose: 'announcement',
+          });
         } else {
           for (const phone of new Set(
             recipients.map((recipient) => recipient.phone).filter(Boolean)
@@ -3926,7 +4092,11 @@ export class EshraghCoreDatabase {
             this.queueBaleNotificationForPhone(
               `announcement:${id}:${phone}`,
               phone,
-              message
+              message,
+              {
+                targetPath: announcementTargetPath,
+                purpose: 'announcement',
+              }
             );
           }
         }

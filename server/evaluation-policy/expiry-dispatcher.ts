@@ -147,7 +147,16 @@ export async function runExpiryReminderScan(options?: {
         const chatId = db.getBaleChatIdForPhone(userPhone);
         if (chatId) {
           try {
-            await sendBaleMessage(chatId, message);
+            const magicLink = db.createBaleMagicShortLink({
+              phone: userPhone,
+              chatId,
+              targetPath: `/my-page?renewalCard=${encodeURIComponent(cardId)}&renewalItem=${encodeURIComponent(itemId)}`,
+              purpose: 'skill_expiry_reminder',
+            });
+            const baleMessage = magicLink
+              ? `${message}\n\nورود مستقیم و مشاهده:\n${magicLink}`
+              : message;
+            await sendBaleMessage(chatId, baleMessage);
             deliveryResults.bale = 'sent';
           } catch (err) {
             deliveryResults.bale = `error:${err instanceof Error ? err.message : 'failed'}`;

@@ -322,6 +322,37 @@ function consumeCachedServerProfile(phone: string): UserProfile | null {
   return null;
 }
 
+export async function fetchServerAuthSession(): Promise<{
+  authenticated: boolean;
+  phone?: string;
+  profile?: UserProfile | null;
+}> {
+  try {
+    const response = await fetch('/api/auth/session', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!response.ok) return { authenticated: false };
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      authenticated?: boolean;
+      phone?: string;
+      profile?: UserProfile | null;
+    };
+    if (!data.ok || !data.authenticated || !data.phone) {
+      return { authenticated: false };
+    }
+    return {
+      authenticated: true,
+      phone: data.phone,
+      profile: data.profile ?? null,
+    };
+  } catch {
+    return { authenticated: false };
+  }
+}
+
 export async function verifyPasswordSession(
   phone: string,
   password: string,

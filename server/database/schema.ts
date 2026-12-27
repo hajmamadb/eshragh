@@ -221,6 +221,22 @@ export function initializeCoreSchema(db: DatabaseSync): void {
       CREATE INDEX IF NOT EXISTS idx_bale_notification_outbox_pending
         ON bale_notification_outbox (status, next_attempt_at_ms, created_at_ms);
 
+      CREATE TABLE IF NOT EXISTS bale_magic_links (
+        code TEXT PRIMARY KEY,
+        phone TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        target_path TEXT NOT NULL,
+        purpose TEXT NOT NULL DEFAULT 'notification',
+        expires_at_ms INTEGER NOT NULL,
+        used_count INTEGER NOT NULL DEFAULT 0,
+        max_uses INTEGER NOT NULL DEFAULT 5,
+        created_at_ms INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_bale_magic_links_chat
+        ON bale_magic_links (chat_id, expires_at_ms);
+      CREATE INDEX IF NOT EXISTS idx_bale_magic_links_expires
+        ON bale_magic_links (expires_at_ms);
+
       CREATE TABLE IF NOT EXISTS role_document_files (
         id TEXT PRIMARY KEY,
         owner_phone TEXT NOT NULL,

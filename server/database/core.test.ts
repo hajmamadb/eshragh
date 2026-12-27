@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import express from 'express';
+import { AddressInfo } from 'node:net';
 import { EshraghCoreDatabase } from './core';
+import { createBaleMagicLinksRouter } from '../short-links/bale-magic-router';
+import { createPasswordSessionRouter } from '../auth/router';
 
 test('system announcements keep read state separate per user', () => {
   const db = new EshraghCoreDatabase(':memory:');
@@ -70,7 +74,16 @@ test('system announcements send full text to linked chats only when Bale deliver
     notifications.map((notification) => notification.chatId).sort(),
     ['20001', '20002']
   );
-  assert.ok(notifications.every((notification) => notification.message === 'عنوان اطلاعیه\n\nمتن کامل اطلاعیه'));
+  assert.ok(
+    notifications.every(
+      (notification) =>
+        notification.message.startsWith('عنوان اطلاعیه\n\nمتن کامل اطلاعیه') &&
+        /https?:\/\/[^/\s]+\/l\/[A-Za-z0-9_-]{8,32}/.test(notification.message)
+    )
+  );
+  // Each linked user gets a distinct personalized short link
+  const codes = notifications.map((n) => n.message.match(/\/l\/([A-Za-z0-9_-]{8,32})/)?.[1]);
+  assert.equal(new Set(codes).size, 2);
 });
 
 test('system admin seed creates root records from server configuration without source literals', () => {
@@ -268,4 +281,100 @@ test('public explore feed and profiles exclude archivedAt cards while retaining 
     storedCards.map((card) => card.id).sort(),
     ['card-active-1', 'card-archived-1']
   );
+});
+
+test('Bale magic short links require verified Bale link, resist preview bots, auto-login via cookie, and revoke on unlink', async () => {
+  const db = new EshraghCoreDatabase(':memory:');
+  const phone = '09123456789';
+  const chatId = '20099';
+
+  db.upsertAccountState(
+    `phone_${phone}`,
+    {
+      userId: 'user-bale-magic',
+      phone,
+      profile: {
+        id: 'user-bale-magic',
+        phone,
+        firstName: 'محمد',
+        lastName: 'بختیاری',
+        identifierValue: '0012345678',
+      },
+    },
+    phone
+  );
+
+  // Unlinked user MUST NOT receive a magic link
+  assert.equal(
+    db.createBaleMagicShortLink({ phone, targetPath: '/direct?thread=dm-1' }),
+    null
+  );
+
+  // Link user in Bale according to protocol
+  db.requestBalePhoneShare(chatId);
+  assert.equal(db.linkBaleChat(phone, chatId), true);
+
+  const shortUrl = db.createBaleMagicShortLink({
+    phone,
+    chatId,
+    targetPath: '/direct?thread=dm-1',
+    purpose: 'direct_message',
+  });
+  assert.ok(shortUrl);
+  const code = shortUrl!.split('/l/')[1];
+  assert.match(code, /^[A-Za-z0-9_-]{10,16}$/);
+
+  const app = express();
+  app.use('/l', createBaleMagicLinksRouter(db));
+  app.use('/api/auth', createPasswordSessionRouter(db));
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Preview bot request MUST NOT consume link or issue cookies
+    const previewRes = await fetch(`${base}/l/${code}`, {
+      headers: { 'User-Agent': 'BaleBot/1.0' },
+      redirect: 'manual',
+    });
+    assert.equal(previewRes.status, 200);
+    assert.equal(previewRes.headers.get('set-cookie'), null);
+
+    // 2. Real browser click issues session cookies and redirects to deep link with bale_auto=1
+    const clickRes = await fetch(`${base}/l/${code}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/124.0' },
+      redirect: 'manual',
+    });
+    assert.equal(clickRes.status, 302);
+    assert.equal(clickRes.headers.get('location'), '/direct?thread=dm-1&bale_auto=1');
+    const setCookies = clickRes.headers.getSetCookie();
+    const appCookie = setCookies.find((c) => c.startsWith('eshragh_app_session='));
+    assert.ok(appCookie, 'Expected eshragh_app_session cookie');
+
+    // 3. Frontend /api/auth/session hydrates full profile from the HttpOnly cookie
+    const sessionRes = await fetch(`${base}/api/auth/session`, {
+      headers: { Cookie: appCookie!.split(';')[0] },
+    });
+    assert.equal(sessionRes.status, 200);
+    const sessionData = (await sessionRes.json()) as {
+      ok: boolean;
+      authenticated: boolean;
+      phone?: string;
+      profile?: { firstName?: string; lastName?: string };
+    };
+    assert.equal(sessionData.authenticated, true);
+    assert.equal(sessionData.phone, phone);
+    assert.equal(sessionData.profile?.firstName, 'محمد');
+
+    // 4. Unlinking Bale (/stop) immediately revokes any active magic links
+    db.unlinkBaleChat(chatId);
+    const afterUnlink = await fetch(`${base}/l/${code}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 Chrome/124.0' },
+      redirect: 'manual',
+    });
+    assert.equal(afterUnlink.status, 302);
+    assert.match(String(afterUnlink.headers.get('location')), /^\/auth\?bale_link=/);
+  } finally {
+    server.close();
+  }
 });

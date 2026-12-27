@@ -43,8 +43,10 @@ import {
 } from './services/activity.service';
 import {
   clearAuthSession,
+  fetchServerAuthSession,
   getAuthSession,
   hasConfiguredPassword,
+  loginWithOtpMock,
   saveAuthSession,
   setRegisteredUserProfile,
   setUserPassword,
@@ -205,6 +207,12 @@ export default function App() {
     };
   }, []);
   const [session, setSession] = useState<AuthSession>(() => getAuthSession());
+  const [isHydratingServerSession, setIsHydratingServerSession] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const saved = getAuthSession();
+    const params = new URLSearchParams(window.location.search);
+    return !saved.isAuthenticated || params.get('bale_auto') === '1';
+  });
   const accountScopeKey = getAccountScopeKey(session.user);
 
   const initialRoute =
@@ -308,6 +316,56 @@ export default function App() {
     },
     []
   );
+
+  useEffect(() => {
+    if (!isHydratingServerSession) return;
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const isBaleAuto = params.get('bale_auto') === '1';
+    void fetchServerAuthSession()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.authenticated && res.phone) {
+          const hydratedSession = loginWithOtpMock(res.phone, true, res.profile);
+          setSession(hydratedSession);
+          const scopeKey = getAccountScopeKey(hydratedSession.user);
+          setActivity(loadActivityRecord(scopeKey));
+          setUnreadDirectCount(getUnreadDirectCount(scopeKey));
+          const parsed = parseAppLocation(window.location);
+          if (parsed.directThreadId) {
+            setDirectTargetThreadId(parsed.directThreadId);
+            setIsInsideDirectChat(true);
+          }
+          if (parsed.exploreUsername) {
+            setExploreTargetUsername(parsed.exploreUsername);
+          }
+          if (parsed.groupName) {
+            setSelectedGroupName(parsed.groupName);
+          }
+          const targetPage: AppPage = !hasCompleteInitialProfile(hydratedSession)
+            ? 'profile-completion'
+            : parsed.page && parsed.page !== 'auth'
+              ? parsed.page
+              : 'dashboard';
+          setCurrentPage(targetPage);
+          if (isBaleAuto) {
+            params.delete('bale_auto');
+            const nextSearch = params.toString();
+            window.history.replaceState(
+              {},
+              '',
+              `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+            );
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsHydratingServerSession(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydratingServerSession]);
 
   useEffect(() => {
     const onError = (event: Event) => pushToast('error', 'خطای ذخیره‌سازی', (event as CustomEvent<string>).detail);
@@ -950,6 +1008,8 @@ export default function App() {
           user={session.user}
           onComplete={handleCompleteInitialProfile}
         />
+      ) : isHydratingServerSession ? (
+        <AppRouteSkeleton />
       ) : currentPage === 'auth' || !session.isAuthenticated || !session.user ? (
         <div data-eshragh-module="AuthPage">
           <AuthPage onAuthSuccess={handleAuthSuccess} />
