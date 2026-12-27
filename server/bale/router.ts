@@ -59,9 +59,11 @@ async function handleUpdate(
   const callback = asRecord(update?.callback_query);
   if (callback) {
     const callbackId =
-      typeof callback.id === 'string' && callback.id.length <= 256
+      typeof callback.id === 'string' && callback.id.length > 0 && callback.id.length <= 256
         ? callback.id
-        : null;
+        : typeof callback.id === 'number' && Number.isSafeInteger(callback.id)
+          ? String(callback.id)
+          : null;
     const callbackMessage = asRecord(callback.message);
     const callbackChat = asRecord(callbackMessage?.chat);
     const callbackSender = asRecord(callback.from);
@@ -69,7 +71,10 @@ async function handleUpdate(
     const callbackSenderId = asChatId(callbackSender?.id);
     const callbackData =
       typeof callback.data === 'string' ? callback.data : '';
-    if (callbackId && callbackChat?.type === 'private' && callbackChatId) {
+    const isPrivateChat =
+      callbackChat?.type === 'private' ||
+      (callbackChat?.type === undefined && callbackSenderId !== null && callbackSenderId === callbackChatId);
+    if (callbackId && isPrivateChat && callbackChatId) {
       const tokenMatch = /^otp_approve_([A-Za-z0-9_-]{43})$/.exec(callbackData);
       const result = tokenMatch && callbackSenderId === callbackChatId
         ? approveBaleLogin(
@@ -87,12 +92,16 @@ async function handleUpdate(
           context: { otpChannel: 'bale' },
         });
       }
-      await answerBaleCallbackQuery(
-        callbackId,
-        result.accepted
-          ? 'ورود تأیید شد. به صفحهٔ ورود برگردید.'
-          : 'درخواست ورود معتبر نیست یا منقضی شده است.'
-      );
+      try {
+        await answerBaleCallbackQuery(
+          callbackId,
+          result.accepted
+            ? 'ورود تأیید شد. به صفحهٔ ورود برگردید.'
+            : 'درخواست ورود معتبر نیست یا منقضی شده است.'
+        );
+      } catch {
+        // Non-blocking: some Bale clients/API versions reject answerCallbackQuery even when callback was valid
+      }
       await sendBaleMessage(
         callbackChatId,
         result.accepted
