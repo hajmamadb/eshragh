@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  Archive,
+  ArchiveRestore,
   ArrowRight,
   Award,
   BarChart3,
@@ -115,6 +117,8 @@ interface ActivityDetailPageProps {
   onBack: () => void;
   onRequestVerifyEnvironment?: (cardId: string, environmentId?: string) => void;
   onUpdateCard?: (updatedCard: ProfileActivityCard) => void;
+  onToggleArchiveCard?: (card: ProfileActivityCard) => void;
+  onRequestDeleteCard?: (card: ProfileActivityCard) => void;
   onRenewalCompleted?: () => void;
   onNotify?: (type: 'success' | 'info' | 'error', title: string, description?: string) => void;
   onSubmitCollaboration: (payload: {
@@ -455,6 +459,8 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
   activityTeamMembers = [],
   onBack,
   onUpdateCard,
+  onToggleArchiveCard,
+  onRequestDeleteCard,
   onRenewalCompleted,
   onNotify,
   onSubmitCollaboration,
@@ -993,14 +999,49 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
 
           {!readOnly &&
             (isOwner ? (
-              <button
-                type="button"
-                onClick={handleOpenEditModal}
-                className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
-              >
-                <Edit3 className="h-4 w-4" />
-                <span>ویرایش و اصلاح</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenEditModal}
+                  className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] bg-brand-gradient px-3.5 text-xs font-bold text-brand-surface shadow-sm"
+                >
+                  <Edit3 className="h-4 w-4" />
+                  <span>ویرایش و اصلاح</span>
+                </button>
+                {onToggleArchiveCard && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleArchiveCard(card)}
+                    className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] border px-3 text-xs font-bold transition-colors ${
+                      card.archivedAt
+                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        : 'border-ui-border-strong bg-brand-surface text-brand-primary hover:bg-ui-primary-soft'
+                    }`}
+                  >
+                    {card.archivedAt ? (
+                      <>
+                        <ArchiveRestore className="h-4 w-4" />
+                        <span>خروج از آرشیو</span>
+                      </>
+                    ) : (
+                      <>
+                        <Archive className="h-4 w-4" />
+                        <span>آرشیو کارت</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                {onRequestDeleteCard && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestDeleteCard(card)}
+                    className="inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>حذف کارت</span>
+                  </button>
+                )}
+              </>
             ) : (
               <button
                 type="button"
@@ -1013,6 +1054,31 @@ export const ActivityDetailPage: React.FC<ActivityDetailPageProps> = ({
             ))}
         </div>
       </div>
+
+      {card.archivedAt && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950">
+          <div className="flex items-start gap-2">
+            <Archive className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <div className="font-extrabold">این کارت فعالیت آرشیو شده است</div>
+              <p className="mt-0.5 text-[11px] leading-5 text-amber-900">
+                کارت‌های آرشیوشده از دید سایر کاربران پنهان و غیرفعال هستند و فقط برای خود شما نمایش
+                داده می‌شوند.
+              </p>
+            </div>
+          </div>
+          {isOwner && !readOnly && onToggleArchiveCard && (
+            <button
+              type="button"
+              onClick={() => onToggleArchiveCard(card)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[10px] border border-amber-400 bg-white px-3 text-[11px] font-bold text-amber-900 hover:bg-amber-100/70 transition-colors"
+            >
+              <ArchiveRestore className="h-3.5 w-3.5" />
+              <span>خروج از آرشیو و فعال‌سازی</span>
+            </button>
+          )}
+        </div>
+      )}
 
       <ExploreItemEvaluationAccordion
         targetType="activity"

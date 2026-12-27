@@ -57,6 +57,8 @@ import {
   UserSkillRecord,
 } from '../../src/gamification/types';
 import { GamificationSqliteRepository, getGamificationRepository } from './database';
+import { getCoreDatabase } from '../database/core';
+import { requireAccess, resolveCallerIdentity } from '../auth/access-matrix';
 import { sendError, sendInternalError } from '../http/response';
 
 // ============================================================================
@@ -577,6 +579,103 @@ export function createGamificationRouter(repo?: GamificationSqliteRepository): e
     if (!reversal) return sendError(res, 400, 'VALIDATION_ERROR', 'تراکنش قابل لغو یافت نشد.');
     return saveAndRespond(res, { reversal });
   });
+
+  // Revoke/deactivate points linked to a deleted activity card (owner or admin)
+  router.post(
+    '/activity-card-deleted',
+    requireAccess('authenticated_user', () => getCoreDatabase()),
+    (req, res) => {
+      const caller = resolveCallerIdentity(req, getCoreDatabase());
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        cardId?: string;
+        caseId?: string;
+        cardTitle?: string;
+        remainingActiveCardsCount?: number;
+        userId?: string;
+      };
+      const cardId = String(body.cardId || '').trim();
+      const caseId = String(body.caseId || '').trim();
+      const cardTitle = String(body.cardTitle || '').trim();
+      const remainingActiveCardsCount = Number(body.remainingActiveCardsCount ?? 0);
+      if (!cardId) {
+        return sendError(res, 400, 'VALIDATION_ERROR', 'شناسه کارت فعالیت الزامی است.');
+      }
+
+      const snap = db.getSnapshot();
+      const callerPhoneDigits = String(caller.phone || '').replace(/\D/g, '');
+      const requestedUserId = caller.isAdmin && body.userId ? String(body.userId).trim() : '';
+      const matchingUserIds = new Set<string>();
+      if (requestedUserId) {
+        matchingUserIds.add(requestedUserId);
+      } else {
+        for (const u of snap.userProfiles) {
+          const uid = String(u.userId || '');
+          if (
+            (callerPhoneDigits && uid.includes(callerPhoneDigits)) ||
+            (caller.phone && uid === `live-${caller.phone}`)
+          ) {
+            matchingUserIds.add(uid);
+          }
+        }
+        if (caller.phone) {
+          matchingUserIds.add(`live-${caller.phone}`);
+          matchingUserIds.add(caller.phone);
+        }
+      }
+
+      const reasonLabel = cardTitle
+        ? `حذف کارت فعالیت «${cardTitle}» توسط کاربر`
+        : `حذف کارت فعالیت (${cardId}) توسط کاربر`;
+      const actorLabel = caller.phone || 'کاربر';
+
+      const targetEntries = snap.pointLedger.filter((entry) => {
+        if (entry.status !== 'active' || entry.amount <= 0) return false;
+        if (matchingUserIds.size > 0 && !matchingUserIds.has(entry.userId)) return false;
+
+        const haystack = `${entry.sourceId || ''} ${entry.reason || ''}`;
+        if (cardId && haystack.includes(cardId)) return true;
+        if (caseId && haystack.includes(caseId)) return true;
+
+        if (
+          remainingActiveCardsCount <= 0 &&
+          (entry.reason.includes('ثبت اولین فعالیت') ||
+            entry.sourceId === 'FirstActivityRegistered' ||
+            (entry.sourceId && entry.sourceId.includes('FirstActivityRegistered')))
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+      let reversedCount = 0;
+      let reversedPointsTotal = 0;
+      for (const entry of targetEntries) {
+        const rev = reversePointLedgerEntry({
+          state: snap,
+          ledgerEntryId: entry.id,
+          reason: reasonLabel,
+          actor: actorLabel,
+        });
+        if (rev) {
+          reversedCount += 1;
+          reversedPointsTotal += entry.amount;
+        }
+      }
+
+      if (remainingActiveCardsCount <= 0 && matchingUserIds.size > 0) {
+        snap.eventLog = snap.eventLog.filter(
+          (ev) =>
+            !(
+              ev.eventType === 'FirstActivityRegistered' &&
+              matchingUserIds.has(ev.userId)
+            )
+        );
+      }
+
+      syncAllUsersProgress(snap);
+      return saveAndRespond(res, { reversedCount, reversedPointsTotal });
+    }
+  );
 
   router.post('/user-badges/:grantId/status', (req, res) => {
     const { nextStatus, reason, actor } = req.body as {

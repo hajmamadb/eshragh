@@ -98,16 +98,21 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
   const { entries: catalogEntries } = useRoleSkillsCatalog();
 
+  const visibleItems = useMemo(
+    () => items.filter((item) => !item.card?.archivedAt),
+    [items]
+  );
+
   const resolvedRoleSkills = useMemo(() => {
     const reviewStore = loadAdminReviewStore();
     return resolveUserRoleSkills(
-      items.map((item) => ({ card: item.card, itemId: item.id })),
+      visibleItems.map((item) => ({ card: item.card, itemId: item.id })),
       catalogEntries,
       reviewStore
     );
-  }, [items, catalogEntries]);
+  }, [visibleItems, catalogEntries]);
 
-  const primary = items[0];
+  const primary = visibleItems[0] || items[0];
 
   const aggregated = useMemo(() => {
     const skillsMap = new Map<string, boolean>();
@@ -310,7 +315,7 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
           <div className="mt-2.5 grid w-full max-w-[270px] grid-cols-3 gap-1 text-center tabular-nums">
             <div className="flex flex-col items-center">
               <span className="text-[18px] font-extrabold leading-tight text-[#242760]">
-                {toPersianDigits(items.length)}
+                {toPersianDigits(visibleItems.length)}
               </span>
               <span className="text-[10.5px] font-medium text-[#757B8C]">فعالیت‌ها</span>
             </div>
@@ -509,7 +514,7 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
       >
         {activeTab === 'grid' ? (
           <div className="grid grid-cols-3 gap-2">
-            {items.map((item, idx) => {
+            {visibleItems.map((item, idx) => {
               const grad = COVER_FALLBACK_GRADIENTS[idx % COVER_FALLBACK_GRADIENTS.length];
               const firstPlatform = item.card.environments[0]?.platform;
               return (
@@ -565,7 +570,7 @@ export const ExploreUserProfilePage: React.FC<ExploreUserProfilePageProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
-            {items.map((item) => (
+            {visibleItems.map((item) => (
               <article
                 key={item.id}
                 onClick={() => onSelectActivityCard(item.id)}

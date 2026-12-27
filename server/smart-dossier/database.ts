@@ -2810,6 +2810,110 @@ export class SmartDossierRepository {
       createdAt: String(r.created_at || ''),
     }));
   }
+
+  public deleteCardDossierArtifacts(params: {
+    activityCardId: string;
+    userPhone: string;
+    isAdmin?: boolean;
+  }): {
+    deletedCasesCount: number;
+    deletedQueueItemsCount: number;
+    revokedFieldPointsCount: number;
+    revokedFieldPointsTotal: number;
+    deletedNotificationsCount: number;
+    caseIds: string[];
+  } {
+    const cleanCardId = String(params.activityCardId || '').trim();
+    const cleanPhone = String(params.userPhone || '').trim();
+    if (!cleanCardId) {
+      return {
+        deletedCasesCount: 0,
+        deletedQueueItemsCount: 0,
+        revokedFieldPointsCount: 0,
+        revokedFieldPointsTotal: 0,
+        deletedNotificationsCount: 0,
+        caseIds: [],
+      };
+    }
+
+    const matchingCases = this.db
+      .prepare('SELECT id, user_phone FROM smart_skill_cases WHERE activity_card_id = ?')
+      .all(cleanCardId) as Array<{ id: string; user_phone: string }>;
+
+    if (!params.isAdmin) {
+      const foreign = matchingCases.find(
+        (c) => String(c.user_phone || '').trim() && String(c.user_phone || '').trim() !== cleanPhone
+      );
+      if (foreign) {
+        throw new Error('شما مجوز حذف پرونده مربوط به کاربر دیگر را ندارید.');
+      }
+    }
+
+    const caseIds = matchingCases.map((c) => String(c.id));
+    let deletedQueueItemsCount = 0;
+    let revokedFieldPointsCount = 0;
+    let revokedFieldPointsTotal = 0;
+    let deletedNotificationsCount = 0;
+
+    for (const caseId of caseIds) {
+      const qRes = this.db
+        .prepare('DELETE FROM smart_verification_queue_items WHERE case_id = ?')
+        .run(caseId);
+      deletedQueueItemsCount += Number(qRes.changes || 0);
+
+      const fpRows = this.db
+        .prepare('SELECT points FROM smart_dossier_field_points WHERE case_id = ?')
+        .all(caseId) as Array<{ points?: number }>;
+      revokedFieldPointsCount += fpRows.length;
+      revokedFieldPointsTotal += fpRows.reduce((sum, r) => sum + Number(r.points || 0), 0);
+      this.db.prepare('DELETE FROM smart_dossier_field_points WHERE case_id = ?').run(caseId);
+
+      this.db.prepare('DELETE FROM smart_dossier_evidence WHERE case_id = ?').run(caseId);
+
+      const nRes = this.db
+        .prepare('DELETE FROM smart_dossier_notifications WHERE case_id = ?')
+        .run(caseId);
+      deletedNotificationsCount += Number(nRes.changes || 0);
+
+      this.db.prepare('DELETE FROM smart_skill_cases WHERE id = ?').run(caseId);
+
+      const policy = this.getPolicy();
+      this.appendAuditLog({
+        eventType: 'card_deleted',
+        actorId: cleanPhone || 'user',
+        actorRole: params.isAdmin ? 'admin' : 'user',
+        caseId,
+        policyVersion: Number(policy.version || 1),
+        promptVersion: Number(policy.promptVersion || 1),
+        summary: `حذف کارت فعالیت (${cleanCardId}) و غیرفعال‌سازی ${revokedFieldPointsTotal} امتیاز احراز`,
+        payload: {
+          activityCardId: cleanCardId,
+          revokedFieldPointsCount,
+          revokedFieldPointsTotal,
+        },
+      });
+    }
+
+    // Also remove any stray notifications/queue items linked directly by card_id
+    const strayQueue = this.db
+      .prepare('DELETE FROM smart_verification_queue_items WHERE activity_card_id = ?')
+      .run(cleanCardId);
+    deletedQueueItemsCount += Number(strayQueue.changes || 0);
+
+    const strayNotif = this.db
+      .prepare('DELETE FROM smart_dossier_notifications WHERE card_id = ?')
+      .run(cleanCardId);
+    deletedNotificationsCount += Number(strayNotif.changes || 0);
+
+    return {
+      deletedCasesCount: caseIds.length,
+      deletedQueueItemsCount,
+      revokedFieldPointsCount,
+      revokedFieldPointsTotal,
+      deletedNotificationsCount,
+      caseIds,
+    };
+  }
 }
 
 let singleton: SmartDossierRepository | null = null;

@@ -899,7 +899,8 @@ export async function syncLiveUserToGamification(
   const existingSnap = getCachedGamificationSnapshot();
   const prev = existingSnap.userProfiles.find((u) => u.userId === userId);
 
-  const allEnvs = activity.profileCards.flatMap((c) => c.environments || []);
+  const activeCards = activity.profileCards.filter((c) => !c.archivedAt);
+  const allEnvs = activeCards.flatMap((c) => c.environments || []);
   const verifiedEnvs = allEnvs.filter((e) => e.verificationStatus === 'verified');
   const verifiedPlatforms = Array.from(new Set(verifiedEnvs.map((e) => e.platform)));
 
@@ -919,7 +920,7 @@ export async function syncLiveUserToGamification(
   const existingSkillsByTitle = new Map((prev?.skills || []).map((s) => [s.skillTitle, s]));
   const mergedSkills: UserSkillRecord[] = [...(prev?.skills || [])];
 
-  for (const card of activity.profileCards) {
+  for (const card of activeCards) {
     for (const skName of card.detectedSkills || []) {
       if (!skName || existingSkillsByTitle.has(skName)) continue;
       const verdict = (card.roleSkillVerdicts || []).find(
@@ -986,7 +987,7 @@ export async function syncLiveUserToGamification(
     }
   }
 
-  const participationTypes = activity.profileCards.flatMap((c) => c.participationTypes || []);
+  const participationTypes = activeCards.flatMap((c) => c.participationTypes || []);
   const activityIdentityMode: UserGamificationProfile['activityIdentityMode'] =
     existingOrgs.some((o) => o.type === 'organization')
       ? 'organization'
@@ -1028,7 +1029,7 @@ export async function syncLiveUserToGamification(
     verifiedPlatformTypes: verifiedPlatforms,
     activityIdentityMode,
     activityProfileCompleted:
-      activity.profileCards.length > 0 || Boolean(prev?.activityProfileCompleted),
+      activeCards.length > 0 || Boolean(prev?.activityProfileCompleted),
     organizations: existingOrgs,
     connections: prev?.connections || [],
     referrals: prev?.referrals || [],
@@ -1088,7 +1089,7 @@ export function isUserProfileCompletedForPoints(user: UserProfile): boolean {
 
 export function hasRegisteredActivityForPoints(activity: ActivityRecord): boolean {
   return (
-    activity.profileCards.length > 0 ||
+    activity.profileCards.some((c) => !c.archivedAt) ||
     activity.categories.length > 0 ||
     activity.description.trim().length >= 20
   );

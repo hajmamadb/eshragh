@@ -473,4 +473,57 @@ export const smartDossierService = {
     );
     return res.items;
   },
+
+  async deleteCardArtifacts(params: {
+    cardId: string;
+    caseId?: string;
+    cardTitle?: string;
+    remainingActiveCardsCount: number;
+  }): Promise<{
+    dossierDeletedCases: number;
+    revokedFieldPointsTotal: number;
+    revokedGamificationPointsTotal: number;
+  }> {
+    let dossierDeletedCases = 0;
+    let revokedFieldPointsTotal = 0;
+    let revokedGamificationPointsTotal = 0;
+
+    try {
+      const dossierRes = await apiJson<{
+        ok: boolean;
+        deletedCasesCount?: number;
+        revokedFieldPointsTotal?: number;
+      }>(`/api/smart-dossier/cards/${encodeURIComponent(params.cardId)}`, {
+        method: 'DELETE',
+      });
+      dossierDeletedCases = Number(dossierRes.deletedCasesCount || 0);
+      revokedFieldPointsTotal = Number(dossierRes.revokedFieldPointsTotal || 0);
+    } catch {
+      // Non-blocking if offline or card had no dossier case yet
+    }
+
+    try {
+      const gamRes = await apiJson<{
+        ok: boolean;
+        reversedPointsTotal?: number;
+      }>('/api/gamification/activity-card-deleted', {
+        method: 'POST',
+        body: JSON.stringify({
+          cardId: params.cardId,
+          caseId: params.caseId,
+          cardTitle: params.cardTitle,
+          remainingActiveCardsCount: params.remainingActiveCardsCount,
+        }),
+      });
+      revokedGamificationPointsTotal = Number(gamRes.reversedPointsTotal || 0);
+    } catch {
+      // Non-blocking if gamification service is temporarily unreachable
+    }
+
+    return {
+      dossierDeletedCases,
+      revokedFieldPointsTotal,
+      revokedGamificationPointsTotal,
+    };
+  },
 };

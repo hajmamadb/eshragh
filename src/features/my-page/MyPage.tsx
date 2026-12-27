@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   Award,
   Bell,
   Building2,
@@ -33,6 +35,7 @@ import {
   Shield,
   ShieldCheck,
   Sparkles,
+  Trash2,
   User,
   UserCheck,
   UserPlus,
@@ -40,6 +43,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { ActivityCardDeleteModal } from '../../components/activity/ActivityCardDeleteModal';
 import { ActivityCardSpecs } from '../../components/activity/ActivityCardSpecs';
 import { ActivityCoverPreview } from '../../components/activity/ActivityCoverPreview';
 import { MetricsGrowthChart } from '../../components/activity/MetricsGrowthChart';
@@ -84,6 +88,7 @@ import {
   getCachedSkillEvaluations,
   respondToSkillRenewalInDb,
 } from '../../services/state-sync.service';
+import { smartDossierService } from '../../services/smart-dossier.service';
 import { ActivityRecord, ProfileActivityCard } from '../../types/activity';
 import { ActivityRenewalNotification, SkillEvaluationStore } from '../../types/admin';
 import { ResolvedUserRoleSkill } from '../../types/role';
@@ -473,6 +478,96 @@ export const MyPage: React.FC<MyPageProps> = ({
     [activity.profileCards]
   );
 
+  // Owner sees both active and archived cards (active first, then archived with badge)
+  const ownerProfileCards = useMemo(() => {
+    const active = activity.profileCards.filter((card) => !card.archivedAt);
+    const archived = activity.profileCards.filter((card) => Boolean(card.archivedAt));
+    return [...active, ...archived];
+  }, [activity.profileCards]);
+
+  const [pendingDeleteCard, setPendingDeleteCard] = useState<ProfileActivityCard | null>(null);
+  const [isDeletingCard, setIsDeletingCard] = useState(false);
+
+  const handleToggleArchiveCard = (targetCard: ProfileActivityCard) => {
+    const now = new Date().toISOString();
+    const isCurrentlyArchived = Boolean(targetCard.archivedAt);
+    onChangeActivity({
+      ...activity,
+      profileCards: activity.profileCards.map((c) =>
+        c.id === targetCard.id
+          ? {
+              ...c,
+              archivedAt: isCurrentlyArchived ? undefined : now,
+              updatedAt: now,
+            }
+          : c
+      ),
+      updatedAt: now,
+    });
+    if (isCurrentlyArchived) {
+      onNotify(
+        'success',
+        'کارت از آرشیو خارج و فعال شد',
+        `کارت «${targetCard.title}» دوباره برای سایر کاربران نمایش داده می‌شود.`
+      );
+    } else {
+      onNotify(
+        'info',
+        'کارت فعالیت آرشیو شد',
+        `کارت «${targetCard.title}» از دید سایر کاربران پنهان و غیرفعال شد و تنها برای خود شما با برچسب «آرشیو شده» نمایش داده می‌شود.`
+      );
+    }
+  };
+
+  const handleConfirmDeleteCard = async (targetCard: ProfileActivityCard) => {
+    if (isDeletingCard) return;
+    setIsDeletingCard(true);
+    try {
+      const remainingActiveCardsCount = activity.profileCards.filter(
+        (c) => c.id !== targetCard.id && !c.archivedAt
+      ).length;
+
+      const cleanup = await smartDossierService.deleteCardArtifacts({
+        cardId: targetCard.id,
+        caseId: targetCard.dossierCaseId,
+        cardTitle: targetCard.title,
+        remainingActiveCardsCount,
+      });
+
+      const now = new Date().toISOString();
+      onChangeActivity({
+        ...activity,
+        profileCards: activity.profileCards.filter((c) => c.id !== targetCard.id),
+        updatedAt: now,
+      });
+
+      if (selectedCardId === targetCard.id) {
+        setSelectedCardId(null);
+        setOpenRenewalFormOnCard(false);
+        setInitialRenewalItemId(null);
+      }
+      setPendingDeleteCard(null);
+
+      const totalRevoked =
+        cleanup.revokedFieldPointsTotal + cleanup.revokedGamificationPointsTotal;
+      onNotify(
+        'success',
+        'کارت فعالیت حذف شد',
+        totalRevoked > 0
+          ? `کارت «${targetCard.title}» حذف و ${toPersianDigits(totalRevoked)} امتیاز مرتبط با آن غیرفعال شد.`
+          : `کارت «${targetCard.title}» و سوابق مرتبط با آن از صفحه شما حذف شد.`
+      );
+    } catch (error) {
+      onNotify(
+        'error',
+        'خطا در حذف کارت فعالیت',
+        error instanceof Error ? error.message : 'لطفاً دوباره تلاش کنید.'
+      );
+    } finally {
+      setIsDeletingCard(false);
+    }
+  };
+
   const resolvedRoleSkills = useMemo(() => {
     const reviewStore = syncedVerification.reviewStore;
     return resolveUserRoleSkills(
@@ -804,26 +899,40 @@ export const MyPage: React.FC<MyPageProps> = ({
     };
 
     return (
-      <ActivityDetailPage
-        card={selectedCard}
-        ownerFullName={fullName}
-        ownerUsername={social.username}
-        hasSentCollaboration={social.collaboratedCardIds.includes(selectedCard.id)}
-        isOwner
-        openRenewalFormInitially={openRenewalFormOnCard}
-        initialRenewalItemId={initialRenewalItemId}
-        onBack={() => {
-          setSelectedCardId(null);
-          setOpenRenewalFormOnCard(false);
-          setInitialRenewalItemId(null);
-          reloadEvaluationsAndNotifications();
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onUpdateCard={handleUpdateCard}
-        onRenewalCompleted={reloadEvaluationsAndNotifications}
-        onNotify={onNotify}
-        onSubmitCollaboration={handleSubmitCollaboration}
-      />
+      <>
+        <ActivityDetailPage
+          card={selectedCard}
+          ownerFullName={fullName}
+          ownerUsername={social.username}
+          hasSentCollaboration={social.collaboratedCardIds.includes(selectedCard.id)}
+          isOwner
+          openRenewalFormInitially={openRenewalFormOnCard}
+          initialRenewalItemId={initialRenewalItemId}
+          onBack={() => {
+            setSelectedCardId(null);
+            setOpenRenewalFormOnCard(false);
+            setInitialRenewalItemId(null);
+            reloadEvaluationsAndNotifications();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onUpdateCard={handleUpdateCard}
+          onToggleArchiveCard={handleToggleArchiveCard}
+          onRequestDeleteCard={(cardToDelete) => setPendingDeleteCard(cardToDelete)}
+          onRenewalCompleted={reloadEvaluationsAndNotifications}
+          onNotify={onNotify}
+          onSubmitCollaboration={handleSubmitCollaboration}
+        />
+        <ActivityCardDeleteModal
+          card={pendingDeleteCard}
+          isDeleting={isDeletingCard}
+          onClose={() => setPendingDeleteCard(null)}
+          onConfirmDelete={(cardToDelete) => void handleConfirmDeleteCard(cardToDelete)}
+          onArchiveInstead={(cardToArchive) => {
+            setPendingDeleteCard(null);
+            handleToggleArchiveCard(cardToArchive);
+          }}
+        />
+      </>
     );
   }
 
@@ -2180,7 +2289,7 @@ export const MyPage: React.FC<MyPageProps> = ({
           ACTIVITIES GALLERY & DETAILED VIEW WITH GROWTH CHARTS
          ===================================================================== */}
       <section aria-label="فعالیت‌های صفحه من" className="px-4 pt-4 space-y-3.5">
-        {activeProfileCards.length === 0 ? (
+        {ownerProfileCards.length === 0 ? (
           <div className="rounded-[14px] bg-[#F4F4F7] p-6 text-center space-y-2.5">
             <Sparkles className="mx-auto h-7 w-7 text-[#242760]" />
             <div className="text-sm font-bold text-[#242760]">
@@ -2202,7 +2311,7 @@ export const MyPage: React.FC<MyPageProps> = ({
         ) : activeTab === 'grid' ? (
           /* 3-Column Rounded Visual Grid matching Figma Photos Grid */
           <div className="grid grid-cols-3 gap-2">
-            {activeProfileCards.map((card, idx) => {
+            {ownerProfileCards.map((card, idx) => {
               const grad = COVER_FALLBACK_GRADIENTS[idx % COVER_FALLBACK_GRADIENTS.length];
               const firstPlatform = card.environments[0]?.platform;
               const cardEvals = findEvaluationsForCard(card, skillEvaluations).filter((e) =>
@@ -2210,24 +2319,44 @@ export const MyPage: React.FC<MyPageProps> = ({
               );
               const primaryEval = cardEvals[0] || null;
               const primaryLc = primaryEval ? computeEvaluationLifecycle(primaryEval) : null;
+              const isArchived = Boolean(card.archivedAt);
               const isStagnant =
                 card.lifecycleStatus === 'stagnant_closed' || Boolean(primaryLc?.isStagnantClosed);
 
               return (
-                <button
+                <div
                   key={card.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => {
                     setOpenRenewalFormOnCard(false);
                     setInitialRenewalItemId(null);
                     setSelectedCardId(card.id);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className={`group relative aspect-[3/3.6] w-full overflow-hidden rounded-[12px] bg-[#F4F4F7] text-start shadow-xs ring-1 ring-black/5 transition-transform active:scale-[0.98] ${
-                    isStagnant ? 'opacity-70 grayscale-[35%]' : ''
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setOpenRenewalFormOnCard(false);
+                      setInitialRenewalItemId(null);
+                      setSelectedCardId(card.id);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  }}
+                  className={`group relative aspect-[3/3.6] w-full cursor-pointer overflow-hidden rounded-[12px] bg-[#F4F4F7] text-start shadow-xs ring-1 transition-transform active:scale-[0.98] ${
+                    isArchived
+                      ? 'opacity-80 grayscale-[45%] ring-amber-400/70'
+                      : isStagnant
+                        ? 'opacity-70 grayscale-[35%] ring-black/5'
+                        : 'ring-black/5'
                   }`}
                 >
-                  {isStagnant ? (
+                  {isArchived ? (
+                    <span className="absolute top-1.5 start-1.5 z-10 inline-flex items-center gap-0.5 rounded-full bg-amber-600/95 px-1.5 py-0.5 text-[8.5px] font-extrabold text-white shadow-xs">
+                      <Archive className="h-2.5 w-2.5" />
+                      آرشیو شده
+                    </span>
+                  ) : isStagnant ? (
                     <span className="absolute top-1.5 start-1.5 z-10 inline-flex items-center gap-0.5 rounded-full bg-rose-600/95 px-1.5 py-0.5 text-[8.5px] font-extrabold text-white shadow-xs">
                       <XCircle className="h-2.5 w-2.5" />
                       راکد / بسته
@@ -2242,6 +2371,40 @@ export const MyPage: React.FC<MyPageProps> = ({
                       {toPersianDigits(primaryLc.remainingDays)} روز فعال
                     </span>
                   ) : null}
+
+                  {/* Quick Archive & Delete Controls */}
+                  <div
+                    className="absolute top-1.5 end-1.5 z-20 flex items-center gap-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleArchiveCard(card)}
+                      aria-label={isArchived ? `خروج از آرشیو ${card.title}` : `آرشیو کردن ${card.title}`}
+                      title={isArchived ? 'خروج از آرشیو و فعال‌سازی مجدد' : 'آرشیو کردن کارت (مخفی از دیگران)'}
+                      className={`flex h-6 w-6 items-center justify-center rounded-full backdrop-blur-xs shadow-xs transition-colors ${
+                        isArchived
+                          ? 'bg-amber-500 text-white hover:bg-amber-600'
+                          : 'bg-black/45 text-white hover:bg-amber-600'
+                      }`}
+                    >
+                      {isArchived ? (
+                        <ArchiveRestore className="h-3 w-3" />
+                      ) : (
+                        <Archive className="h-3 w-3" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingDeleteCard(card)}
+                      aria-label={`حذف کارت ${card.title}`}
+                      title="حذف کارت فعالیت"
+                      className="flex h-6 w-6 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-xs shadow-xs hover:bg-rose-600 transition-colors"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+
                   {card.coverImageDataUrl ? (
                     <img
                       src={card.coverImageDataUrl}
@@ -2250,7 +2413,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                     />
                   ) : (
                     <div
-                      className={`flex h-full w-full flex-col justify-between bg-gradient-to-br ${grad} p-2.5 text-white`}
+                      className={`flex h-full w-full flex-col justify-between bg-gradient-to-br ${grad} p-2.5 pt-8 text-white`}
                     >
                       <div className="flex items-center justify-between">
                         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 backdrop-blur-xs">
@@ -2282,7 +2445,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                       </div>
                     </div>
                   )}
-                </button>
+                </div>
               );
             })}
 
@@ -2334,7 +2497,7 @@ export const MyPage: React.FC<MyPageProps> = ({
             })()}
 
             <div className="space-y-3">
-              {activeProfileCards.map((card) => {
+              {ownerProfileCards.map((card) => {
                 const cardRoles =
                   card.detectedRoles && card.detectedRoles.length > 0
                     ? card.detectedRoles
@@ -2344,6 +2507,7 @@ export const MyPage: React.FC<MyPageProps> = ({
                 );
                 const primaryEval = cardEvals[0] || null;
                 const primaryLc = primaryEval ? computeEvaluationLifecycle(primaryEval) : null;
+                const isArchived = Boolean(card.archivedAt);
                 const isStagnant =
                   card.lifecycleStatus === 'stagnant_closed' || Boolean(primaryLc?.isStagnantClosed);
 
@@ -2368,9 +2532,11 @@ export const MyPage: React.FC<MyPageProps> = ({
                       }
                     }}
                     className={`cursor-pointer rounded-[14px] border bg-white p-3.5 space-y-3 transition-colors ${
-                      isStagnant
-                        ? 'border-rose-200 bg-rose-50/30 opacity-85'
-                        : 'border-[#E6E7EE] hover:border-[#242760]/40'
+                      isArchived
+                        ? 'border-amber-300/80 bg-amber-50/25 opacity-90'
+                        : isStagnant
+                          ? 'border-rose-200 bg-rose-50/30 opacity-85'
+                          : 'border-[#E6E7EE] hover:border-[#242760]/40'
                     }`}
                   >
                     <div className="space-y-1">
@@ -2389,7 +2555,12 @@ export const MyPage: React.FC<MyPageProps> = ({
                           </span>
                         </div>
 
-                        {isStagnant ? (
+                        {isArchived ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                            <Archive className="h-3 w-3" />
+                            آرشیو شده (مخفی از دیگران)
+                          </span>
+                        ) : isStagnant ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
                             <XCircle className="h-3 w-3" />
                             راکد و بسته‌شده
@@ -2452,12 +2623,55 @@ export const MyPage: React.FC<MyPageProps> = ({
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between gap-2 border-t border-[#ECEEF4] pt-2.5 text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-bold text-[#242760]">
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 border-t border-[#ECEEF4] pt-2.5 text-xs"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenRenewalFormOnCard(false);
+                          setInitialRenewalItemId(null);
+                          setSelectedCardId(card.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 font-bold text-[#242760] hover:underline"
+                      >
                         <Edit3 className="h-3.5 w-3.5" />
-                        <span>مشاهده جزئیات کامل و ویرایش</span>
-                      </span>
-                      <ChevronLeft className="h-4 w-4 text-[#242760] shrink-0" />
+                        <span>مشاهده جزئیات و ویرایش</span>
+                      </button>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleArchiveCard(card)}
+                          className={`inline-flex min-h-[34px] items-center gap-1 rounded-[9px] border px-2.5 text-[11px] font-bold transition-colors ${
+                            isArchived
+                              ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                              : 'border-[#DCE0EC] bg-[#F8F9FC] text-[#242760] hover:bg-[#ECEEF6]'
+                          }`}
+                        >
+                          {isArchived ? (
+                            <>
+                              <ArchiveRestore className="h-3.5 w-3.5" />
+                              <span>خروج از آرشیو</span>
+                            </>
+                          ) : (
+                            <>
+                              <Archive className="h-3.5 w-3.5" />
+                              <span>آرشیو</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteCard(card)}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-[9px] border border-rose-200 bg-rose-50/70 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition-colors"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
@@ -2701,6 +2915,17 @@ export const MyPage: React.FC<MyPageProps> = ({
         title={lightboxImage?.title || ''}
         subtitle={`${fullName} · @${social.username}`}
         onClose={() => setLightboxImage(null)}
+      />
+
+      <ActivityCardDeleteModal
+        card={pendingDeleteCard}
+        isDeleting={isDeletingCard}
+        onClose={() => setPendingDeleteCard(null)}
+        onConfirmDelete={(cardToDelete) => void handleConfirmDeleteCard(cardToDelete)}
+        onArchiveInstead={(cardToArchive) => {
+          setPendingDeleteCard(null);
+          handleToggleArchiveCard(cardToArchive);
+        }}
       />
     </div>
   );

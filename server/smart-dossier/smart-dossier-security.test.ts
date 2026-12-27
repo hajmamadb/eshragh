@@ -705,6 +705,22 @@ test('17-23: per-field queue, idempotent points, doc re-queue, user opt-out, cro
     const afterAmin = (revStartDate.data.case as { aminHistory?: { verifiedMonths: number; calculatedFromVerifiedOnly: boolean } }).aminHistory;
     assert.equal(afterAmin?.calculatedFromVerifiedOnly, true);
     assert.ok((afterAmin?.verifiedMonths || 0) >= 48);
+
+    // 24. Another user CANNOT delete user 1's card dossier artifacts
+    const crossDelete = await reqJson(`${h.baseUrl}/api/smart-dossier/cards/card-pub-101`, {
+      method: 'DELETE',
+      cookie: h.otherUserCookie,
+    });
+    assert.equal(crossDelete.status, 403);
+
+    // 25. Owner deleting card cleans up dossier cases, queue items, field points, and notifications
+    const ownerDelete = await reqJson(`${h.baseUrl}/api/smart-dossier/cards/card-pub-101`, {
+      method: 'DELETE',
+      cookie: h.userCookie,
+    });
+    assert.equal(ownerDelete.status, 200);
+    assert.equal(ownerDelete.data.deletedCasesCount, 1);
+    assert.ok(Number(ownerDelete.data.revokedFieldPointsTotal || 0) > 0);
   } finally {
     await h.cleanup();
   }

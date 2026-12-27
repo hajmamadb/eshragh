@@ -581,7 +581,8 @@ export interface SmartDossierAuditLogEntry {
     | 'human_review_decision'
     | 'policy_updated'
     | 'policy_rollback'
-    | 'catalog_updated';
+    | 'catalog_updated'
+    | 'card_deleted';
   actorId: string;
   actorRole: 'user' | 'ai' | 'specialist' | 'admin' | 'system';
   caseId: string;

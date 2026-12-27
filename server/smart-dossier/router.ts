@@ -799,6 +799,28 @@ export function createSmartDossierRouter(
     res.json({ ok });
   });
 
+  // DELETE /api/smart-dossier/cards/:cardId — Delete dossier cases, queue items, field points & notifications for a deleted card
+  router.delete('/cards/:cardId', requireUser, (req: Request, res: Response) => {
+    try {
+      const caller = resolveCallerIdentity(req, db);
+      const cardId = String(req.params.cardId || '').trim();
+      if (!cardId) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'شناسه کارت فعالیت الزامی است.');
+        return;
+      }
+      const result = repo.deleteCardDossierArtifacts({
+        activityCardId: cardId,
+        userPhone: caller.phone || '',
+        isAdmin: caller.isAdmin,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در پاکسازی پرونده کارت فعالیت.';
+      const status = msg.includes('مجوز') ? 403 : 400;
+      sendError(res, status, status === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR', msg);
+    }
+  });
+
   // GET /api/smart-dossier/feedback
   router.get('/feedback', requireAdmin, (_req: Request, res: Response) => {
     try {
