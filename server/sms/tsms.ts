@@ -74,7 +74,7 @@ export function formatOtpSmsMessage(
   code: string,
   domain = process.env.OTP_WEBOTP_DOMAIN?.trim() || DEFAULT_OTP_WEBOTP_DOMAIN
 ): string {
-  if (!/^\d{6}$/.test(code) || !isValidWebOtpDomain(domain)) return message;
+  if (!/^\d{4}$/.test(code) || !isValidWebOtpDomain(domain)) return message;
   const bindingLine = `@${domain.toLowerCase()} #${code}`;
   if (message.trimEnd().endsWith(bindingLine)) return message;
   return `${message.trimEnd()}\n\n${bindingLine}`;
@@ -311,7 +311,7 @@ export async function sendOtp(
   }
   getBaleLoginApprovalRepository().deleteForPhone(phone);
 
-  const code = String(randomInt(100_000, 1_000_000));
+  const code = String(randomInt(1_000, 10_000));
   const template = getBaleSettingsRepository().get().otpMessageTemplate;
   const message = renderOtpMessage(template, code);
   const smsMessage = formatOtpSmsMessage(message, code);

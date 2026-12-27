@@ -48,7 +48,7 @@ export function createOtpRouter(): express.Router {
     const phone = toEnglishDigitsServer(String(req.body?.phone || '')).trim();
     const code = toEnglishDigitsServer(String(req.body?.code || '')).trim();
     reportServerDiagnostic({ traceId, event: 'server.otp.verify.started', context: { route: '/api/auth/verify-otp' } });
-    if (!isValidIranianMobile(phone) || !/^\d{6}$/.test(code)) {
+    if (!isValidIranianMobile(phone) || !/^\d{4}$/.test(code)) {
       res.status(400).json({ ok: false, message: 'شماره همراه یا کد تأیید معتبر نیست.' });
       return;
     }

@@ -43,12 +43,12 @@ async function run() {
     process.env.BALE_SETTINGS_DB_PATH = ':memory:';
     process.env.NODE_ENV = 'test';
     assert.equal(
-      formatOtpSmsMessage('کد ورود شما: 482915', '482915', 'masalname.ir'),
-      'کد ورود شما: 482915\n\n@masalname.ir #482915'
+      formatOtpSmsMessage('کد ورود شما: 4829', '4829', 'masalname.ir'),
+      'کد ورود شما: 4829\n\n@masalname.ir #4829'
     );
     assert.equal(
-      formatOtpSmsMessage('کد ورود شما: 482915', '482915', 'https://bad-domain'),
-      'کد ورود شما: 482915'
+      formatOtpSmsMessage('کد ورود شما: 4829', '4829', 'https://bad-domain'),
+      'کد ورود شما: 4829'
     );
     globalThis.fetch = async (input, init) => {
       const url = new URL(String(input));
@@ -69,10 +69,10 @@ async function run() {
       return new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 });
     };
 
-    const baleMessage = 'کد ورود: 482915';
+    const baleMessage = 'کد ورود: 4829';
     const smsMessage = formatOtpSmsMessage(
       baleMessage,
-      '482915',
+      '4829',
       'masalname.ir'
     );
     const both = await deliverOtpMessage(
@@ -86,7 +86,7 @@ async function run() {
     assert.deepEqual(new Set(requestedHosts), new Set(['tsms.ir', 'tapi.bale.ai']));
     assert.equal(
       requestedMessages.find((request) => request.host === 'tsms.ir')?.message,
-      `${baleMessage}\n\n@masalname.ir #482915`
+      `${baleMessage}\n\n@masalname.ir #4829`
     );
     assert.equal(
       requestedMessages.find((request) => request.host === 'tapi.bale.ai')?.message,
@@ -156,7 +156,7 @@ async function run() {
     assert.equal(consumeBaleLoginApproval(approvalToken!).status, 'approved');
     closeBaleLoginApprovalRepository();
     assert.equal(consumeBaleLoginApproval(approvalToken!).status, 'expired');
-    const deliveredCode = approvalMessage.match(/\b(\d{6})\b/)?.[1];
+    const deliveredCode = approvalMessage.match(/\b(\d{4})\b/)?.[1];
     assert.ok(deliveredCode);
     await assert.rejects(
       () => sendOtp('09123456789', 'bale', undefined, () => linkedChatId),

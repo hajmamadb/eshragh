@@ -45,7 +45,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   onClose,
   onVerified,
 }) => {
-  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [digits, setDigits] = useState<string[]>(['', '', '', '']);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [error, setError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -71,7 +71,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setDigits(['', '', '', '', '', '']);
+    setDigits(['', '', '', '']);
     setSecondsLeft(retryAfterSeconds ?? 60);
     setError(null);
     setIsSimulated(simulated);
@@ -167,13 +167,13 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
         if (!credential || !('code' in credential) || typeof credential.code !== 'string') {
           return;
         }
-        const code = toEnglishDigits(credential.code).replace(/\D/g, '').slice(0, 6);
-        if (code.length !== 6) return;
+        const code = toEnglishDigits(credential.code).replace(/\D/g, '').slice(0, 4);
+        if (code.length !== 4) return;
         lastAttemptedCodeRef.current = '';
-        setDigits(Array.from({ length: 6 }, (_digit, index) => code[index]));
+        setDigits(Array.from({ length: 4 }, (_digit, index) => code[index]));
         setError(null);
         reportDiagnosticEvent('auth.otp.autofill.succeeded');
-        inputRefs.current[5]?.focus();
+        inputRefs.current[3]?.focus();
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -200,11 +200,11 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
 
     if (cleaned.length > 1) {
       const next = [...digits];
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 4; i++) {
         next[i] = cleaned[i] || '';
       }
       setDigits(next);
-      const focusIdx = Math.min(cleaned.length, 5);
+      const focusIdx = Math.min(cleaned.length, 3);
       inputRefs.current[focusIdx]?.focus();
       return;
     }
@@ -212,7 +212,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     const next = [...digits];
     next[index] = cleaned;
     setDigits(next);
-    if (cleaned && index < 5) {
+    if (cleaned && index < 3) {
       inputRefs.current[index + 1]?.focus();
     }
   };
@@ -229,7 +229,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   const verifyCompleteCode = useCallback(async () => {
     const code = digits.join('');
     if (
-      code.length !== 6 ||
+      code.length !== 4 ||
       finishedRef.current ||
       verificationInFlightRef.current ||
       lastAttemptedCodeRef.current === code
@@ -264,7 +264,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    if (digits.join('').length === 6) {
+    if (digits.join('').length === 4) {
       void verifyCompleteCode();
     }
   }, [open, digits, verifyCompleteCode]);
@@ -274,8 +274,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const code = digits.join('');
-    if (code.length < 6) {
-      setError('لطفاً هر ۶ رقم کد تأیید را وارد کنید.');
+    if (code.length < 4) {
+      setError('لطفاً هر ۴ رقم کد تأیید را وارد کنید.');
       return;
     }
     lastAttemptedCodeRef.current = '';
@@ -343,7 +343,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
     setBaleApprovalConnectionIssue(false);
     setIsSimulated(result.delivery === 'simulated');
     setSecondsLeft(60);
-    setDigits(['', '', '', '', '', '']);
+    setDigits(['', '', '', '']);
     verificationInFlightRef.current = false;
     lastAttemptedCodeRef.current = '';
     setSmsAutofillAttempt((attempt) => attempt + 1);
@@ -369,7 +369,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
             <p className="mt-1 text-xs font-normal text-status-gray">
               {subtitle || (
                 <>
-                  کد شش‌رقمی این درخواست برای شمارهٔ{' '}
+                  کد چهاررقمی این درخواست برای شمارهٔ{' '}
                   <bdi dir="ltr" className="font-bold text-brand-primary tabular-nums">
                     {formatPhoneDisplay(phone)}
                   </bdi>{' '}
@@ -450,9 +450,9 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
         )}
         <form onSubmit={handleSubmit} className="mt-4">
           <label className="block text-xs font-bold text-brand-primary mb-2">
-            کد شش‌رقمی تأیید
+            کد چهاررقمی تأیید
           </label>
-          <div dir="ltr" className="grid grid-cols-6 gap-2">
+          <div dir="ltr" className="mx-auto grid max-w-[280px] grid-cols-4 gap-2.5">
             {digits.map((digit, index) => (
               <input
                 key={index}
@@ -462,7 +462,7 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
                 type="text"
                 inputMode="numeric"
                 autoComplete={index === 0 ? 'one-time-code' : 'off'}
-                maxLength={6}
+                maxLength={4}
                 value={digit ? toPersianDigits(digit) : ''}
                 onChange={(e) => handleDigitChange(index, e.target.value)}
                 onPaste={(e) => {
@@ -471,8 +471,8 @@ export const OtpVerificationModal: React.FC<OtpVerificationModalProps> = ({
                   e.preventDefault();
                   lastAttemptedCodeRef.current = '';
                   setError(null);
-                  setDigits(Array.from({ length: 6 }, (_, i) => pasted[i] || ''));
-                  inputRefs.current[Math.min(pasted.length, 5)]?.focus();
+                  setDigits(Array.from({ length: 4 }, (_, i) => pasted[i] || ''));
+                  inputRefs.current[Math.min(pasted.length, 3)]?.focus();
                 }}
                 onKeyDown={(e) => handleKeyDown(index, e)}
                 aria-label={`رقم ${toPersianDigits(index + 1)} کد تأیید`}
