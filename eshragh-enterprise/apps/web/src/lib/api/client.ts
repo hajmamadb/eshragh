@@ -158,6 +158,14 @@ export const eshraghApi = {
       gatewayFetch<{ authenticated: boolean; phone?: string; fullName?: string }>(
         `${API_ROUTES.identity}/session`
       ),
+    getIntegrationsStatus: () =>
+      gatewayFetch<{
+        tsmsConfigured: boolean;
+        smsOutboundEnabled: boolean;
+        baleConfigured: boolean;
+        baleOutboundEnabled: boolean;
+        baleBotUsername: string;
+      }>(`${API_ROUTES.identity}/integrations/status`),
     sendOtp: (phone: string, channel: 'sms' | 'bale' | 'both' = 'both') =>
       gatewayFetch<{ delivery: string; expiresInSeconds: number; otpLength: number }>(
         `${API_ROUTES.identity}/otp/send`,
@@ -213,6 +221,15 @@ export const eshraghApi = {
       }),
   },
   dossiers: {
+    getAiStatus: () =>
+      gatewayFetch<{
+        aiConfigured: boolean;
+        aiEnabled: boolean;
+        model: string;
+        piiMaskingEnabled: boolean;
+        humanOnlyFinalApproval: boolean;
+        maxUnverifiedConfidence: number;
+      }>(`${API_ROUTES.dossiers}/ai/status`),
     listCatalog: (q?: string, role?: string) => {
       const qs = new URLSearchParams();
       if (q) qs.set('q', q);

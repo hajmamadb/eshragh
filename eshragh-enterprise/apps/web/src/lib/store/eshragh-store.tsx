@@ -38,6 +38,7 @@ interface ToastItem {
 interface EshraghState {
   apiMode: ApiMode;
   gatewayStatus: 'mock' | 'checking' | 'connected' | 'offline';
+  gatewayAuthRequired: boolean;
   isAuthenticated: boolean;
   user: UserProfile | null;
   users: ManagedUser[];
@@ -102,6 +103,7 @@ const defaultState = (): EshraghState => {
   return {
     apiMode: mode,
     gatewayStatus: mode === 'gateway' ? 'checking' : 'mock',
+    gatewayAuthRequired: false,
     isAuthenticated: true,
     user: SEED_USER,
     users: SEED_USERS,
@@ -237,9 +239,18 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
 
     if (isCancelled?.()) return false;
 
-    const anyCoreOk = policyRes.ok || catalogRes.ok || usersRes.ok || servicesRes.ok;
+    const anyCoreOk =
+      policyRes.ok || catalogRes.ok || usersRes.ok || servicesRes.ok || annRes.ok;
+    const authRequired =
+      (!policyRes.ok && policyRes.status === 401) ||
+      (!usersRes.ok && usersRes.status === 401);
+
     if (!anyCoreOk) {
-      setState((prev) => ({ ...prev, gatewayStatus: 'offline' }));
+      setState((prev) => ({
+        ...prev,
+        gatewayStatus: authRequired ? 'connected' : 'offline',
+        gatewayAuthRequired: authRequired,
+      }));
       return false;
     }
 
@@ -346,6 +357,7 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
       return {
         ...prev,
         gatewayStatus: 'connected',
+        gatewayAuthRequired: authRequired,
         policy: policyRes.ok
           ? {
               ...prev.policy,
