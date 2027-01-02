@@ -7,14 +7,21 @@ namespace Eshragh.Domain.Tests;
 public sealed class OutboxRelayTests
 {
     [Theory]
-    [InlineData("UserRegistered", new[] { "Gamification", "AdminOps" })]
-    [InlineData("ProfileCompleted", new[] { "Gamification", "AdminOps" })]
+    [InlineData("UserRegistered", new[] { "Gamification", "Communications", "AdminOps" })]
+    [InlineData("ProfileCompleted", new[] { "Gamification", "Communications", "AdminOps" })]
     [InlineData("ActivityCardPublished", new[] { "SmartDossier", "Gamification", "AdminOps" })]
     [InlineData("ActivityCardDeleted", new[] { "SmartDossier", "Gamification", "AdminOps" })]
     [InlineData("VerificationFieldDecided", new[] { "Gamification", "Communications", "AdminOps" })]
     [InlineData("PerformanceEvaluated", new[] { "Communications", "AdminOps", "Gamification" })]
     [InlineData("CaseFinalDecided", new[] { "Communications", "AdminOps" })]
-    [InlineData("AnnouncementPublished", new[] { "AdminOps" })]
+    [InlineData("AnnouncementPublished", new[] { "Communications", "AdminOps" })]
+    [InlineData("SupportTicketCreated", new[] { "Communications", "AdminOps" })]
+    [InlineData("SupportTicketReplied", new[] { "Communications", "AdminOps" })]
+    [InlineData("DirectMessageSent", new[] { "Communications", "AdminOps" })]
+    [InlineData("PointsAwarded", new[] { "Communications", "AdminOps" })]
+    [InlineData("BadgeAwarded", new[] { "Communications", "AdminOps" })]
+    [InlineData("BaleLoginApproved", new[] { "Communications", "AdminOps" })]
+    [InlineData("BaleMagicLinkConsumed", new[] { "Communications", "AdminOps" })]
     [InlineData("UnknownFutureEvent", new[] { "AdminOps" })]
     public void ResolveTargets_ReturnsExpectedServices(string eventType, string[] expected)
     {

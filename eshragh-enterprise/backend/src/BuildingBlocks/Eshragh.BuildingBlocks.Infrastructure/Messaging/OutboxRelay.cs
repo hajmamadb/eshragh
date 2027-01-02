@@ -55,14 +55,21 @@ public static class OutboxRoutingTable
 {
     public static IReadOnlyList<string> ResolveTargets(string eventType) => eventType switch
     {
-        "UserRegistered" => ["Gamification", "AdminOps"],
-        "ProfileCompleted" => ["Gamification", "AdminOps"],
+        "UserRegistered" => ["Gamification", "Communications", "AdminOps"],
+        "ProfileCompleted" => ["Gamification", "Communications", "AdminOps"],
         "ActivityCardPublished" => ["SmartDossier", "Gamification", "AdminOps"],
         "ActivityCardDeleted" => ["SmartDossier", "Gamification", "AdminOps"],
         "VerificationFieldDecided" => ["Gamification", "Communications", "AdminOps"],
         "PerformanceEvaluated" => ["Communications", "AdminOps", "Gamification"],
         "CaseFinalDecided" => ["Communications", "AdminOps"],
-        "AnnouncementPublished" => ["AdminOps"],
+        "AnnouncementPublished" => ["Communications", "AdminOps"],
+        "SupportTicketCreated" => ["Communications", "AdminOps"],
+        "SupportTicketReplied" => ["Communications", "AdminOps"],
+        "DirectMessageSent" => ["Communications", "AdminOps"],
+        "PointsAwarded" => ["Communications", "AdminOps"],
+        "BadgeAwarded" => ["Communications", "AdminOps"],
+        "BaleLoginApproved" => ["Communications", "AdminOps"],
+        "BaleMagicLinkConsumed" => ["Communications", "AdminOps"],
         _ => ["AdminOps"],
     };
 }

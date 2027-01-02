@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Eshragh.BuildingBlocks.Contracts.Common;
 using Eshragh.BuildingBlocks.Contracts.Events;
+using Eshragh.BuildingBlocks.Contracts.Identity;
 using Eshragh.BuildingBlocks.Infrastructure.Messaging;
 using Eshragh.BuildingBlocks.Infrastructure.Security;
 using Eshragh.Identity.Service.Data;
@@ -205,21 +206,144 @@ public static class IdentityParityEndpoints
             return Results.Ok(ApiOkResponse<object>.Success(new { loggedOut = true }, ctx.TraceIdentifier));
         }).RequireAuthorization(EshraghPolicies.Authenticated);
 
+        api.MapPost("/password/change", async (PasswordChangeRequest req, HttpContext ctx) =>
+        {
+            var newPwd = req.NewPassword ?? string.Empty;
+            if (newPwd.Length < 8 || newPwd.Length > 128)
+                return Results.BadRequest(ApiErrorResponse.Create("VALIDATION_ERROR", "گذرواژه جدید باید بین ۸ تا ۱۲۸ کاراکتر باشد.", 400, ctx.TraceIdentifier));
+
+            var db = ctx.RequestServices.GetService<IdentityDbContext>();
+            if (db is null)
+                return Results.Json(ApiErrorResponse.Create("DB_REQUIRED", "تغییر گذرواژه نیازمند پایگاه داده فعال است.", 503, ctx.TraceIdentifier), statusCode: 503);
+
+            var user = await EnsureUserEntityAsync(db, ctx.User.GetUserId(), ctx.User.GetPhone(), ctx.User.GetFullName());
+            if (!VerifyPassword(req.CurrentPassword ?? string.Empty, user.PasswordHash, user.PasswordSalt))
+                return Results.Json(ApiErrorResponse.Create("INVALID_PASSWORD", "گذرواژه فعلی نادرست است.", 401, ctx.TraceIdentifier), statusCode: 401);
+
+            var (hash, salt) = HashPassword(newPwd);
+            user.PasswordHash = hash;
+            user.PasswordSalt = salt;
+            user.UpdatedAtUtc = DateTimeOffset.UtcNow;
+
+            if (req.RevokeOtherSessions)
+            {
+                var currentToken = ctx.Request.Cookies[EshraghCookiePolicy.SessionCookieName];
+                var currentHash = string.IsNullOrWhiteSpace(currentToken) ? string.Empty : HashSha256(currentToken);
+                var now = DateTimeOffset.UtcNow;
+                var others = await db.AuthSessions.Where(s => s.Phone == user.Phone && s.RevokedAtUtc == null && s.TokenHash != currentHash).ToListAsync();
+                foreach (var s in others) s.RevokedAtUtc = now;
+            }
+            await db.SaveChangesAsync();
+            return Results.Ok(ApiOkResponse<object>.Success(new { changed = true }, ctx.TraceIdentifier));
+        }).RequireAuthorization(EshraghPolicies.Authenticated);
+
+        api.MapPost("/password/reset", async (PasswordResetRequest req, HttpContext ctx) =>
+        {
+            var phone = BaleSecurityRules.NormalizeIranianPhone(req.Phone);
+            var newPwd = req.NewPassword ?? string.Empty;
+            if (phone is null || newPwd.Length < 8 || newPwd.Length > 128)
+                return Results.BadRequest(ApiErrorResponse.Create("VALIDATION_ERROR", "شماره همراه یا گذرواژه جدید معتبر نیست.", 400, ctx.TraceIdentifier));
+
+            var db = ctx.RequestServices.GetService<IdentityDbContext>();
+            if (db is null)
+                return Results.Json(ApiErrorResponse.Create("DB_REQUIRED", "بازیابی گذرواژه نیازمند پایگاه داده فعال است.", 503, ctx.TraceIdentifier), statusCode: 503);
+
+            var now = DateTimeOffset.UtcNow;
+            var challengeEntity = await db.OtpChallenges.FirstOrDefaultAsync(o => o.Phone == phone);
+            var state = challengeEntity is null
+                ? null
+                : new OtpChallengeState(challengeEntity.Phone, challengeEntity.CodeHash, challengeEntity.Channel, challengeEntity.AttemptCount, challengeEntity.MaxAttempts, challengeEntity.LockedUntilUtc, challengeEntity.LastSentAtUtc, challengeEntity.ExpiresAtUtc, challengeEntity.ConsumedAtUtc);
+
+            var eval = OtpPolicyEngine.EvaluateVerifyAttempt(state, phone, req.Code, now);
+            if (!eval.Allowed)
+            {
+                if (challengeEntity is not null && eval.Code is "INVALID_OTP" or "OTP_LOCKED")
+                {
+                    challengeEntity.AttemptCount += 1;
+                    if (eval.ShouldLock) challengeEntity.LockedUntilUtc = eval.LockedUntilUtc;
+                    await db.SaveChangesAsync();
+                }
+                return Results.Json(ApiErrorResponse.Create(eval.Code, eval.MessageFa, eval.HttpStatus, ctx.TraceIdentifier), statusCode: eval.HttpStatus);
+            }
+
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Phone == phone);
+            if (user is null)
+                return Results.NotFound(ApiErrorResponse.Create("NOT_FOUND", "حساب کاربری با این شماره یافت نشد.", 404, ctx.TraceIdentifier));
+
+            if (challengeEntity is not null) challengeEntity.ConsumedAtUtc = now;
+            var (hash, salt) = HashPassword(newPwd);
+            user.PasswordHash = hash;
+            user.PasswordSalt = salt;
+            user.UpdatedAtUtc = now;
+
+            var activeSessions = await db.AuthSessions.Where(s => s.Phone == phone && s.RevokedAtUtc == null).ToListAsync();
+            foreach (var s in activeSessions) s.RevokedAtUtc = now;
+
+            await db.SaveChangesAsync();
+            return Results.Ok(ApiOkResponse<object>.Success(new { reset = true }, ctx.TraceIdentifier));
+        });
+
+        api.MapPost("/session/refresh", async (HttpContext ctx) =>
+        {
+            var token = ctx.Request.Cookies[EshraghCookiePolicy.SessionCookieName];
+            if (string.IsNullOrWhiteSpace(token))
+                return Results.Json(ApiErrorResponse.Create("AUTH_REQUIRED", "نشست فعالی وجود ندارد.", 401, ctx.TraceIdentifier), statusCode: 401);
+
+            var db = ctx.RequestServices.GetService<IdentityDbContext>();
+            if (db is null)
+                return Results.Json(ApiErrorResponse.Create("DB_REQUIRED", "تمدید نشست نیازمند پایگاه داده فعال است.", 503, ctx.TraceIdentifier), statusCode: 503);
+
+            var oldHash = HashSha256(token);
+            var now = DateTimeOffset.UtcNow;
+            var existing = await db.AuthSessions.FirstOrDefaultAsync(s => s.TokenHash == oldHash);
+            if (existing is null || existing.RevokedAtUtc is not null || existing.ExpiresAtUtc < now)
+                return Results.Json(ApiErrorResponse.Create("AUTH_REQUIRED", "نشست منقضی یا لغو شده است.", 401, ctx.TraceIdentifier), statusCode: 401);
+
+            existing.RevokedAtUtc = now;
+            var newToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            var expiresAt = now.Add(EshraghCookiePolicy.SessionLifetime);
+            db.AuthSessions.Add(new AuthSessionEntity
+            {
+                TokenHash = HashSha256(newToken),
+                SessionId = Guid.NewGuid().ToString("N")[..12],
+                Phone = existing.Phone,
+                UserAgent = existing.UserAgent,
+                IpAddress = existing.IpAddress,
+                LastSeenAtUtc = now,
+                CreatedAtUtc = now,
+                ExpiresAtUtc = expiresAt,
+            });
+            await db.SaveChangesAsync();
+            ctx.Response.Cookies.Append(EshraghCookiePolicy.SessionCookieName, newToken, cookieOptionsFactory(expiresAt));
+            return Results.Ok(ApiOkResponse<object>.Success(new { refreshed = true, expiresAtUtc = expiresAt }, ctx.TraceIdentifier));
+        }).RequireAuthorization(EshraghPolicies.Authenticated);
+
         api.MapPost("/shahkar/verify", async (ShahkarVerifyRequest req, IConfiguration config, IHttpClientFactory httpClientFactory, HttpContext ctx) =>
         {
             var phone = ctx.User.GetPhone();
             if (!CheckRateLimit($"shahkar:{phone}", 5, TimeSpan.FromMinutes(15)))
                 return Results.Json(ApiErrorResponse.Create("RATE_LIMITED", "تعداد درخواست‌های استعلام شاهکار بیش از حد مجاز است.", 429, ctx.TraceIdentifier), statusCode: 429);
 
-            var nationalId = (req.NationalId ?? string.Empty).Trim();
-            if (!IsValidIranianNationalId(nationalId))
-                return Results.BadRequest(ApiErrorResponse.Create("VALIDATION_ERROR", "کد ملی ۱۰ رقمی نامعتبر است.", 400, ctx.TraceIdentifier));
+            var nationality = string.Equals(req.Nationality, "foreign", StringComparison.OrdinalIgnoreCase) ? "foreign" : "iranian";
+            var nationalId = BaleSecurityRules.NormalizeDigits(req.NationalId).Trim();
+            var isValid = nationality == "foreign"
+                ? BaleSecurityRules.IsValidForeignUniqueCode(nationalId)
+                : BaleSecurityRules.IsValidIranianNationalCode(nationalId);
+
+            if (!isValid)
+            {
+                var errMsg = nationality == "foreign"
+                    ? "کد یکتای اتباع باید دقیقاً ۱۲ رقم معتبر باشد."
+                    : "کد ملی ۱۰ رقمی نامعتبر است.";
+                return Results.BadRequest(ApiErrorResponse.Create("VALIDATION_ERROR", errMsg, 400, ctx.TraceIdentifier));
+            }
 
             var db = ctx.RequestServices.GetService<IdentityDbContext>();
             if (db is null)
                 return Results.Json(ApiErrorResponse.Create("DB_REQUIRED", "استعلام نیازمند پایگاه داده فعال است.", 503, ctx.TraceIdentifier), statusCode: 503);
 
             var user = await EnsureUserEntityAsync(db, ctx.User.GetUserId(), phone, ctx.User.GetFullName());
+            user.Nationality = nationality;
             user.NationalIdHash = HashSha256(nationalId);
 
             var apiUrl = config["Integrations:ShahkarApiUrl"]?.Trim();
@@ -234,7 +358,12 @@ public static class IdentityParityEndpoints
                     var client = httpClientFactory.CreateClient("ShahkarClient");
                     using var httpReq = new HttpRequestMessage(HttpMethod.Post, apiUrl!)
                     {
-                        Content = JsonContent.Create(new { mobile = phone, nationalCode = nationalId }),
+                        Content = JsonContent.Create(new
+                        {
+                            serviceNumber = phone,
+                            identificationNo = nationalId,
+                            identificationType = nationality == "foreign" ? 1 : 0,
+                        }),
                     };
                     httpReq.Headers.TryAddWithoutValidation("Authorization", $"Bearer {apiKey}");
                     using var resp = await client.SendAsync(httpReq, ctx.RequestAborted);
@@ -263,13 +392,14 @@ public static class IdentityParityEndpoints
             return Results.Ok(ApiOkResponse<object>.Success(new
             {
                 status = verificationStatus,
+                nationality,
                 shahkarVerified = user.ShahkarVerified,
                 externalProviderConfigured = externalConfigured,
                 messageFa = user.ShahkarVerified
                     ? "تطبیق شاهکار با موفقیت تأیید شد."
                     : externalConfigured
-                        ? "تطبیق شاهکار تأیید نشد؛ کد ملی و شماره همراه را بررسی کنید."
-                        : "قالب کد ملی معتبر است و ثبت شد؛ برای تأیید قطعی اتصال سرویس بیرونی شاهکار لازم است.",
+                        ? "تطبیق شاهکار تأیید نشد؛ کد هویتی و شماره همراه را بررسی کنید."
+                        : "قالب کد هویتی معتبر است و ثبت شد؛ برای تأیید قطعی اتصال سرویس بیرونی شاهکار لازم است.",
             }, ctx.TraceIdentifier));
         }).RequireAuthorization(EshraghPolicies.Authenticated);
 
@@ -517,8 +647,10 @@ public static class IdentityParityEndpoints
 }
 
 public sealed record PasswordSetupRequest(string Password, string? CurrentPassword = null);
+public sealed record PasswordChangeRequest(string CurrentPassword, string NewPassword, bool RevokeOtherSessions = false);
+public sealed record PasswordResetRequest(string Phone, string Code, string NewPassword);
 public sealed record PasswordLoginRequest(string Phone, string Password);
-public sealed record ShahkarVerifyRequest(string NationalId);
+public sealed record ShahkarVerifyRequest(string NationalId, string? Nationality = "iranian");
 public sealed record UpdateProfileRequest(string? FullName, string? Username, string? Province, string? RoleLabel, string? Bio, string? CoverPreset, string? AvatarUrl);
 public sealed record CompleteProfileRequest(string FullName, string Province, string RoleLabel, string? Bio = null, string? Username = null);
 public sealed record RevokeSessionsRequest(bool KeepCurrent = true);

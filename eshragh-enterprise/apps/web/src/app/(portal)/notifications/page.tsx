@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -15,10 +15,24 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { eshraghApi, getApiMode } from '@/lib/api/client';
 import { formatRelativeFa, toPersianDigits } from '@/lib/persian';
 import { useEshragh } from '@/lib/store/eshragh-store';
 
 type TabKey = 'all' | 'announcements' | 'verification' | 'support';
+
+interface GatewayNotifRow {
+  id: string;
+  category: string;
+  priority?: string;
+  source?: string;
+  title: string;
+  body: string;
+  severity: string;
+  actionUrl?: string;
+  readAtUtc?: string;
+  createdAtUtc: string;
+}
 
 export default function NotificationsPage() {
   const {
@@ -36,23 +50,67 @@ export default function NotificationsPage() {
   const [q, setQ] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const [gwItems, setGwItems] = useState<GatewayNotifRow[]>([]);
+  const [gwUnread, setGwUnread] = useState<number | null>(null);
+  const [gwPage, setGwPage] = useState(1);
+  const [gwHasMore, setGwHasMore] = useState(false);
+
+  const loadGatewayNotifications = useCallback(async (pageToLoad: number, append: boolean) => {
+    if (getApiMode() !== 'gateway') return;
+    const [listRes, countRes] = await Promise.all([
+      eshraghApi.notifications.list({ page: pageToLoad, pageSize: 20, unreadOnly: onlyUnread }),
+      eshraghApi.notifications.getUnreadCount(),
+    ]);
+    if (listRes.ok) {
+      setGwItems((prev) => (append ? [...prev, ...listRes.data.items] : listRes.data.items));
+      setGwHasMore(Boolean(listRes.data.hasMore));
+      setGwPage(pageToLoad);
+      setGwUnread(listRes.data.unreadCount);
+    }
+    if (countRes.ok) {
+      setGwUnread(countRes.data.unreadCount);
+    }
+  }, [onlyUnread]);
+
+  useEffect(() => {
+    void loadGatewayNotifications(1, false);
+  }, [loadGatewayNotifications]);
+
+  const activeNotifications = useMemo(() => {
+    if (getApiMode() === 'gateway' && gwItems.length > 0) {
+      return gwItems.map((n) => ({
+        id: n.id,
+        category: n.category === 'verification' ? 'verification' as const : 'announcements' as const,
+        sourceLabel: n.source || n.category,
+        priority: n.priority || 'normal',
+        title: n.title,
+        body: n.body,
+        read: Boolean(n.readAtUtc),
+        actionUrl: n.actionUrl,
+        actionLabel: 'مشاهده',
+        createdAt: n.createdAtUtc,
+      }));
+    }
+    return notifications.map((n) => ({ ...n, priority: 'normal' }));
+  }, [gwItems, notifications]);
 
   const unreadDirect = threads.reduce((s, t) => s + t.unreadCount, 0);
-  const totalAnn = notifications.filter((n) => n.category === 'announcements').length;
-  const totalVer = notifications.filter((n) => n.category === 'verification').length;
-  const unreadAnn = notifications.filter((n) => n.category === 'announcements' && !n.read).length;
-  const unreadVer = notifications.filter((n) => n.category === 'verification' && !n.read).length;
+  const totalAnn = activeNotifications.filter((n) => n.category === 'announcements').length;
+  const totalVer = activeNotifications.filter((n) => n.category === 'verification').length;
+  const unreadAnn = activeNotifications.filter((n) => n.category === 'announcements' && !n.read).length;
+  const unreadVer = activeNotifications.filter((n) => n.category === 'verification' && !n.read).length;
+  const totalUnreadDisplay = gwUnread ?? (unreadAnn + unreadVer);
 
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase();
-    return notifications.filter((n) => {
+    return activeNotifications.filter((n) => {
       if (tab === 'announcements' && n.category !== 'announcements') return false;
       if (tab === 'verification' && n.category !== 'verification') return false;
       if (onlyUnread && n.read) return false;
       if (query && !`${n.title} ${n.body} ${n.sourceLabel}`.toLowerCase().includes(query)) return false;
       return true;
     });
-  }, [notifications, onlyUnread, q, tab]);
+  }, [activeNotifications, onlyUnread, q, tab]);
 
   const handleSubmitTicket = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,7 +137,7 @@ export default function NotificationsPage() {
 
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-xl bg-white/14 py-2">
-            <div className="text-base font-bold tabular-nums">{toPersianDigits(unreadAnn + unreadVer)}</div>
+            <div className="text-base font-bold tabular-nums">{toPersianDigits(totalUnreadDisplay)}</div>
             <div className="text-[10px] text-white/85">خوانده‌نشده</div>
           </div>
           <div className="rounded-xl bg-white/14 py-2">
@@ -244,7 +302,12 @@ export default function NotificationsPage() {
                     )}
                   </span>
                   <div>
-                    <div className="text-[10px] font-bold text-status-gray">{n.sourceLabel}</div>
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold text-status-gray">
+                      <span>{n.sourceLabel}</span>
+                      {n.priority === 'high' && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-800">فوری</span>
+                      )}
+                    </div>
                     <h3 className="text-xs font-bold text-brand-primary">{n.title}</h3>
                   </div>
                 </div>
@@ -258,7 +321,11 @@ export default function NotificationsPage() {
                   {!n.read && (
                     <button
                       type="button"
-                      onClick={() => markNotificationRead(n.id)}
+                      onClick={() => {
+                        markNotificationRead(n.id);
+                        setGwItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, readAtUtc: new Date().toISOString() } : x)));
+                        setGwUnread((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
+                      }}
                       className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-ui-subtle px-2.5 text-[10.5px] font-bold text-brand-primary"
                     >
                       <Check className="h-3.5 w-3.5" />
@@ -267,7 +334,10 @@ export default function NotificationsPage() {
                   )}
                   <button
                     type="button"
-                    onClick={() => dismissNotification(n.id)}
+                    onClick={() => {
+                      dismissNotification(n.id);
+                      setGwItems((prev) => prev.filter((x) => x.id !== n.id));
+                    }}
                     aria-label={`بستن ${n.title}`}
                     className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[10.5px] text-status-gray hover:bg-rose-50 hover:text-rose-700"
                   >
@@ -286,6 +356,16 @@ export default function NotificationsPage() {
               </div>
             </article>
           ))}
+
+          {gwHasMore && (
+            <button
+              type="button"
+              onClick={() => void loadGatewayNotifications(gwPage + 1, true)}
+              className="min-h-[40px] w-full rounded-xl border border-ui-border-strong bg-white text-xs font-bold text-brand-primary"
+            >
+              بارگذاری اطلاعیه‌های بیشتر
+            </button>
+          )}
         </div>
       )}
     </div>

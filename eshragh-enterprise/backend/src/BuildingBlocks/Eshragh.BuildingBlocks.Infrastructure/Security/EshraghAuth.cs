@@ -286,6 +286,29 @@ public static class EshraghUserContext
     }
 }
 
+public static class EshraghCookiePolicy
+{
+    public const string SessionCookieName = "eshragh_app_session";
+    public static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(7);
+
+    public static CookieOptions BuildSessionCookieOptions(bool isProduction, DateTimeOffset expiresAtUtc) => new()
+    {
+        HttpOnly = true,
+        Secure = isProduction,
+        SameSite = SameSiteMode.Lax,
+        Path = "/",
+        Expires = expiresAtUtc,
+    };
+
+    public static CookieOptions BuildDeleteCookieOptions(bool isProduction) => new()
+    {
+        HttpOnly = true,
+        Secure = isProduction,
+        SameSite = SameSiteMode.Lax,
+        Path = "/",
+    };
+}
+
 public static class EshraghAuthExtensions
 {
     public static EshraghAuthOptions AddEshraghAuth(

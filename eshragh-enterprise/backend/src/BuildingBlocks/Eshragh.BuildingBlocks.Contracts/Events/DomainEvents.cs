@@ -200,3 +200,73 @@ public sealed record NotificationDispatchedEvent(
     public int Version => 1;
     public string IdempotencyKey => $"NotificationDispatched::{NotificationId}";
 }
+
+public sealed record BaleLoginApprovedEvent(
+    string EventId,
+    string CorrelationId,
+    string UserId,
+    string UserPhone,
+    string ApprovalHashPrefix,
+    DateTimeOffset OccurredAtUtc) : IIntegrationEvent
+{
+    public string EventType => "BaleLoginApproved";
+    public int Version => 1;
+    public string IdempotencyKey => $"BaleLoginApproved::{ApprovalHashPrefix}";
+}
+
+public sealed record BaleMagicLinkConsumedEvent(
+    string EventId,
+    string CorrelationId,
+    string UserId,
+    string UserPhone,
+    string LinkHashPrefix,
+    string TargetPath,
+    DateTimeOffset OccurredAtUtc) : IIntegrationEvent
+{
+    public string EventType => "BaleMagicLinkConsumed";
+    public int Version => 1;
+    public string IdempotencyKey => $"BaleMagicLinkConsumed::{LinkHashPrefix}";
+}
+
+public sealed record SupportTicketRepliedEvent(
+    string EventId,
+    string CorrelationId,
+    string TicketId,
+    string TrackingCode,
+    string ReporterPhone,
+    string AdminNote,
+    DateTimeOffset OccurredAtUtc) : IIntegrationEvent
+{
+    public string EventType => "SupportTicketReplied";
+    public int Version => 1;
+    public string IdempotencyKey => $"SupportTicketReplied::{TicketId}::{OccurredAtUtc.ToUnixTimeSeconds()}";
+}
+
+public sealed record PointsAwardedEvent(
+    string EventId,
+    string CorrelationId,
+    string LedgerId,
+    string UserId,
+    string UserPhone,
+    int Amount,
+    string Reason,
+    DateTimeOffset OccurredAtUtc) : IIntegrationEvent
+{
+    public string EventType => "PointsAwarded";
+    public int Version => 1;
+    public string IdempotencyKey => $"PointsAwarded::{LedgerId}";
+}
+
+public sealed record BadgeAwardedEvent(
+    string EventId,
+    string CorrelationId,
+    string AwardId,
+    string UserId,
+    string UserPhone,
+    string BadgeTitle,
+    DateTimeOffset OccurredAtUtc) : IIntegrationEvent
+{
+    public string EventType => "BadgeAwarded";
+    public int Version => 1;
+    public string IdempotencyKey => $"BadgeAwarded::{AwardId}";
+}

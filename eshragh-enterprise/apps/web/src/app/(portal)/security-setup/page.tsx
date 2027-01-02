@@ -29,6 +29,7 @@ export default function SecuritySetupPage() {
   const [error, setError] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [nationality, setNationality] = useState<'iranian' | 'foreign'>('iranian');
   const [nationalId, setNationalId] = useState('');
   const [busy, setBusy] = useState(false);
   const [passkeySupported, setPasskeySupported] = useState(false);
@@ -69,7 +70,9 @@ export default function SecuritySetupPage() {
       return;
     }
     setBusy(true);
-    const res = await eshraghApi.identity.passwordSetup(newPassword, currentPassword || undefined);
+    const res = status?.hasPassword && currentPassword
+      ? await eshraghApi.identity.passwordChange(currentPassword, newPassword)
+      : await eshraghApi.identity.passwordSetup(newPassword, currentPassword || undefined);
     setBusy(false);
     if (!res.ok) {
       notify('error', 'ثبت گذرواژه انجام نشد', res.messageFa);
@@ -84,7 +87,7 @@ export default function SecuritySetupPage() {
   const handleShahkar = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    const res = await eshraghApi.identity.verifyShahkar(nationalId.trim());
+    const res = await eshraghApi.identity.verifyShahkar(nationalId.trim(), nationality);
     setBusy(false);
     if (!res.ok) {
       notify('error', 'بررسی کد ملی انجام نشد', res.messageFa);
@@ -224,24 +227,50 @@ export default function SecuritySetupPage() {
           <form onSubmit={handleShahkar} className="rounded-2xl border border-ui-border bg-white p-4 space-y-3">
             <div className="flex items-center gap-2 text-sm font-bold text-brand-primary">
               <CheckCircle2 className="h-4 w-4" />
-              <span>تطبیق کد ملی (شاهکار)</span>
+              <span>تطبیق هویتی (شاهکار)</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setNationality('iranian');
+                  setNationalId('');
+                }}
+                className={`min-h-[36px] rounded-xl border text-xs font-bold ${
+                  nationality === 'iranian' ? 'border-brand-primary bg-ui-blue-soft text-brand-primary' : 'border-ui-border bg-white text-status-gray'
+                }`}
+              >
+                ایرانی (کد ملی ۱۰ رقمی)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNationality('foreign');
+                  setNationalId('');
+                }}
+                className={`min-h-[36px] rounded-xl border text-xs font-bold ${
+                  nationality === 'foreign' ? 'border-brand-primary bg-ui-blue-soft text-brand-primary' : 'border-ui-border bg-white text-status-gray'
+                }`}
+              >
+                اتباع (کد یکتا ۱۲ رقمی)
+              </button>
             </div>
             <input
               type="text"
               dir="ltr"
               required
-              maxLength={10}
+              maxLength={nationality === 'foreign' ? 12 : 10}
               value={nationalId}
-              onChange={(e) => setNationalId(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              placeholder="کد ملی ۱۰ رقمی"
+              onChange={(e) => setNationalId(e.target.value.replace(/\D/g, '').slice(0, nationality === 'foreign' ? 12 : 10))}
+              placeholder={nationality === 'foreign' ? 'کد یکتای اتباع ۱۲ رقمی' : 'کد ملی ۱۰ رقمی'}
               className="h-10 w-full rounded-xl border border-ui-border-strong px-3 text-xs font-bold tracking-widest"
             />
             <button
               type="submit"
-              disabled={busy || nationalId.length !== 10}
+              disabled={busy || nationalId.length !== (nationality === 'foreign' ? 12 : 10)}
               className="min-h-[40px] rounded-xl bg-brand-accent px-4 text-xs font-bold text-white disabled:opacity-60"
             >
-              بررسی و ثبت کد ملی
+              بررسی و ثبت کد هویتی
             </button>
           </form>
 

@@ -76,11 +76,49 @@ public static partial class PiiMasker
     }
 }
 
-public sealed record IntegrationSendResult(string Status, string DiagnosticCode);
+public sealed record IntegrationSendResult(
+    string Status,
+    string DiagnosticCode,
+    string? ProviderMessageId = null,
+    string? FailureMessage = null);
 
-public sealed class TsmsSmsClient(IHttpClientFactory httpClientFactory, IntegrationOptions options)
+public interface ISmsProvider
+{
+    string ProviderName { get; }
+    Task<IntegrationSendResult> SendOtpAsync(string phone, string code, CancellationToken ct = default);
+    Task<IntegrationSendResult> SendMessageAsync(string phone, string message, CancellationToken ct = default);
+}
+
+public interface IBaleProvider
+{
+    Task<IntegrationSendResult> SendMessageAsync(
+        string chatId,
+        string text,
+        string? inlineButtonText = null,
+        string? callbackData = null,
+        string? inlineUrl = null,
+        CancellationToken ct = default);
+
+    Task<IntegrationSendResult> SendLoginApprovalAsync(
+        string chatId,
+        string text,
+        string callbackData,
+        CancellationToken ct = default);
+
+    Task<IntegrationSendResult> SendContactRequestAsync(
+        string chatId,
+        CancellationToken ct = default);
+
+    Task<IntegrationSendResult> AnswerCallbackQueryAsync(
+        string callbackQueryId,
+        string text,
+        CancellationToken ct = default);
+}
+
+public sealed class TsmsSmsClient(IHttpClientFactory httpClientFactory, IntegrationOptions options) : ISmsProvider
 {
     private const string TsmsSendUrl = "http://tsms.ir/url/tsmshttp.php";
+    public string ProviderName => "tsms";
 
     public static string FormatWebOtpSms(string template, string code, string domain = "masalname.ir")
     {
@@ -108,42 +146,58 @@ public sealed class TsmsSmsClient(IHttpClientFactory httpClientFactory, Integrat
 
     public static (bool Success, string DiagnosticCode) ParseTsmsResponse(string? raw)
     {
+        var (ok, diag, _) = ParseTsmsResponseDetailed(raw);
+        return (ok, diag);
+    }
+
+    public static (bool Success, string DiagnosticCode, string? ProviderMessageId) ParseTsmsResponseDetailed(string? raw)
+    {
         var trimmed = (raw ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(trimmed) || !Regex.IsMatch(trimmed, @"^-?\d+(?:[\s,;]+-?\d+)*$"))
-            return (false, "TSMS_NON_NUMERIC_RESPONSE");
+            return (false, "TSMS_NON_NUMERIC_RESPONSE", null);
 
-        var parts = Regex.Split(trimmed, @"[\s,;]+").Where(p => p.Length > 0);
+        var parts = Regex.Split(trimmed, @"[\s,;]+").Where(p => p.Length > 0).ToList();
         foreach (var part in parts)
         {
             if (!long.TryParse(part, out var num) || num <= 14)
-                return (false, $"TSMS_CODE_{part}");
+                return (false, $"TSMS_CODE_{part}", null);
         }
-        return (true, "TSMS_OK");
+        return (true, "TSMS_OK", parts[0]);
     }
 
     public async Task<IntegrationSendResult> SendOtpAsync(string phone, string code, CancellationToken ct = default)
     {
+        var message = FormatWebOtpSms(options.OtpMessageTemplate, code, options.WebOtpDomain);
+        return await SendMessageAsync(phone, message, ct);
+    }
+
+    public async Task<IntegrationSendResult> SendMessageAsync(string phone, string message, CancellationToken ct = default)
+    {
         if (!options.IsTsmsConfigured || !options.EnableOutboundSms)
             return new IntegrationSendResult("simulated", "SIMULATED");
 
-        var message = FormatWebOtpSms(options.OtpMessageTemplate, code, options.WebOtpDomain);
         var url = $"{TsmsSendUrl}?from={Uri.EscapeDataString(options.TsmsSender)}&to={Uri.EscapeDataString(phone)}&username={Uri.EscapeDataString(options.TsmsUsername)}&password={Uri.EscapeDataString(options.TsmsPassword)}&message={Uri.EscapeDataString(message)}";
 
-        try
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var client = httpClientFactory.CreateClient("TsmsClient");
-            using var resp = await client.GetAsync(url, ct);
-            if (!resp.IsSuccessStatusCode)
-                return new IntegrationSendResult("failed", $"TSMS_HTTP_{(int)resp.StatusCode}");
+            try
+            {
+                var client = httpClientFactory.CreateClient("TsmsClient");
+                using var resp = await client.GetAsync(url, ct);
+                if (!resp.IsSuccessStatusCode)
+                    return new IntegrationSendResult("failed", $"TSMS_HTTP_{(int)resp.StatusCode}", null, $"HTTP {(int)resp.StatusCode}");
 
-            var raw = await resp.Content.ReadAsStringAsync(ct);
-            var (ok, diag) = ParseTsmsResponse(raw);
-            return new IntegrationSendResult(ok ? "sent" : "failed", diag);
+                var raw = await resp.Content.ReadAsStringAsync(ct);
+                var (ok, diag, providerId) = ParseTsmsResponseDetailed(raw);
+                return new IntegrationSendResult(ok ? "sent" : "failed", diag, providerId, ok ? null : diag);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (attempt == 1)
+                    return new IntegrationSendResult("failed", "TSMS_NETWORK_ERROR", null, "ارتباط با سرویس TSMS برقرار نشد.");
+            }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return new IntegrationSendResult("failed", "TSMS_NETWORK_ERROR");
-        }
+        return new IntegrationSendResult("failed", "TSMS_NETWORK_ERROR", null, "ارتباط با سرویس TSMS برقرار نشد.");
     }
 
     private static bool IsValidDomain(string domain)
@@ -156,9 +210,51 @@ public sealed class TsmsSmsClient(IHttpClientFactory httpClientFactory, Integrat
     }
 }
 
-public sealed class BaleBotClient(IHttpClientFactory httpClientFactory, IntegrationOptions options)
+public sealed class BaleBotClient(IHttpClientFactory httpClientFactory, IntegrationOptions options) : IBaleProvider
 {
     private const string BaleApiBaseUrl = "https://tapi.bale.ai";
+
+    public async Task<IntegrationSendResult> SendLoginApprovalAsync(
+        string chatId,
+        string text,
+        string callbackData,
+        CancellationToken ct = default)
+    {
+        if (!Regex.IsMatch(callbackData ?? string.Empty, @"^otp_approve_[A-Za-z0-9_-]{43}$"))
+            return new IntegrationSendResult("failed", "BALE_INVALID_CALLBACK_DATA", null, "شناسه تأیید ورود بله معتبر نیست.");
+
+        return await SendMessageAsync(
+            chatId,
+            text,
+            inlineButtonText: "تأیید ورود به اشراق",
+            callbackData: callbackData,
+            ct: ct);
+    }
+
+    public async Task<IntegrationSendResult> SendContactRequestAsync(
+        string chatId,
+        CancellationToken ct = default)
+    {
+        if (!options.IsBaleConfigured || !options.EnableOutboundBale)
+            return new IntegrationSendResult("skipped", "BALE_DISABLED_OR_UNCONFIGURED");
+
+        if (!Regex.IsMatch((chatId ?? "").Trim(), @"^\d+$"))
+            return new IntegrationSendResult("failed", "BALE_INVALID_ARGUMENT");
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["chat_id"] = chatId.Trim(),
+            ["text"] = "برای اتصال ربات و دریافت هم‌زمان کد ورود، شمارهٔ همراه خود را با دکمهٔ زیر ارسال کنید.",
+            ["reply_markup"] = new
+            {
+                keyboard = new[]
+                {
+                    new[] { new { text = "اشتراک‌گذاری شمارهٔ همراه", request_contact = true } },
+                },
+            },
+        };
+        return await CallBaleApiAsync("sendMessage", payload, ct);
+    }
 
     public async Task<IntegrationSendResult> SendMessageAsync(
         string chatId,
@@ -243,7 +339,14 @@ public sealed class BaleBotClient(IHttpClientFactory httpClientFactory, Integrat
             var body = await resp.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(body);
             var ok = doc.RootElement.TryGetProperty("ok", out var okProp) && okProp.ValueKind == JsonValueKind.True;
-            return new IntegrationSendResult(ok ? "sent" : "failed", ok ? "BALE_OK" : "BALE_API_REJECTED");
+            string? messageId = null;
+            if (ok && doc.RootElement.TryGetProperty("result", out var resEl) &&
+                resEl.ValueKind == JsonValueKind.Object &&
+                resEl.TryGetProperty("message_id", out var midEl))
+            {
+                messageId = midEl.ToString();
+            }
+            return new IntegrationSendResult(ok ? "sent" : "failed", ok ? "BALE_OK" : "BALE_API_REJECTED", messageId, ok ? null : "BALE_API_REJECTED");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -464,11 +567,13 @@ public static class IntegrationExtensions
     {
         var options = config.GetSection(IntegrationOptions.SectionName).Get<IntegrationOptions>() ?? new IntegrationOptions();
         services.AddSingleton(options);
-        services.AddHttpClient("TsmsClient", c => c.Timeout = TimeSpan.FromSeconds(12));
+        services.AddHttpClient("TsmsClient", c => c.Timeout = TimeSpan.FromSeconds(15));
         services.AddHttpClient("BaleClient", c => c.Timeout = TimeSpan.FromSeconds(10));
         services.AddHttpClient("AiClient", c => c.Timeout = TimeSpan.FromSeconds(15));
         services.AddSingleton<TsmsSmsClient>();
+        services.AddSingleton<ISmsProvider>(sp => sp.GetRequiredService<TsmsSmsClient>());
         services.AddSingleton<BaleBotClient>();
+        services.AddSingleton<IBaleProvider>(sp => sp.GetRequiredService<BaleBotClient>());
         services.AddSingleton<AiPreReviewClient>();
         return options;
     }

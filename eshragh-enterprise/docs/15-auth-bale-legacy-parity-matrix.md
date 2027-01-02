@@ -1,0 +1,18 @@
+# ماتریس تطبیق رفتاری Auth، OTP، SMS، Bale و اعلان‌ها (Legacy ↔ Enterprise)
+
+این سند رفتار واقعی سامانه قدیم (`D:\Data\eshraghnew`) را با پیاده‌سازی سازمانی (`D:\Data\eshraghnew\eshragh-enterprise`) مقایسه می‌کند.
+
+| قابلیت | مرجع Legacy | مسیر/API Legacy | صفحه/API Enterprise | سرویس/دیتابیس | وضعیت | تست | شکاف باقی‌مانده |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ورود با OTP پیامکی | `server/auth/otp-router.ts`, `server/sms/tsms.ts` | `POST /api/auth/request-otp`, `POST /api/auth/verify-otp` | `/auth`, `POST /api/v1/identity/otp/send`, `/otp/verify` | `Identity` (`otp_challenges`, `sms_deliveries`) | complete | `S01`-`S06`, `S20` | فعال‌سازی اعتبار TSMS واقعی در env سرور |
+| ورود با OTP بله و دکمه تأیید آنی | `server/sms/bale-login-approvals.ts`, `server/bale/router.ts` | `otp_approve_<token>`, `POST /api/auth/bale-approval/status` | `/auth`, `POST /api/v1/identity/bale/approval-status`, `/bale/webhook` | `Identity` (`bale_login_approvals`) | complete | `S10`-`S12` | اتصال وب‌هوک زنده بله در staging |
+| ثبت‌نام کاربر جدید و onboarding | `AuthPage.tsx`, `InitialProfileCompletionPage.tsx` | `verify-otp` → تکمیل پروفایل → امنیت | `/auth`, `/profile-completion`, `/security-setup` | `Identity` (`users`, `outbox_messages`) | complete | `S01`, `S02` | — |
+| ورود با گذرواژه و lockout | `server/auth/router.ts` | `POST /api/auth/password-login` (۸ تلاش/۱۵ دقیقه) | `POST /api/v1/identity/password/login` | `Identity` (`users`, `auth_sessions`) | complete | `S08` | — |
+| تنظیم، تغییر و بازیابی گذرواژه | `PasswordSetupPage.tsx`, `AuthPage.tsx` | `password-setup`, `forgot` OTP | `POST /password/setup`, `/password/change`, `/password/reset` | `Identity` (`users`, `otp_challenges`) | complete | `S07` | — |
+| استعلام شاهکار (ایرانی و اتباع) | `server/auth/shahkar-router.ts` | `POST /api/auth/shahkar/verify` (`iranian`/`foreign`) | `/security-setup`, `POST /api/v1/identity/shahkar/verify` | `Identity` (`users.nationality`, `national_id_hash`) | complete | `S09` | نیازمند `SHAHKAR_API_URL` و `SHAHKAR_API_TOKEN` زنده |
+| اتصال ربات بله و لینک یک‌بارمصرف | `server/bale/router.ts`, `server/short-links/bale-magic-router.ts` | `/start`, `/stop`, `/id`, `open_esh_<id>`, `/l/:code` | `/bale/webhook`, `/bale/webhook/{secret}`, `/bale/intents`, `/bale/links/{code}` | `Identity` (`bale_chat_links`, `bale_phone_share_requests`, `bale_callback_intents`, `bale_magic_links`) | complete | `S10`-`S15`, `S26` | تنظیم مسیر کوتاه Nginx `/l/:code` روی Gateway در زمان cutover |
+| Session و Cookie | `server/auth-sessions.ts` | `eshragh_app_session` (`HttpOnly`, `SameSite=Lax`, 7d) | `GET /session`, `POST /session/refresh`, `POST /logout`, `POST /sessions/revoke-all` | `Identity` (`auth_sessions`) | complete | `S08`, `S17` | — |
+| Notification Outbox و ۲۱ رویداد | `server/bale/notification-outbox.ts` | `bale_notification_outbox` | `NotificationOutboxHostedService`, `GET /communications/outbox`, `POST /outbox/{id}/retry` | `Communications` (`notification_outbox`) | complete | `S16`, `S19`-`S24` | — |
+| الگوهای پیام خارجی‌سازی‌شده | `server/bale/settings.ts` | `otpMessageTemplate` | `GET /communications/templates`, `PUT /templates/{code}` | `Communications` (`message_templates`) | complete | `S18` | — |
+| مرکز اعلان‌ها و unread count | `NotificationsHubPage.tsx`, `server/announcements/router.ts` | `GET /api/announcements` | `/notifications`, `GET /communications/notifications`, `/unread-count`, `/read`, `/read-all`, `/dismiss` | `Communications` (`user_notifications`) | complete | `S19`, `S25` | — |
+| ریدایرکت مسیر legacy `/login` | `src/lib/routes.ts` | `/login` | `/login` → `redirect('/auth')` | Next.js App Router | complete | `auth-bale-notifications-parity.test.ts` | — |

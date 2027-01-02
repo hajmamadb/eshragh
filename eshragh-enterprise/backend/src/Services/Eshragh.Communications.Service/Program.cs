@@ -2,11 +2,14 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Eshragh.BuildingBlocks.Contracts.Common;
 using Eshragh.BuildingBlocks.Contracts.Events;
+using Eshragh.BuildingBlocks.Contracts.Notifications;
 using Eshragh.BuildingBlocks.Infrastructure.Integrations;
 using Eshragh.BuildingBlocks.Infrastructure.Messaging;
+using Eshragh.BuildingBlocks.Infrastructure.Notifications;
 using Eshragh.BuildingBlocks.Infrastructure.Observability;
 using Eshragh.BuildingBlocks.Infrastructure.Persistence;
 using Eshragh.BuildingBlocks.Infrastructure.Security;
+using Eshragh.Communications.Service.BackgroundServices;
 using Eshragh.Communications.Service.Data;
 using Eshragh.Communications.Service.Endpoints;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +24,7 @@ ProductionStartupGuard.EnforceOrThrow(builder.Environment, storageOptions, outbo
 if (storageOptions.IsPostgresEnabled)
 {
     builder.Services.AddDbContext<CommunicationsDbContext>(o => o.UseNpgsql(storageOptions.PostgresConnectionString));
+    builder.Services.AddHostedService<NotificationOutboxHostedService>();
 }
 builder.Services.AddEshraghIntegrations(builder.Configuration);
 builder.Services.AddEshraghAuth(builder.Configuration, builder.Environment, useHttpSessionValidator: true);
@@ -61,7 +65,7 @@ app.MapPost("/internal/events", async (InternalEventEnvelope envelope, HttpConte
         ? phEl.GetString() ?? ""
         : (targetUserId.StartsWith("usr-", StringComparison.Ordinal) ? targetUserId[4..] : targetUserId);
 
-    void AddNotif(string category, string title, string body, string severity = "info", string? actionUrl = null, string? entityId = null)
+    void AddNotif(string category, string title, string body, string severity = "info", string priority = "normal", string source = "system", string? actionUrl = null, string? entityId = null)
     {
         if (string.IsNullOrWhiteSpace(targetUserId) && string.IsNullOrWhiteSpace(targetPhone)) return;
         db.UserNotifications.Add(new UserNotificationEntity
@@ -70,6 +74,8 @@ app.MapPost("/internal/events", async (InternalEventEnvelope envelope, HttpConte
             UserId = targetUserId,
             UserPhone = targetPhone,
             Category = category,
+            Priority = priority,
+            Source = source,
             Title = title,
             Body = body,
             Severity = severity,
@@ -79,36 +85,109 @@ app.MapPost("/internal/events", async (InternalEventEnvelope envelope, HttpConte
         });
     }
 
+    var outboxStore = new EfNotificationOutboxStore(db);
+    var templateRows = await db.MessageTemplates.AsNoTracking().ToListAsync();
+    MessageTemplateDefinition? ResolveTemplate(string code)
+    {
+        var row = templateRows.FirstOrDefault(t => string.Equals(t.Code, code, StringComparison.OrdinalIgnoreCase));
+        if (row is not null)
+        {
+            var vars = JsonSerializer.Deserialize<string[]>(string.IsNullOrWhiteSpace(row.VariablesJson) ? "[]" : row.VariablesJson) ?? [];
+            return new MessageTemplateDefinition(row.Code, row.Channel, row.Language, row.Title, row.Body, vars, row.Version, row.Enabled);
+        }
+        return DefaultMessageTemplates.Get(code);
+    }
+
+    var chatIdFromPayload = root.TryGetProperty("BaleChatId", out var chEl) ? chEl.GetString() : null;
+
     switch (envelope.EventType)
     {
+        case "UserRegistered":
+        {
+            await NotificationOutboxEngine.EnqueueForEventAsync(
+                outboxStore, "user.registered", envelope.IdempotencyKey, targetUserId, targetPhone, chatIdFromPayload,
+                new Dictionary<string, string> { ["userName"] = "کاربر جدید" }, ResolveTemplate);
+            break;
+        }
+        case "ProfileCompleted":
+        {
+            var name = root.TryGetProperty("FullName", out var fn) ? fn.GetString() ?? "کاربر" : "کاربر";
+            AddNotif("system", "تکمیل اطلاعات پروفایل کاربری", $"{name} عزیز، پروفایل شما با موفقیت تکمیل شد.", "success", "normal", "ProfileCompleted", "/dashboard");
+            break;
+        }
         case "VerificationFieldDecided":
         {
             var fieldKey = root.TryGetProperty("FieldKey", out var fk) ? fk.GetString() ?? "" : "";
             var decision = root.TryGetProperty("Decision", out var d) ? d.GetString() ?? "" : "";
-            var note = root.TryGetProperty("ReviewerNote", out var n) ? n.GetString() ?? "" : "";
-            AddNotif("verification", $"تغییر وضعیت احراز ({fieldKey})", $"نتیجه بررسی: {decision}. {note}".Trim(),
-                decision == "verified_by_human" ? "success" : decision == "rejected_by_human" ? "error" : "warning",
-                "/my-page", fieldKey);
+            var mappedEvent = decision switch
+            {
+                "verified_by_human" => "verification.approved",
+                "rejected_by_human" => "verification.rejected",
+                "needs_document" => "verification.needs_document",
+                "needs_revision" => "verification.needs_revision",
+                _ => null,
+            };
+            if (mappedEvent is not null)
+            {
+                await NotificationOutboxEngine.EnqueueForEventAsync(
+                    outboxStore, mappedEvent, envelope.IdempotencyKey, targetUserId, targetPhone, chatIdFromPayload,
+                    new Dictionary<string, string> { ["activityTitle"] = fieldKey, ["actionUrl"] = "/my-page" }, ResolveTemplate);
+            }
             break;
         }
         case "CaseFinalDecided":
         {
             var decision = root.TryGetProperty("Decision", out var d) ? d.GetString() ?? "" : "";
-            AddNotif("verification", "تصمیم نهایی پرونده احراز", $"وضعیت نهایی پرونده: {decision}",
-                decision == "approved" ? "success" : "warning", "/my-page");
+            var mappedEvent = decision == "approved" ? "verification.approved" : "verification.rejected";
+            await NotificationOutboxEngine.EnqueueForEventAsync(
+                outboxStore, mappedEvent, envelope.IdempotencyKey, targetUserId, targetPhone, chatIdFromPayload,
+                new Dictionary<string, string> { ["activityTitle"] = "پرونده احراز", ["actionUrl"] = "/my-page" }, ResolveTemplate);
             break;
         }
         case "PerformanceEvaluated":
         {
             var grade = root.TryGetProperty("Grade", out var g) ? g.GetString() ?? "" : "";
             var score = root.TryGetProperty("FinalScore", out var s) ? s.ToString() : "";
-            AddNotif("evaluation", "ثبت ارزیابی عملکرد", $"امتیاز ارزیابی شما: {score} (سطح {grade}).", "info", "/points");
+            await NotificationOutboxEngine.EnqueueForEventAsync(
+                outboxStore, "evaluation.completed", envelope.IdempotencyKey, targetUserId, targetPhone, chatIdFromPayload,
+                new Dictionary<string, string> { ["score"] = score, ["grade"] = grade }, ResolveTemplate);
+            break;
+        }
+        case "PointsAwarded":
+        {
+            var amount = root.TryGetProperty("Amount", out var am) ? am.ToString() : "0";
+            var reason = root.TryGetProperty("Reason", out var rs) ? rs.GetString() ?? "فعالیت" : "فعالیت";
+            await NotificationOutboxEngine.EnqueueForEventAsync(
+                outboxStore, "points.awarded", envelope.IdempotencyKey, targetUserId, targetPhone, chatIdFromPayload,
+                new Dictionary<string, string> { ["points"] = amount, ["reason"] = reason }, ResolveTemplate);
+            break;
+        }
+        case "BadgeAwarded":
+        {
+            var badgeTitle = root.TryGetProperty("BadgeTitle", out var bt) ? bt.GetString() ?? "نشان تخصصی" : "نشان تخصصی";
+            await NotificationOutboxEngine.EnqueueForEventAsync(
+                outboxStore, "badge.awarded", envelope.IdempotencyKey, targetUserId, targetPhone, chatIdFromPayload,
+                new Dictionary<string, string> { ["badgeTitle"] = badgeTitle }, ResolveTemplate);
+            break;
+        }
+        case "BaleLoginApproved":
+        {
+            await NotificationOutboxEngine.EnqueueForEventAsync(
+                outboxStore, "bale.login.approved", envelope.IdempotencyKey, targetUserId, targetPhone, chatIdFromPayload,
+                new Dictionary<string, string> { ["userName"] = "کاربر" }, ResolveTemplate);
+            break;
+        }
+        case "BaleMagicLinkConsumed":
+        {
+            await NotificationOutboxEngine.EnqueueForEventAsync(
+                outboxStore, "bale.magic_link.consumed", envelope.IdempotencyKey, targetUserId, targetPhone, chatIdFromPayload,
+                new Dictionary<string, string> { ["userName"] = "کاربر" }, ResolveTemplate);
             break;
         }
         case "RenewalReviewed":
         {
             var decision = root.TryGetProperty("Decision", out var d) ? d.GetString() ?? "" : "";
-            AddNotif("renewal", "نتیجه بررسی تمدید اعتبار", $"درخواست تمدید شما به وضعیت {decision} تغییر یافت.", "info", "/my-page");
+            AddNotif("renewal", "نتیجه بررسی تمدید اعتبار", $"درخواست تمدید شما به وضعیت {decision} تغییر یافت.", "info", "normal", "RenewalReviewed", "/my-page");
             break;
         }
         case "NotificationDispatched":
@@ -117,7 +196,7 @@ app.MapPost("/internal/events", async (InternalEventEnvelope envelope, HttpConte
             var ttl = root.TryGetProperty("Title", out var t) ? t.GetString() ?? "اعلان جدید" : "اعلان جدید";
             var bdy = root.TryGetProperty("Body", out var b) ? b.GetString() ?? "" : "";
             var url = root.TryGetProperty("ActionUrl", out var u) ? u.GetString() : null;
-            AddNotif(cat, ttl, bdy, "info", url);
+            AddNotif(cat, ttl, bdy, "info", "normal", "NotificationDispatched", url);
             break;
         }
     }
@@ -157,6 +236,21 @@ api.MapPost("/announcements", async (CreateAnnouncementRequest req, HttpContext 
     {
         var entity = new AnnouncementEntity { Id = id, Title = req.Title, Body = req.Body, SendViaBale = req.SendViaBale, CreatedBy = ctx.User.GetUserId(), CreatedAtUtc = now };
         db.Announcements.Add(entity);
+        db.UserNotifications.Add(new UserNotificationEntity
+        {
+            Id = $"ntf-{Guid.NewGuid():N}"[..14],
+            UserId = "*",
+            UserPhone = "*",
+            Category = "announcements",
+            Priority = "normal",
+            Source = "announcement.published",
+            Title = req.Title,
+            Body = req.Body,
+            Severity = "info",
+            ActionUrl = "/notifications",
+            RelatedEntityId = id,
+            CreatedAtUtc = now,
+        });
         var evt = new AnnouncementPublishedEvent($"evt-{Guid.NewGuid():N}"[..16], ctx.TraceIdentifier, id, req.Title, req.SendViaBale, now);
         db.OutboxMessages.Add(new OutboxMessageEntity { Id = evt.EventId, EventType = evt.EventType, CorrelationId = evt.CorrelationId, IdempotencyKey = evt.IdempotencyKey, PayloadJson = JsonSerializer.Serialize(evt), Status = OutboxStatuses.Pending, OccurredAtUtc = now });
         await db.SaveChangesAsync();
@@ -286,6 +380,20 @@ api.MapPatch("/support/{id}", async (string id, ReplySupportTicketRequest req, H
         entity.AdminNote = req.AdminNote;
         entity.Status = string.IsNullOrWhiteSpace(req.Status) ? "resolved" : req.Status;
         entity.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        var outboxStore = new EfNotificationOutboxStore(db);
+        await NotificationOutboxEngine.EnqueueForEventAsync(
+            outboxStore,
+            "ticket.replied",
+            $"{entity.Id}::{entity.UpdatedAtUtc.ToUnixTimeSeconds()}",
+            $"usr-{entity.ReporterPhone}",
+            entity.ReporterPhone,
+            null,
+            new Dictionary<string, string>
+            {
+                ["trackingCode"] = entity.TrackingCode,
+                ["replySummary"] = req.AdminNote.Length > 100 ? req.AdminNote[..100] + "…" : req.AdminNote,
+                ["actionUrl"] = "/notifications",
+            });
         await db.SaveChangesAsync();
         return Results.Ok(ApiOkResponse<SupportTicketDto>.Success(new SupportTicketDto(entity.Id, entity.TrackingCode, entity.ReporterPhone, entity.Subject, entity.Description, entity.Status, entity.AdminNote, entity.CreatedAtUtc), ctx.TraceIdentifier));
     }
@@ -297,6 +405,104 @@ api.MapPatch("/support/{id}", async (string id, ReplySupportTicketRequest req, H
     return Results.Ok(ApiOkResponse<SupportTicketDto>.Success(updated, ctx.TraceIdentifier));
 }).RequireAuthorization(EshraghPolicies.AdminOnly);
 
+api.MapGet("/templates", async (HttpContext ctx) =>
+{
+    var db = ctx.RequestServices.GetService<CommunicationsDbContext>();
+    if (db is null)
+        return Results.Ok(ApiOkResponse<object>.Success(new { items = DefaultMessageTemplates.All }, ctx.TraceIdentifier));
+
+    var rows = await db.MessageTemplates.AsNoTracking().OrderBy(t => t.Code).ToListAsync();
+    if (rows.Count == 0)
+        return Results.Ok(ApiOkResponse<object>.Success(new { items = DefaultMessageTemplates.All }, ctx.TraceIdentifier));
+
+    var items = rows.Select(r => new
+    {
+        code = r.Code,
+        channel = r.Channel,
+        language = r.Language,
+        title = r.Title,
+        body = r.Body,
+        variables = JsonSerializer.Deserialize<string[]>(string.IsNullOrWhiteSpace(r.VariablesJson) ? "[]" : r.VariablesJson) ?? [],
+        version = r.Version,
+        enabled = r.Enabled,
+        updatedAtUtc = r.UpdatedAtUtc,
+    }).ToList();
+    return Results.Ok(ApiOkResponse<object>.Success(new { items }, ctx.TraceIdentifier));
+}).RequireAuthorization(EshraghPolicies.AdminOnly);
+
+api.MapPut("/templates/{code}", async (string code, UpdateMessageTemplateRequest req, HttpContext ctx) =>
+{
+    var db = ctx.RequestServices.GetService<CommunicationsDbContext>();
+    if (db is null)
+        return Results.Json(ApiErrorResponse.Create("DB_REQUIRED", "ویرایش الگو نیازمند پایگاه داده فعال است.", 503, ctx.TraceIdentifier), statusCode: 503);
+
+    var entity = await db.MessageTemplates.FirstOrDefaultAsync(t => t.Code == code);
+    if (entity is null)
+    {
+        var seed = DefaultMessageTemplates.Get(code);
+        if (seed is null)
+            return Results.NotFound(ApiErrorResponse.Create("NOT_FOUND", "الگوی پیام یافت نشد.", 404, ctx.TraceIdentifier));
+
+        entity = new MessageTemplateEntity
+        {
+            Code = seed.Code,
+            Channel = seed.Channel,
+            Language = seed.Language,
+            Title = seed.Title,
+            Body = seed.Body,
+            VariablesJson = JsonSerializer.Serialize(seed.Variables),
+            Version = seed.Version,
+            Enabled = seed.Enabled,
+        };
+        db.MessageTemplates.Add(entity);
+    }
+
+    if (!string.IsNullOrWhiteSpace(req.Title)) entity.Title = req.Title.Trim();
+    if (!string.IsNullOrWhiteSpace(req.Body)) entity.Body = req.Body.Trim();
+    if (req.Enabled.HasValue) entity.Enabled = req.Enabled.Value;
+    entity.Version += 1;
+    entity.UpdatedAtUtc = DateTimeOffset.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(ApiOkResponse<object>.Success(entity, ctx.TraceIdentifier));
+}).RequireAuthorization(EshraghPolicies.AdminOnly);
+
+api.MapGet("/outbox", async (string? status, HttpContext ctx) =>
+{
+    var db = ctx.RequestServices.GetService<CommunicationsDbContext>();
+    if (db is null)
+        return Results.Ok(ApiOkResponse<object>.Success(new { items = Array.Empty<object>(), counts = new { queued = 0, sent = 0, failed = 0, deadLetter = 0 } }, ctx.TraceIdentifier));
+
+    var query = db.NotificationOutbox.AsNoTracking().AsQueryable();
+    if (!string.IsNullOrWhiteSpace(status) && status != "all")
+        query = query.Where(x => x.Status == status);
+
+    var items = await query.OrderByDescending(x => x.CreatedAtUtc).Take(100).ToListAsync();
+    var allCounts = await db.NotificationOutbox.AsNoTracking()
+        .GroupBy(x => x.Status)
+        .Select(g => new { Status = g.Key, Count = g.Count() })
+        .ToListAsync();
+
+    return Results.Ok(ApiOkResponse<object>.Success(new { items, counts = allCounts }, ctx.TraceIdentifier));
+}).RequireAuthorization(EshraghPolicies.AdminOnly);
+
+api.MapPost("/outbox/{id}/retry", async (string id, HttpContext ctx) =>
+{
+    var db = ctx.RequestServices.GetService<CommunicationsDbContext>();
+    if (db is null)
+        return Results.Json(ApiErrorResponse.Create("DB_REQUIRED", "نیازمند پایگاه داده فعال است.", 503, ctx.TraceIdentifier), statusCode: 503);
+
+    var entity = await db.NotificationOutbox.FirstOrDefaultAsync(x => x.Id == id);
+    if (entity is null)
+        return Results.NotFound(ApiErrorResponse.Create("NOT_FOUND", "رکورد صف اعلان یافت نشد.", 404, ctx.TraceIdentifier));
+
+    entity.Status = NotificationOutboxStatuses.Queued;
+    entity.AttemptCount = 0;
+    entity.NextAttemptAtUtc = DateTimeOffset.UtcNow;
+    entity.FailureCode = null;
+    await db.SaveChangesAsync();
+    return Results.Ok(ApiOkResponse<object>.Success(new { retried = true, id }, ctx.TraceIdentifier));
+}).RequireAuthorization(EshraghPolicies.AdminOnly);
+
 app.MapDirectAndNotificationsEndpoints();
 app.Run();
 
@@ -305,6 +511,7 @@ public partial class Program;
 record AnnouncementDto(string Id, string Title, string Body, bool SendViaBale, DateTimeOffset CreatedAt);
 record CreateAnnouncementRequest(string Title, string Body, bool SendViaBale);
 record UpdateAnnouncementRequest(string Title, string Body);
+record UpdateMessageTemplateRequest(string? Title, string? Body, bool? Enabled);
 record SupportTicketDto(string Id, string TrackingCode, string ReporterPhone, string Subject, string Description, string Status, string? AdminNote, DateTimeOffset CreatedAt);
 record CreateSupportTicketRequest(string Subject, string Description, string? ReporterPhone = null);
 record ReplySupportTicketRequest(string AdminNote, string Status);

@@ -164,8 +164,23 @@ export const eshraghApi = {
   },
   identity: {
     getSession: () =>
-      gatewayFetch<{ authenticated: boolean; phone?: string; fullName?: string }>(
-        `${API_ROUTES.identity}/session`
+      gatewayFetch<{
+        authenticated: boolean;
+        userId?: string;
+        phone?: string;
+        fullName?: string;
+        accessRole?: string;
+        profileCompleted?: boolean;
+        hasPassword?: boolean;
+        needsSecuritySetup?: boolean;
+        shahkarVerified?: boolean;
+        baleLinked?: boolean;
+        expiresAtUtc?: string;
+      }>(`${API_ROUTES.identity}/session`),
+    refreshSession: () =>
+      gatewayFetch<{ refreshed: boolean; expiresAtUtc: string }>(
+        `${API_ROUTES.identity}/session/refresh`,
+        { method: 'POST' }
       ),
     getIntegrationsStatus: () =>
       gatewayFetch<{
@@ -174,21 +189,67 @@ export const eshraghApi = {
         baleConfigured: boolean;
         baleOutboundEnabled: boolean;
         baleBotUsername: string;
+        baleBotUrl?: string | null;
       }>(`${API_ROUTES.identity}/integrations/status`),
     sendOtp: (phone: string, channel: 'sms' | 'bale' | 'both' = 'both') =>
-      gatewayFetch<{ delivery: string; expiresInSeconds: number; otpLength: number }>(
-        `${API_ROUTES.identity}/otp/send`,
-        { method: 'POST', body: JSON.stringify({ phone, channel }) }
-      ),
-    verifyOtp: (phone: string, code: string) =>
-      gatewayFetch<{ authenticated: boolean; phone: string; fullName: string }>(
-        `${API_ROUTES.identity}/otp/verify`,
-        { method: 'POST', body: JSON.stringify({ phone, code }) }
-      ),
+      gatewayFetch<{
+        delivery: string;
+        channel?: string;
+        channels?: { sms: string; bale: string };
+        expiresInSeconds: number;
+        otpLength: number;
+        retryAfterSeconds?: number;
+        botUrl?: string | null;
+        baleApprovalToken?: string | null;
+      }>(`${API_ROUTES.identity}/otp/send`, {
+        method: 'POST',
+        body: JSON.stringify({ phone, channel }),
+      }),
+    verifyOtp: (phone: string, code: string, returnTo?: string) =>
+      gatewayFetch<{
+        authenticated: boolean;
+        isNewUser?: boolean;
+        userId?: string;
+        phone: string;
+        fullName: string;
+        accessRole?: string;
+        profileCompleted?: boolean;
+        hasPassword?: boolean;
+        needsSecuritySetup?: boolean;
+        firstActivityEligible?: boolean;
+        nextPath?: string;
+      }>(`${API_ROUTES.identity}/otp/verify`, {
+        method: 'POST',
+        body: JSON.stringify({ phone, code, returnTo }),
+      }),
+    pollBaleApproval: (token: string) =>
+      gatewayFetch<{
+        status: 'pending' | 'approved' | 'expired';
+        authenticated?: boolean;
+        isNewUser?: boolean;
+        phone?: string;
+        fullName?: string;
+        profileCompleted?: boolean;
+        needsSecuritySetup?: boolean;
+        nextPath?: string;
+      }>(`${API_ROUTES.identity}/bale/approval-status`, {
+        method: 'POST',
+        body: JSON.stringify({ token }),
+      }),
     passwordSetup: (password: string, currentPassword?: string) =>
       gatewayFetch<{ configured: boolean }>(`${API_ROUTES.identity}/password/setup`, {
         method: 'POST',
         body: JSON.stringify({ password, currentPassword }),
+      }),
+    passwordChange: (currentPassword: string, newPassword: string, revokeOtherSessions = false) =>
+      gatewayFetch<{ changed: boolean }>(`${API_ROUTES.identity}/password/change`, {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword, revokeOtherSessions }),
+      }),
+    passwordReset: (phone: string, code: string, newPassword: string) =>
+      gatewayFetch<{ reset: boolean }>(`${API_ROUTES.identity}/password/reset`, {
+        method: 'POST',
+        body: JSON.stringify({ phone, code, newPassword }),
       }),
     passwordLogin: (phone: string, password: string) =>
       gatewayFetch<{
@@ -206,15 +267,16 @@ export const eshraghApi = {
       gatewayFetch<{ loggedOut: boolean }>(`${API_ROUTES.identity}/password/logout`, {
         method: 'POST',
       }),
-    verifyShahkar: (nationalId: string) =>
+    verifyShahkar: (nationalId: string, nationality: 'iranian' | 'foreign' = 'iranian') =>
       gatewayFetch<{
         status: string;
+        nationality?: string;
         shahkarVerified: boolean;
         externalProviderConfigured: boolean;
         messageFa: string;
       }>(`${API_ROUTES.identity}/shahkar/verify`, {
         method: 'POST',
-        body: JSON.stringify({ nationalId }),
+        body: JSON.stringify({ nationalId, nationality }),
       }),
     getProfile: () =>
       gatewayFetch<{
@@ -590,14 +652,57 @@ export const eshraghApi = {
       gatewayFetch<{ archived: boolean }>(`${API_ROUTES.direct}/threads/${encodeURIComponent(threadId)}/archive`, { method: 'POST' }),
   },
   notifications: {
-    list: () =>
-      gatewayFetch<{ items: Array<{ id: string; category: string; title: string; body: string; severity: string; actionUrl?: string; readAtUtc?: string; createdAtUtc: string }>; unreadCount: number }>(`${API_ROUTES.notifications}`),
+    list: (params?: { category?: string; priority?: string; unreadOnly?: boolean; page?: number; pageSize?: number }) => {
+      const qs = new URLSearchParams();
+      if (params?.category) qs.set('category', params.category);
+      if (params?.priority) qs.set('priority', params.priority);
+      if (params?.unreadOnly) qs.set('unreadOnly', 'true');
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return gatewayFetch<{
+        items: Array<{
+          id: string;
+          category: string;
+          priority?: string;
+          source?: string;
+          title: string;
+          body: string;
+          severity: string;
+          actionUrl?: string;
+          expiresAtUtc?: string;
+          readAtUtc?: string;
+          createdAtUtc: string;
+        }>;
+        unreadCount: number;
+        total?: number;
+        page?: number;
+        pageSize?: number;
+        hasMore?: boolean;
+      }>(`${API_ROUTES.notifications}${suffix}`);
+    },
+    getUnreadCount: () =>
+      gatewayFetch<{ unreadCount: number; byCategory: Record<string, number> }>(
+        `${API_ROUTES.communications}/notifications/unread-count`
+      ),
     markRead: (id: string) =>
       gatewayFetch<unknown>(`${API_ROUTES.notifications}/${encodeURIComponent(id)}/read`, { method: 'POST' }),
     readAll: () =>
       gatewayFetch<{ updated: number }>(`${API_ROUTES.notifications}/read-all`, { method: 'POST' }),
     dismiss: (id: string) =>
       gatewayFetch<{ dismissed: boolean }>(`${API_ROUTES.notifications}/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }),
+  },
+  communicationsAdmin: {
+    listTemplates: () =>
+      gatewayFetch<{ items: Array<{ code: string; channel: string; title: string; body: string; variables: string[]; version: number; enabled: boolean }> }>(
+        `${API_ROUTES.communications}/templates`
+      ),
+    listOutbox: (status?: string) =>
+      gatewayFetch<{ items: Array<Record<string, unknown>>; counts: unknown }>(
+        `${API_ROUTES.communications}/outbox${status ? `?status=${encodeURIComponent(status)}` : ''}`
+      ),
+    retryOutboxItem: (id: string) =>
+      gatewayFetch<{ retried: boolean }>(`${API_ROUTES.communications}/outbox/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
   },
   groups: {
     list: (q?: string) =>

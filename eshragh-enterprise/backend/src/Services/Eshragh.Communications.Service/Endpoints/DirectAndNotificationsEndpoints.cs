@@ -227,21 +227,78 @@ public static class DirectAndNotificationsEndpoints
         {
             var ntf = app.MapGroup(prefix).RequireAuthorization(EshraghPolicies.Authenticated);
 
-            ntf.MapGet("/", async (HttpContext ctx) =>
+            ntf.MapGet("/", async (string? category, string? priority, bool? unreadOnly, int? page, int? pageSize, HttpContext ctx) =>
             {
+                var p = Math.Max(1, page ?? 1);
+                var size = Math.Clamp(pageSize ?? 20, 1, 100);
                 var db = ctx.RequestServices.GetService<CommunicationsDbContext>();
-                if (db is null) return Results.Ok(ApiOkResponse<object>.Success(new { items = Array.Empty<object>(), unreadCount = 0 }, ctx.TraceIdentifier));
+                if (db is null)
+                    return Results.Ok(ApiOkResponse<object>.Success(new { items = Array.Empty<object>(), unreadCount = 0, total = 0, page = p, pageSize = size, hasMore = false }, ctx.TraceIdentifier));
+
                 var phone = ctx.User.GetPhone();
                 var userId = ctx.User.GetUserId();
-                var items = await db.UserNotifications.AsNoTracking()
-                    .Where(n => n.DismissedAtUtc == null && (n.UserPhone == phone || n.UserId == userId || n.UserPhone == "*"))
+                var now = DateTimeOffset.UtcNow;
+
+                var baseQuery = db.UserNotifications.AsNoTracking()
+                    .Where(n =>
+                        n.DismissedAtUtc == null &&
+                        (n.ExpiresAtUtc == null || n.ExpiresAtUtc > now) &&
+                        (n.UserPhone == phone || n.UserId == userId || n.UserPhone == "*"));
+
+                var unreadCount = await baseQuery.CountAsync(n => n.ReadAtUtc == null);
+
+                var filtered = baseQuery;
+                if (!string.IsNullOrWhiteSpace(category) && !string.Equals(category, "all", StringComparison.OrdinalIgnoreCase))
+                    filtered = filtered.Where(n => n.Category == category.Trim());
+                if (!string.IsNullOrWhiteSpace(priority) && !string.Equals(priority, "all", StringComparison.OrdinalIgnoreCase))
+                    filtered = filtered.Where(n => n.Priority == priority.Trim());
+                if (unreadOnly == true)
+                    filtered = filtered.Where(n => n.ReadAtUtc == null);
+
+                var total = await filtered.CountAsync();
+                var items = await filtered
                     .OrderByDescending(n => n.CreatedAtUtc)
-                    .Take(100)
+                    .Skip((p - 1) * size)
+                    .Take(size)
                     .ToListAsync();
+
                 return Results.Ok(ApiOkResponse<object>.Success(new
                 {
                     items,
-                    unreadCount = items.Count(n => n.ReadAtUtc is null),
+                    unreadCount,
+                    total,
+                    page = p,
+                    pageSize = size,
+                    hasMore = (p * size) < total,
+                }, ctx.TraceIdentifier));
+            });
+
+            ntf.MapGet("/unread-count", async (HttpContext ctx) =>
+            {
+                var db = ctx.RequestServices.GetService<CommunicationsDbContext>();
+                if (db is null)
+                    return Results.Ok(ApiOkResponse<object>.Success(new { unreadCount = 0, byCategory = new Dictionary<string, int>() }, ctx.TraceIdentifier));
+
+                var phone = ctx.User.GetPhone();
+                var userId = ctx.User.GetUserId();
+                var now = DateTimeOffset.UtcNow;
+                var unreadRows = await db.UserNotifications.AsNoTracking()
+                    .Where(n =>
+                        n.DismissedAtUtc == null &&
+                        n.ReadAtUtc == null &&
+                        (n.ExpiresAtUtc == null || n.ExpiresAtUtc > now) &&
+                        (n.UserPhone == phone || n.UserId == userId || n.UserPhone == "*"))
+                    .Select(n => n.Category)
+                    .ToListAsync();
+
+                var byCategory = unreadRows
+                    .GroupBy(c => c, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+                return Results.Ok(ApiOkResponse<object>.Success(new
+                {
+                    unreadCount = unreadRows.Count,
+                    byCategory,
                 }, ctx.TraceIdentifier));
             });
 
