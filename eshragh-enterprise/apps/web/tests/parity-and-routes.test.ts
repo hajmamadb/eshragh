@@ -135,3 +135,17 @@ test('Gateway mode never initializes SEED_* data and my-page has no legacy place
   assert.ok(!myPageSrc.includes('پیشنهاد همکاری مشترک در فاز ۲ فعال می‌شود'), 'Placeholder toast remains in my-page');
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'src', 'lib', 'routes.ts')), 'Legacy routes.ts must stay intact');
 });
+
+test('Access guards: AdminShell and MobileAppShell fail closed with /auth link and zero inline auth hints', () => {
+  const adminShellSrc = fs.readFileSync(path.join(WEB_ROOT, 'src', 'components', 'admin', 'AdminShell.tsx'), 'utf8');
+  assert.ok(adminShellSrc.includes('!isAuthenticated'), 'AdminShell must block unauthenticated users before rendering children');
+  assert.ok(adminShellSrc.includes('href="/auth"'), 'AdminShell must link unauthorized users to /auth');
+  assert.ok(adminShellSrc.includes('عدم دسترسی'), 'AdminShell must render Access Denied message for unauthorized roles');
+
+  const mobileShellSrc = fs.readFileSync(path.join(WEB_ROOT, 'src', 'components', 'navigation', 'MobileAppShell.tsx'), 'utf8');
+  assert.ok(mobileShellSrc.includes('!isAuthenticated'), 'MobileAppShell must gate private routes on authentication');
+  assert.ok(mobileShellSrc.includes('href="/auth"'), 'MobileAppShell must link unauthenticated users to /auth');
+
+  const coreSettingsSrc = fs.readFileSync(path.join(WEB_ROOT, 'src', 'components', 'admin', 'CoreSettingsWorkspace.tsx'), 'utf8');
+  assert.ok(!coreSettingsSrc.includes('نیازمند ورود مدیر'), 'CoreSettingsWorkspace must not display inline "نیازمند ورود مدیر" labels');
+});

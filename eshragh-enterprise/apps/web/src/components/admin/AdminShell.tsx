@@ -207,12 +207,50 @@ const ROUTE_META: Record<string, { group: string; title: string; subtitle: strin
   },
 };
 
+const REVIEWER_ALLOWED_PATHS = new Set<string>([
+  '/admin',
+  '/admin/verification',
+  '/admin/verification/identity',
+  '/admin/verification/ownership',
+  '/admin/verification/roles',
+  '/admin/verification/skills',
+  '/admin/evaluation',
+  '/admin/dossiers',
+  '/admin/activity-cards',
+]);
+
+const ROLE_TITLE_FA: Record<string, string> = {
+  user: 'کنشگر عادی (user)',
+  expert: 'کارشناس (expert)',
+  reviewer: 'ارزیاب (reviewer)',
+  admin: 'مدیر (admin)',
+  developer: 'توسعه‌دهنده (developer)',
+};
+
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const normalizedPath = (pathname || '/').replace(/\/+$/, '') || '/';
-  const { apiMode, cards, tickets, gatewayStatus, gatewayAuthRequired } = useEshragh();
+  const { apiMode, isAuthenticated, user, cards, tickets, gatewayStatus, gatewayAuthRequired } =
+    useEshragh();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const userRole = user?.accessRole || 'user';
+  const isAdminOrDev = userRole === 'admin' || userRole === 'developer';
+  const isReviewerOrAbove =
+    isAdminOrDev || userRole === 'reviewer' || userRole === 'expert';
+  const isRouteReviewerAllowed = REVIEWER_ALLOWED_PATHS.has(normalizedPath);
+  const hasRouteAccess =
+    apiMode === 'mock' ||
+    (isRouteReviewerAllowed ? isReviewerOrAbove : isAdminOrDev);
+
+  const visibleGroups =
+    apiMode === 'mock' || isAdminOrDev
+      ? GROUPS
+      : GROUPS.map((g) => ({
+          ...g,
+          items: g.items.filter((item) => REVIEWER_ALLOWED_PATHS.has(item.href)),
+        })).filter((g) => g.items.length > 0);
 
   const pendingFieldsCount = cards.reduce(
     (sum, c) =>
@@ -224,6 +262,100 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const openTicketsCount = tickets.filter((t) => t.status !== 'resolved' && t.status !== 'rejected').length;
 
   const meta = ROUTE_META[normalizedPath] || ROUTE_META['/admin'];
+
+  // Fail-closed access gate in gateway mode: NEVER render sidebar or admin content to unauthenticated/unauthorized users.
+  if (apiMode === 'gateway') {
+    if (gatewayStatus === 'checking') {
+      return (
+        <div
+          dir="rtl"
+          className="min-h-dvh w-full bg-brand-bg flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-ui-border bg-white p-6 text-center text-xs text-status-gray shadow-xs">
+            در حال بررسی نشست و سطح دسترسی...
+          </div>
+        </div>
+      );
+    }
+
+    if (!isAuthenticated || !user) {
+      return (
+        <div
+          dir="rtl"
+          className="min-h-dvh w-full bg-brand-bg flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-ui-border bg-white p-6 text-center space-y-4 shadow-sm">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-700 border border-amber-200">
+              <ShieldAlert className="h-6 w-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-base font-extrabold text-brand-primary">
+                ورود به پنل مدیریت الزامی است
+              </h1>
+              <p className="text-xs text-status-gray leading-6">
+                برای مشاهده این صفحه و تنظیمات سامانه باید با حساب کاربری دارای مجوز وارد شوید.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <Link
+                href="/auth"
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-brand-primary px-5 text-xs font-bold text-white hover:opacity-95"
+              >
+                ورود به سامانه
+              </Link>
+              <Link
+                href="/explore"
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-ui-border-strong bg-white px-4 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
+              >
+                مشاهده اکسپلور
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (!hasRouteAccess || gatewayAuthRequired) {
+      return (
+        <div
+          dir="rtl"
+          className="min-h-dvh w-full bg-brand-bg flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center space-y-4 shadow-sm">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-700 border border-rose-200">
+              <ShieldAlert className="h-6 w-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-base font-extrabold text-brand-primary">
+                عدم دسترسی به این بخش — ۴۰۳
+              </h1>
+              <p className="text-xs text-status-gray leading-6">
+                نقش فعلی حساب شما{' '}
+                <strong className="text-brand-primary">
+                  {ROLE_TITLE_FA[userRole] || userRole}
+                </strong>{' '}
+                است و مجوز مشاهده این بخش را ندارید.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <Link
+                href="/auth"
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-brand-primary px-5 text-xs font-bold text-white hover:opacity-95"
+              >
+                ورود با حساب دارای مجوز
+              </Link>
+              <Link
+                href="/dashboard"
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-ui-border-strong bg-white px-4 text-xs font-bold text-brand-primary hover:bg-ui-subtle"
+              >
+                بازگشت به داشبورد کاربر
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
+  }
 
   const renderSidebarContent = () => (
     <div className="flex h-full flex-col bg-brand-surface text-brand-text">
@@ -247,7 +379,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         aria-label="ناوبری بخش‌های پنل مدیریت"
         className="flex-1 overflow-y-auto px-3 py-3.5 space-y-3"
       >
-        {GROUPS.map((group) => {
+        {visibleGroups.map((group) => {
           const isCollapsed = Boolean(collapsed[group.key]);
           return (
             <div key={group.key} className="space-y-1">
@@ -445,27 +577,6 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto space-y-4">
-          {apiMode === 'gateway' && gatewayAuthRequired && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldAlert className="h-4.5 w-4.5 shrink-0 text-amber-700" />
-                <span>
-                  بخش‌های مدیریتی اکنون با کنترل دسترسی واقعی (RBAC / HttpOnly Session) محافظت می‌شوند.
-                  برای بارگذاری داده‌های زنده مدیریت، با حساب <strong>admin</strong> یا <strong>developer</strong> وارد شوید.
-                </span>
-              </div>
-              <Link
-                href="/auth"
-                className="inline-flex min-h-[36px] shrink-0 items-center rounded-xl bg-amber-700 px-3.5 text-[11px] font-bold text-white hover:bg-amber-800"
-              >
-                ورود با حساب مدیر/کارشناس
-              </Link>
-            </div>
-          )}
-
           {children}
         </main>
       </div>

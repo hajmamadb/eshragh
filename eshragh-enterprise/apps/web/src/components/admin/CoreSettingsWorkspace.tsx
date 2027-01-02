@@ -381,7 +381,7 @@ export function CoreSettingsWorkspace({
               <div className="rounded-xl border border-ui-border bg-ui-subtle/40 p-3.5">
                 <div className="text-status-gray">وضعیت پیکربندی</div>
                 <div className="mt-1 font-bold text-brand-primary">
-                  {aiStatus ? (aiStatus.aiConfigured ? 'متصل' : 'غیرفعال / Fallback') : 'نیازمند ورود مدیر'}
+                  {aiStatus ? (aiStatus.aiConfigured ? 'متصل' : 'غیرفعال / Fallback') : 'در حال دریافت...'}
                 </div>
               </div>
               <div className="rounded-xl border border-ui-border bg-ui-subtle/40 p-3.5">
@@ -474,7 +474,7 @@ export function CoreSettingsWorkspace({
                     ? integrationStatus.tsmsConfigured
                       ? 'پیکربندی‌شده'
                       : 'شبیه‌سازی (Simulated)'
-                    : 'نیازمند ورود مدیر'}
+                    : 'در حال دریافت...'}
                 </div>
               </div>
               <div>
