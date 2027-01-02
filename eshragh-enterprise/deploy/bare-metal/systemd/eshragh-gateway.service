@@ -1,0 +1,23 @@
+[Unit]
+Description=Eshragh Enterprise YARP API Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=eshragh
+Group=eshragh
+WorkingDirectory=/opt/eshragh-enterprise/gateway
+EnvironmentFile=/etc/eshragh-enterprise/eshragh.env
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5000
+ExecStart=/usr/bin/dotnet /opt/eshragh-enterprise/gateway/Eshragh.ApiGateway.dll
+Restart=always
+RestartSec=3
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

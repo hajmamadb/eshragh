@@ -1,0 +1,83 @@
+using Eshragh.BuildingBlocks.Infrastructure.Messaging;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eshragh.AdminOps.Service.Data;
+
+public sealed class AdminOpsDbContext(DbContextOptions<AdminOpsDbContext> options) : DbContext(options)
+{
+    public DbSet<PolicyVersionEntity> PolicyVersions => Set<PolicyVersionEntity>();
+    public DbSet<AuditLogEntity> AuditLogs => Set<AuditLogEntity>();
+    public DbSet<OutboxMessageEntity> OutboxMessages => Set<OutboxMessageEntity>();
+    public DbSet<InboxMessageEntity> InboxMessages => Set<InboxMessageEntity>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<PolicyVersionEntity>(e =>
+        {
+            e.ToTable("policy_versions");
+            e.HasKey(x => x.Version);
+            e.Property(x => x.Version).HasColumnName("version");
+            e.Property(x => x.RequireHumanFinalApprove).HasColumnName("require_human_final_approve");
+            e.Property(x => x.OfficialCatalogTarget).HasColumnName("official_catalog_target");
+            e.Property(x => x.ContentWeight).HasColumnName("content_weight");
+            e.Property(x => x.MediumWeight).HasColumnName("medium_weight");
+            e.Property(x => x.QualityWeight).HasColumnName("quality_weight");
+            e.Property(x => x.ImpactWeight).HasColumnName("impact_weight");
+            e.Property(x => x.OtpLength).HasColumnName("otp_length");
+            e.Property(x => x.BaleTwoStepEnabled).HasColumnName("bale_two_step_enabled");
+            e.Property(x => x.BaleMagicLinkTtlSeconds).HasColumnName("bale_magic_link_ttl_seconds");
+            e.Property(x => x.RegistrationPoints).HasColumnName("registration_points");
+            e.Property(x => x.ProfileCompletedPoints).HasColumnName("profile_completed_points");
+            e.Property(x => x.FirstActivityPoints).HasColumnName("first_activity_points");
+            e.Property(x => x.UpdatedBy).HasColumnName("updated_by");
+            e.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+        });
+
+        modelBuilder.Entity<AuditLogEntity>(e =>
+        {
+            e.ToTable("audit_logs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.EntityType).HasColumnName("entity_type");
+            e.Property(x => x.EntityId).HasColumnName("entity_id");
+            e.Property(x => x.EventType).HasColumnName("event_type");
+            e.Property(x => x.Actor).HasColumnName("actor");
+            e.Property(x => x.Summary).HasColumnName("summary");
+            e.Property(x => x.MetadataJson).HasColumnName("metadata_json").HasColumnType("jsonb");
+            e.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+        });
+
+        modelBuilder.ConfigureOutboxInbox();
+    }
+}
+
+public sealed class PolicyVersionEntity
+{
+    public int Version { get; set; }
+    public bool RequireHumanFinalApprove { get; set; } = true;
+    public int OfficialCatalogTarget { get; set; } = 301;
+    public int ContentWeight { get; set; } = 30;
+    public int MediumWeight { get; set; } = 20;
+    public int QualityWeight { get; set; } = 30;
+    public int ImpactWeight { get; set; } = 20;
+    public int OtpLength { get; set; } = 4;
+    public bool BaleTwoStepEnabled { get; set; } = true;
+    public int BaleMagicLinkTtlSeconds { get; set; } = 60;
+    public int RegistrationPoints { get; set; } = 5;
+    public int ProfileCompletedPoints { get; set; } = 10;
+    public int FirstActivityPoints { get; set; } = 20;
+    public string UpdatedBy { get; set; } = "system";
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class AuditLogEntity
+{
+    public string Id { get; set; } = string.Empty;
+    public string EntityType { get; set; } = "system";
+    public string EntityId { get; set; } = string.Empty;
+    public string EventType { get; set; } = string.Empty;
+    public string Actor { get; set; } = "system";
+    public string Summary { get; set; } = string.Empty;
+    public string MetadataJson { get; set; } = "{}";
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}

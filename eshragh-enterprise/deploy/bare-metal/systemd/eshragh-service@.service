@@ -1,0 +1,24 @@
+[Unit]
+Description=Eshragh Enterprise .NET 9 Microservice (%i)
+After=network-online.target postgresql.service redis-server.service rabbitmq-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=eshragh
+Group=eshragh
+WorkingDirectory=/opt/eshragh-enterprise/services/%i
+EnvironmentFile=/etc/eshragh-enterprise/eshragh.env
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+ExecStart=/usr/bin/dotnet /opt/eshragh-enterprise/services/%i/Eshragh.%i.Service.dll
+Restart=always
+RestartSec=3
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/log/eshragh-enterprise
+
+[Install]
+WantedBy=multi-user.target

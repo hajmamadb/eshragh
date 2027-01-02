@@ -1,0 +1,24 @@
+[Unit]
+Description=Eshragh Enterprise Next.js 15 Frontend
+After=network-online.target eshragh-gateway.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=eshragh
+Group=eshragh
+WorkingDirectory=/opt/eshragh-enterprise/web
+EnvironmentFile=/etc/eshragh-enterprise/eshragh.env
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOSTNAME=127.0.0.1
+ExecStart=/usr/bin/node /opt/eshragh-enterprise/web/.next/standalone/server.js
+Restart=always
+RestartSec=3
+MemoryMax=768M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
