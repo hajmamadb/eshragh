@@ -8,6 +8,7 @@ using Eshragh.BuildingBlocks.Infrastructure.Observability;
 using Eshragh.BuildingBlocks.Infrastructure.Persistence;
 using Eshragh.BuildingBlocks.Infrastructure.Security;
 using Eshragh.Evaluation.Service.Data;
+using Eshragh.Evaluation.Service.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -116,7 +117,10 @@ api.MapPost("/amin-history", async (AminHistoryRequest req, HttpContext ctx) =>
     return Results.Ok(ApiOkResponse<AminHistoryResult>.Success(result, ctx.TraceIdentifier));
 }).RequireAuthorization(EshraghPolicies.ReviewerOrAbove);
 
+app.MapEvaluationParityEndpoints();
 app.Run();
+
+public partial class Program;
 
 record ScoreCalculationRequest(
     decimal ContentScore,

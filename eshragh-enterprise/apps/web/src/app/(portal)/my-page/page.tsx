@@ -25,6 +25,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { ActivityCardDeleteModal } from '@/components/activity/ActivityCardDeleteModal';
+import { eshraghApi, getApiMode } from '@/lib/api/client';
 import { toPersianDigits } from '@/lib/persian';
 import { useEshragh } from '@/lib/store/eshragh-store';
 import type { ActivityCard } from '@/lib/types';
@@ -36,11 +37,47 @@ const COVER_FALLBACK_GRADIENTS = [
 ];
 
 export default function MyPage() {
-  const { user, cards, toggleArchiveCard, deleteCard, closeFieldByUser, resubmitFieldEvidence, notify } = useEshragh();
+  const { user, cards, toggleArchiveCard, deleteCard, closeFieldByUser, resubmitFieldEvidence, reopenField, notify, refreshFromGateway } = useEshragh();
   const [activeTab, setActiveTab] = useState<'grid' | 'details'>('grid');
   const [isFollowing, setIsFollowing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ActivityCard | null>(null);
   const [evidenceDraft, setEvidenceDraft] = useState<Record<string, string>>({});
+  const [coverPreset, setCoverPreset] = useState<string>(user?.coverPreset || 'classic-navy');
+
+  const handleCycleCover = async () => {
+    const presets = ['classic-navy', 'emerald-night', 'royal-teal'];
+    const nextPreset = presets[(presets.indexOf(coverPreset) + 1) % presets.length];
+    if (getApiMode() === 'gateway') {
+      const res = await eshraghApi.identity.updateProfile({ coverPreset: nextPreset });
+      if (!res.ok) {
+        notify('error', 'تغییر کاور ذخیره نشد', res.messageFa);
+        return;
+      }
+      setCoverPreset(nextPreset);
+      await refreshFromGateway();
+      notify('success', 'تصویر کاور پروفایل به‌روزرسانی شد');
+      return;
+    }
+    setCoverPreset(nextPreset);
+    notify('success', 'تصویر کاور پروفایل به‌روزرسانی شد');
+  };
+
+  const handleRequestCollaboration = async () => {
+    if (getApiMode() === 'gateway') {
+      const res = await eshraghApi.collaboration.create({
+        targetUserId: user?.id,
+        targetPhone: user?.phone,
+        message: 'درخواست هم‌افزایی و همکاری رسانه‌ای',
+      });
+      if (!res.ok) {
+        notify('error', 'ثبت درخواست هم‌افزایی انجام نشد', res.messageFa);
+        return;
+      }
+      notify('success', 'درخواست هم‌افزایی با موفقیت ثبت شد');
+      return;
+    }
+    notify('success', 'درخواست هم‌افزایی ثبت شد');
+  };
 
   const ownCards = useMemo(() => {
     const mine = cards.filter((c) => c.ownerId === user?.id);
@@ -90,15 +127,14 @@ export default function MyPage() {
 
           {/* Translucent Floating Corner Actions */}
           <div className="absolute inset-x-3 top-2.5 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => notify('info', 'تنظیمات پروفایل', 'بخش ویرایش تنظیمات در فاز ۲ متصل می‌شود.')}
+            <Link
+              href="/profile-completion"
               aria-label="تنظیمات صفحه من"
-              title="تنظیمات"
+              title="ویرایش پروفایل"
               className="flex h-8 w-8 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
             >
               <Settings className="h-[16px] w-[16px]" />
-            </button>
+            </Link>
 
             <div className="flex items-center gap-1.5">
               <Link
@@ -111,7 +147,7 @@ export default function MyPage() {
               </Link>
               <button
                 type="button"
-                onClick={() => notify('info', 'تغییر تصویر کاور', 'در نسخه متصل به بک‌اند فعال می‌شود.')}
+                onClick={handleCycleCover}
                 aria-label="تغییر تصویر کاور"
                 title="تغییر کاور"
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md hover:bg-black/45 transition-colors"
@@ -206,7 +242,7 @@ export default function MyPage() {
 
             <button
               type="button"
-              onClick={() => notify('info', 'درخواست هم‌افزایی', 'پیشنهاد همکاری مشترک در فاز ۲ فعال می‌شود.')}
+              onClick={handleRequestCollaboration}
               className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] bg-[#F4F4F7] px-1.5 py-1.5 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
             >
               <Handshake className="h-4 w-4 shrink-0 text-brand-gold" />
@@ -214,11 +250,11 @@ export default function MyPage() {
             </button>
 
             <Link
-              href="/admin/settings"
+              href="/security-setup"
               className="flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-[11px] bg-[#F4F4F7] px-1.5 py-1.5 text-[11px] font-bold text-[#242760] hover:bg-[#EAEBF2] transition-colors"
             >
               <Settings className="h-4 w-4 shrink-0" />
-              <span className="truncate leading-none">تنظیمات</span>
+              <span className="truncate leading-none">امنیت و تنظیمات</span>
             </Link>
           </div>
 
@@ -491,7 +527,44 @@ export default function MyPage() {
                               >
                                 تمایلی به تکمیل این احراز ندارم
                               </button>
+                              <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-brand-primary/30 bg-white px-2 text-[10px] font-bold text-brand-primary">
+                                بارگذاری فایل
+                                <input
+                                  type="file"
+                                  accept=".pdf,.png,.jpg,.jpeg,.webp"
+                                  className="hidden"
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    const fd = new FormData();
+                                    fd.append('file', file);
+                                    fd.append('cardId', card.id);
+                                    fd.append('caseId', card.dossierCaseId);
+                                    fd.append('fieldKey', f.fieldKey);
+                                    const upRes = await eshraghApi.roleDocuments.upload(fd);
+                                    if (!upRes.ok) {
+                                      notify('error', 'بارگذاری مدرک ناموفق بود', upRes.messageFa);
+                                      return;
+                                    }
+                                    await eshraghApi.dossierAdmin.attachDocument(card.dossierCaseId, f.fieldKey, {
+                                      documentId: upRes.data.id,
+                                      note: `مدرک بارگذاری‌شده: ${upRes.data.fileName}`,
+                                    });
+                                    notify('success', 'مدرک با موفقیت ثبت و به صف کارشناس ارسال شد');
+                                    await refreshFromGateway();
+                                  }}
+                                />
+                              </label>
                             </div>
+                          )}
+                          {f.status === 'closed_by_user' && (
+                            <button
+                              type="button"
+                              onClick={() => reopenField(card.id, f.fieldKey)}
+                              className="h-7 rounded-lg border border-brand-primary/30 bg-white px-2.5 text-[10px] font-bold text-brand-primary"
+                            >
+                              بازگشایی مجدد احراز
+                            </button>
                           )}
                         </div>
                       );

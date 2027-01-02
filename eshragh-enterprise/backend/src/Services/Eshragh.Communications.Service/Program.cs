@@ -8,6 +8,7 @@ using Eshragh.BuildingBlocks.Infrastructure.Observability;
 using Eshragh.BuildingBlocks.Infrastructure.Persistence;
 using Eshragh.BuildingBlocks.Infrastructure.Security;
 using Eshragh.Communications.Service.Data;
+using Eshragh.Communications.Service.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -53,6 +54,74 @@ app.MapPost("/internal/events", async (InternalEventEnvelope envelope, HttpConte
         return Results.Ok(new { ok = true, deduplicated = true });
 
     var now = DateTimeOffset.UtcNow;
+    using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(envelope.PayloadJson) ? "{}" : envelope.PayloadJson);
+    var root = doc.RootElement;
+    var targetUserId = root.TryGetProperty("UserId", out var uidEl) ? uidEl.GetString() ?? "" : "";
+    var targetPhone = root.TryGetProperty("UserPhone", out var phEl)
+        ? phEl.GetString() ?? ""
+        : (targetUserId.StartsWith("usr-", StringComparison.Ordinal) ? targetUserId[4..] : targetUserId);
+
+    void AddNotif(string category, string title, string body, string severity = "info", string? actionUrl = null, string? entityId = null)
+    {
+        if (string.IsNullOrWhiteSpace(targetUserId) && string.IsNullOrWhiteSpace(targetPhone)) return;
+        db.UserNotifications.Add(new UserNotificationEntity
+        {
+            Id = $"ntf-{Guid.NewGuid():N}"[..14],
+            UserId = targetUserId,
+            UserPhone = targetPhone,
+            Category = category,
+            Title = title,
+            Body = body,
+            Severity = severity,
+            ActionUrl = actionUrl,
+            RelatedEntityId = entityId,
+            CreatedAtUtc = now,
+        });
+    }
+
+    switch (envelope.EventType)
+    {
+        case "VerificationFieldDecided":
+        {
+            var fieldKey = root.TryGetProperty("FieldKey", out var fk) ? fk.GetString() ?? "" : "";
+            var decision = root.TryGetProperty("Decision", out var d) ? d.GetString() ?? "" : "";
+            var note = root.TryGetProperty("ReviewerNote", out var n) ? n.GetString() ?? "" : "";
+            AddNotif("verification", $"تغییر وضعیت احراز ({fieldKey})", $"نتیجه بررسی: {decision}. {note}".Trim(),
+                decision == "verified_by_human" ? "success" : decision == "rejected_by_human" ? "error" : "warning",
+                "/my-page", fieldKey);
+            break;
+        }
+        case "CaseFinalDecided":
+        {
+            var decision = root.TryGetProperty("Decision", out var d) ? d.GetString() ?? "" : "";
+            AddNotif("verification", "تصمیم نهایی پرونده احراز", $"وضعیت نهایی پرونده: {decision}",
+                decision == "approved" ? "success" : "warning", "/my-page");
+            break;
+        }
+        case "PerformanceEvaluated":
+        {
+            var grade = root.TryGetProperty("Grade", out var g) ? g.GetString() ?? "" : "";
+            var score = root.TryGetProperty("FinalScore", out var s) ? s.ToString() : "";
+            AddNotif("evaluation", "ثبت ارزیابی عملکرد", $"امتیاز ارزیابی شما: {score} (سطح {grade}).", "info", "/points");
+            break;
+        }
+        case "RenewalReviewed":
+        {
+            var decision = root.TryGetProperty("Decision", out var d) ? d.GetString() ?? "" : "";
+            AddNotif("renewal", "نتیجه بررسی تمدید اعتبار", $"درخواست تمدید شما به وضعیت {decision} تغییر یافت.", "info", "/my-page");
+            break;
+        }
+        case "NotificationDispatched":
+        {
+            var cat = root.TryGetProperty("Category", out var c) ? c.GetString() ?? "points" : "points";
+            var ttl = root.TryGetProperty("Title", out var t) ? t.GetString() ?? "اعلان جدید" : "اعلان جدید";
+            var bdy = root.TryGetProperty("Body", out var b) ? b.GetString() ?? "" : "";
+            var url = root.TryGetProperty("ActionUrl", out var u) ? u.GetString() : null;
+            AddNotif(cat, ttl, bdy, "info", url);
+            break;
+        }
+    }
+
     db.InboxMessages.Add(new InboxMessageEntity
     {
         ConsumerName = consumerName,
@@ -228,7 +297,10 @@ api.MapPatch("/support/{id}", async (string id, ReplySupportTicketRequest req, H
     return Results.Ok(ApiOkResponse<SupportTicketDto>.Success(updated, ctx.TraceIdentifier));
 }).RequireAuthorization(EshraghPolicies.AdminOnly);
 
+app.MapDirectAndNotificationsEndpoints();
 app.Run();
+
+public partial class Program;
 
 record AnnouncementDto(string Id, string Title, string Body, bool SendViaBale, DateTimeOffset CreatedAt);
 record CreateAnnouncementRequest(string Title, string Body, bool SendViaBale);

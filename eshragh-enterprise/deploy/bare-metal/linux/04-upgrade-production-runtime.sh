@@ -152,6 +152,32 @@ else
   echo "  WARNING: $MIGRATION_09 not found; skipping migration 09."
 fi
 
+MIGRATIONS_DIR="$BASE_DIR/database/migrations"
+apply_parity_sql() {
+  local sql_file="$1"
+  local target_db="$2"
+  local full_path="$MIGRATIONS_DIR/$sql_file"
+  if [[ -f "$full_path" ]]; then
+    PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -U eshragh -d "$target_db" -v ON_ERROR_STOP=1 -f "$full_path" > /dev/null
+    echo "  Parity migration $sql_file applied -> $target_db"
+  else
+    echo "  WARNING: $full_path not found; skipping."
+  fi
+}
+
+apply_parity_sql "10a_identity_parity.sql" "eshragh_identity"
+apply_parity_sql "10b_activities_parity.sql" "eshragh_activities"
+apply_parity_sql "10c_dossiers_parity.sql" "eshragh_dossiers"
+apply_parity_sql "11_seed_301_catalog.sql" "eshragh_dossiers"
+apply_parity_sql "10d_evaluations_parity.sql" "eshragh_evaluations"
+apply_parity_sql "10e_gamification_parity.sql" "eshragh_gamification"
+apply_parity_sql "10f_communications_parity.sql" "eshragh_communications"
+apply_parity_sql "10g_admin_ops_parity.sql" "eshragh_admin_ops"
+
+mkdir -p /var/lib/eshragh-enterprise/role-documents
+chown -R bakhtiari:bakhtiari /var/lib/eshragh-enterprise
+chmod 700 /var/lib/eshragh-enterprise/role-documents
+
 for svc in Identity ProfileActivity SmartDossier Evaluation Gamification Communications HubServices AdminOps; do
   envf="$ENV_DIR/${svc}.env"
   if [[ -f "$envf" ]] && ! grep -q 'Maximum Pool Size=' "$envf"; then
@@ -204,6 +230,7 @@ Environment=OutboxRelay__Enabled=true
 Environment=OutboxRelay__PollIntervalSeconds=20
 Environment=Auth__IdentityBaseUrl=http://127.0.0.1:5101
 Environment=Auth__AllowSignedTestHeader=false
+Environment=Storage__RoleDocumentsRoot=/var/lib/eshragh-enterprise/role-documents
 ExecStart=/usr/bin/dotnet /opt/eshragh-enterprise/services/%i/Eshragh.%i.Service.dll
 Restart=always
 RestartSec=3
@@ -267,12 +294,12 @@ for port in 5101 5102 5103 5104 5105 5106 5107 5108; do
 done
 
 echo "  --- Public routes (expect HTTP 200) ---"
-for ep in /api/v1/dossiers/catalog /api/v1/hub-services/services /api/v1/communications/announcements /next/admin/ /next/dashboard/ /api/health; do
+for ep in /api/v1/dossiers/catalog /api/v1/catalog /api/v1/groups /api/v1/hub-services/services /api/v1/communications/announcements /next/admin/ /next/dashboard/ /next/security-setup/ /next/profile-completion/ /next/role-qa/ /next/group/ /api/health; do
   echo "  GET ${ep} -> HTTP $(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -H 'Host: masalname.ir' "http://127.0.0.1${ep}")"
 done
 
 echo "  --- Protected routes (anonymous MUST return HTTP 401 AUTH_REQUIRED) ---"
-for ep in /api/v1/admin/policy /api/v1/identity/users /api/v1/dossiers/queue; do
+for ep in /api/v1/admin/policy /api/v1/identity/users /api/v1/dossiers/queue /api/v1/direct/threads /api/v1/ai-models /api/v1/integrations/status; do
   echo "  GET ${ep} -> HTTP $(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -H 'Host: masalname.ir' "http://127.0.0.1${ep}")"
 done
 echo "=== MEMORY ==="

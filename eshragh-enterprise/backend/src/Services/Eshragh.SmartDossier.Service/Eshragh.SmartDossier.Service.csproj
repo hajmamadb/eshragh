@@ -6,4 +6,7 @@
     <ProjectReference Include="..\..\BuildingBlocks\Eshragh.BuildingBlocks.Contracts\Eshragh.BuildingBlocks.Contracts.csproj" />
     <ProjectReference Include="..\..\BuildingBlocks\Eshragh.BuildingBlocks.Infrastructure\Eshragh.BuildingBlocks.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Seeds\smart-skill-catalog-301.json" />
+  </ItemGroup>
 </Project>

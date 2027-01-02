@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, Award, Coins, RefreshCw, Trophy, Users } from 'lucide-react';
+import { eshraghApi, getApiMode } from '@/lib/api/client';
 import { formatRelativeFa, toPersianDigits } from '@/lib/persian';
 import { useEshragh } from '@/lib/store/eshragh-store';
 
@@ -10,10 +11,18 @@ type StatusFilter = 'all' | 'active' | 'pending' | 'revoked';
 type SortMode = 'newest' | 'oldest' | 'amount_desc' | 'amount_asc' | 'source_asc';
 
 export default function PointsPage() {
-  const { points, cards, notify } = useEshragh();
+  const { user, points, cards, refreshFromGateway, notify } = useEshragh();
   const [activeTab, setActiveTab] = useState<Tab>('ledger');
   const [ledgerFilter, setLedgerFilter] = useState<StatusFilter>('all');
   const [ledgerSort, setLedgerSort] = useState<SortMode>('newest');
+  const [badgesCount, setBadgesCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (getApiMode() !== 'gateway') return;
+    void eshraghApi.gamificationAdmin.getState().then((res) => {
+      if (res.ok) setBadgesCount(res.data.userBadges.length);
+    });
+  }, [user?.id]);
 
   const activeTotal = points
     .filter((p) => p.status === 'active')
@@ -61,7 +70,10 @@ export default function PointsPage() {
 
           <button
             type="button"
-            onClick={() => notify('info', 'امتیازات به‌روزرسانی شد')}
+            onClick={async () => {
+              await refreshFromGateway();
+              notify('info', 'امتیازات به‌روزرسانی شد');
+            }}
             aria-label="بروزرسانی امتیازات"
             className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-white/15 text-white hover:bg-white/25"
           >
@@ -105,7 +117,9 @@ export default function PointsPage() {
           </div>
           <div className="rounded-[10px] bg-white/10 p-2.5">
             <div className="text-[10px] text-brand-surface/80">نشان‌های فعال کسب‌شده</div>
-            <div className="mt-0.5 text-sm font-extrabold tabular-nums">۲ نشان</div>
+            <div className="mt-0.5 text-sm font-extrabold tabular-nums">
+              {toPersianDigits(badgesCount)} نشان
+            </div>
           </div>
         </div>
       </section>

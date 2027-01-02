@@ -27,6 +27,15 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
             e.Property(x => x.RoleLabel).HasColumnName("role_label");
             e.Property(x => x.AccessRole).HasColumnName("access_role");
             e.Property(x => x.ShahkarVerified).HasColumnName("shahkar_verified");
+            e.Property(x => x.PasswordHash).HasColumnName("password_hash");
+            e.Property(x => x.PasswordSalt).HasColumnName("password_salt");
+            e.Property(x => x.Bio).HasColumnName("bio");
+            e.Property(x => x.CoverPreset).HasColumnName("cover_preset");
+            e.Property(x => x.AvatarUrl).HasColumnName("avatar_url");
+            e.Property(x => x.ProfileCompleted).HasColumnName("profile_completed");
+            e.Property(x => x.NationalIdHash).HasColumnName("national_id_hash");
+            e.Property(x => x.PasskeysJson).HasColumnName("passkeys_json").HasColumnType("jsonb");
+            e.Property(x => x.ShahkarVerifiedAtUtc).HasColumnName("shahkar_verified_at_utc");
             e.Property(x => x.ProfileJson).HasColumnName("profile_json").HasColumnType("jsonb");
             e.Property(x => x.LastLoginAtUtc).HasColumnName("last_login_at_utc");
             e.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
@@ -75,7 +84,12 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
             e.ToTable("auth_sessions");
             e.HasKey(x => x.TokenHash);
             e.Property(x => x.TokenHash).HasColumnName("token_hash");
+            e.Property(x => x.SessionId).HasColumnName("session_id");
             e.Property(x => x.Phone).HasColumnName("phone");
+            e.Property(x => x.UserAgent).HasColumnName("user_agent");
+            e.Property(x => x.IpAddress).HasColumnName("ip_address");
+            e.Property(x => x.RevokedAtUtc).HasColumnName("revoked_at_utc");
+            e.Property(x => x.LastSeenAtUtc).HasColumnName("last_seen_at_utc");
             e.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
             e.Property(x => x.ExpiresAtUtc).HasColumnName("expires_at_utc");
         });
@@ -94,6 +108,15 @@ public sealed class UserEntity
     public string RoleLabel { get; set; } = string.Empty;
     public string AccessRole { get; set; } = "user";
     public bool ShahkarVerified { get; set; }
+    public string? PasswordHash { get; set; }
+    public string? PasswordSalt { get; set; }
+    public string Bio { get; set; } = string.Empty;
+    public string CoverPreset { get; set; } = "classic-navy";
+    public string AvatarUrl { get; set; } = string.Empty;
+    public bool ProfileCompleted { get; set; }
+    public string? NationalIdHash { get; set; }
+    public string PasskeysJson { get; set; } = "[]";
+    public DateTimeOffset? ShahkarVerifiedAtUtc { get; set; }
     public string ProfileJson { get; set; } = "{}";
     public DateTimeOffset? LastLoginAtUtc { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
@@ -134,7 +157,12 @@ public sealed class BaleMagicLinkEntity
 public sealed class AuthSessionEntity
 {
     public string TokenHash { get; set; } = string.Empty;
+    public string SessionId { get; set; } = Guid.NewGuid().ToString("N")[..12];
     public string Phone { get; set; } = string.Empty;
+    public string UserAgent { get; set; } = string.Empty;
+    public string IpAddress { get; set; } = string.Empty;
+    public DateTimeOffset? RevokedAtUtc { get; set; }
+    public DateTimeOffset? LastSeenAtUtc { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset ExpiresAtUtc { get; set; }
 }

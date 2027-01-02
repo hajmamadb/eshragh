@@ -166,3 +166,37 @@ public sealed record CaseFinalDecidedEvent(
     public int Version => 1;
     public string IdempotencyKey => $"CaseFinalDecided::{CaseId}::{Decision}::{OccurredAtUtc.ToUnixTimeSeconds()}";
 }
+
+public sealed record RenewalReviewedEvent(
+    string EventId,
+    string CorrelationId,
+    string RenewalId,
+    string UserId,
+    string ActivityCardId,
+    string Decision,
+    string ReviewerId,
+    string ReviewerNote,
+    DateTimeOffset OccurredAtUtc) : IIntegrationEvent
+{
+    public string EventType => "RenewalReviewed";
+    public int Version => 1;
+    public string IdempotencyKey => $"RenewalReviewed::{RenewalId}::{Decision}";
+}
+
+public sealed record NotificationDispatchedEvent(
+    string EventId,
+    string CorrelationId,
+    string NotificationId,
+    string UserId,
+    string UserPhone,
+    string Category,
+    string Title,
+    string Body,
+    string? ActionUrl,
+    string? RelatedEntityId,
+    DateTimeOffset OccurredAtUtc) : IIntegrationEvent
+{
+    public string EventType => "NotificationDispatched";
+    public int Version => 1;
+    public string IdempotencyKey => $"NotificationDispatched::{NotificationId}";
+}

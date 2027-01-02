@@ -11,6 +11,7 @@ using Eshragh.BuildingBlocks.Infrastructure.Observability;
 using Eshragh.BuildingBlocks.Infrastructure.Persistence;
 using Eshragh.BuildingBlocks.Infrastructure.Security;
 using Eshragh.Identity.Service.Data;
+using Eshragh.Identity.Service.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -25,6 +26,7 @@ if (storageOptions.IsPostgresEnabled)
     builder.Services.AddDbContext<IdentityDbContext>(o => o.UseNpgsql(storageOptions.PostgresConnectionString));
 }
 var integrationOptions = builder.Services.AddEshraghIntegrations(builder.Configuration);
+builder.Services.AddHttpClient("ShahkarClient", c => c.Timeout = TimeSpan.FromSeconds(8));
 builder.AddEshraghObservability("Eshragh.Identity.Service");
 
 var sessions = new ConcurrentDictionary<string, AuthSessionRecord>();
@@ -75,6 +77,7 @@ app.MapPost("/internal/sessions/validate", async (ValidateSessionRequest req, IS
 });
 
 var api = app.MapGroup("/api/v1/identity");
+api.MapIdentityParityEndpoints(app, BuildSessionCookieOptions);
 
 api.MapGet("/integrations/status", () => Results.Ok(ApiOkResponse<object>.Success(new
 {
@@ -294,7 +297,7 @@ api.MapGet("/session", async (HttpContext ctx) =>
     {
         var hash = HashToken(token);
         var session = await db.AuthSessions.AsNoTracking().FirstOrDefaultAsync(s => s.TokenHash == hash);
-        if (session is null || session.ExpiresAtUtc < DateTimeOffset.UtcNow)
+        if (session is null || session.RevokedAtUtc is not null || session.ExpiresAtUtc < DateTimeOffset.UtcNow)
             return Results.Ok(ApiOkResponse<object>.Success(new { authenticated = false }, ctx.TraceIdentifier));
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Phone == session.Phone);
         return Results.Ok(ApiOkResponse<object>.Success(new
@@ -522,6 +525,8 @@ api.MapPost("/bale/links/{code}/consume", async (string code, HttpContext ctx) =
 
 app.Run();
 
+public partial class Program;
+
 record ManagedUserDto(string Id, string Phone, string FullName, string Username, string Province, string RoleLabel, string AccessRole, bool IdentityVerified, bool BaleLinked);
 record UpdateManagedUserRequest(string? AccessRole, bool? IdentityVerified);
 record SendOtpRequest(string Phone, string? Channel);
@@ -550,7 +555,7 @@ sealed class InProcessIdentitySessionValidator(
         {
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
             var session = await db.AuthSessions.AsNoTracking().FirstOrDefaultAsync(s => s.TokenHash == hash, ct);
-            if (session is null || session.ExpiresAtUtc < DateTimeOffset.UtcNow)
+            if (session is null || session.RevokedAtUtc is not null || session.ExpiresAtUtc < DateTimeOffset.UtcNow)
                 return null;
 
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Phone == session.Phone, ct);

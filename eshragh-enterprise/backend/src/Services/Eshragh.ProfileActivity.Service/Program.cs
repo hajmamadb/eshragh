@@ -7,6 +7,7 @@ using Eshragh.BuildingBlocks.Infrastructure.Observability;
 using Eshragh.BuildingBlocks.Infrastructure.Persistence;
 using Eshragh.BuildingBlocks.Infrastructure.Security;
 using Eshragh.ProfileActivity.Service.Data;
+using Eshragh.ProfileActivity.Service.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -271,7 +272,10 @@ api.MapDelete("/cards/{id}", async (string id, HttpContext ctx) =>
     return Results.Ok(ApiOkResponse<object>.Success(new { deleted = true, cardId = id }, ctx.TraceIdentifier));
 }).RequireAuthorization(EshraghPolicies.Authenticated);
 
+app.MapGroupsAndCollaborationEndpoints();
 app.Run();
+
+public partial class Program;
 
 record ActivityCardDto(string Id, string UserId, string OwnerPhone, string Title, string Summary, string RoleHint, IReadOnlyList<string> Skills, string PublishStatus, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt);
 record CreateActivityCardRequest(string Title, string Summary, string RoleHint, IReadOnlyList<string>? Skills, string? OwnerPhone = null, string? UserId = null);

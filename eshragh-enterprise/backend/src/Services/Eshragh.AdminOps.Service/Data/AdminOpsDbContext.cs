@@ -7,6 +7,9 @@ public sealed class AdminOpsDbContext(DbContextOptions<AdminOpsDbContext> option
 {
     public DbSet<PolicyVersionEntity> PolicyVersions => Set<PolicyVersionEntity>();
     public DbSet<AuditLogEntity> AuditLogs => Set<AuditLogEntity>();
+    public DbSet<AiModelConfigEntity> AiModels => Set<AiModelConfigEntity>();
+    public DbSet<IntegrationConfigEntity> Integrations => Set<IntegrationConfigEntity>();
+    public DbSet<IntegrationDeliveryLogEntity> DeliveryLogs => Set<IntegrationDeliveryLogEntity>();
     public DbSet<OutboxMessageEntity> OutboxMessages => Set<OutboxMessageEntity>();
     public DbSet<InboxMessageEntity> InboxMessages => Set<InboxMessageEntity>();
 
@@ -47,6 +50,47 @@ public sealed class AdminOpsDbContext(DbContextOptions<AdminOpsDbContext> option
             e.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
         });
 
+        modelBuilder.Entity<AiModelConfigEntity>(e =>
+        {
+            e.ToTable("ai_model_configs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.Provider).HasColumnName("provider");
+            e.Property(x => x.ModelName).HasColumnName("model_name");
+            e.Property(x => x.DisplayName).HasColumnName("display_name");
+            e.Property(x => x.EndpointUrl).HasColumnName("endpoint_url");
+            e.Property(x => x.Enabled).HasColumnName("enabled");
+            e.Property(x => x.IsDefault).HasColumnName("is_default");
+            e.Property(x => x.ApiKeyEnvName).HasColumnName("api_key_env_name");
+            e.Property(x => x.MaxTokens).HasColumnName("max_tokens");
+            e.Property(x => x.Temperature).HasColumnName("temperature");
+            e.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+        });
+
+        modelBuilder.Entity<IntegrationConfigEntity>(e =>
+        {
+            e.ToTable("integration_configs");
+            e.HasKey(x => x.Provider);
+            e.Property(x => x.Provider).HasColumnName("provider");
+            e.Property(x => x.Enabled).HasColumnName("enabled");
+            e.Property(x => x.SettingsJson).HasColumnName("settings_json").HasColumnType("jsonb");
+            e.Property(x => x.UpdatedBy).HasColumnName("updated_by");
+            e.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+        });
+
+        modelBuilder.Entity<IntegrationDeliveryLogEntity>(e =>
+        {
+            e.ToTable("integration_delivery_logs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.Provider).HasColumnName("provider");
+            e.Property(x => x.Operation).HasColumnName("operation");
+            e.Property(x => x.TargetMasked).HasColumnName("target_masked");
+            e.Property(x => x.Success).HasColumnName("success");
+            e.Property(x => x.Summary).HasColumnName("summary");
+            e.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+        });
+
         modelBuilder.ConfigureOutboxInbox();
     }
 }
@@ -79,5 +123,40 @@ public sealed class AuditLogEntity
     public string Actor { get; set; } = "system";
     public string Summary { get; set; } = string.Empty;
     public string MetadataJson { get; set; } = "{}";
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class AiModelConfigEntity
+{
+    public string Id { get; set; } = string.Empty;
+    public string Provider { get; set; } = "openai";
+    public string ModelName { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string EndpointUrl { get; set; } = string.Empty;
+    public bool Enabled { get; set; }
+    public bool IsDefault { get; set; }
+    public string ApiKeyEnvName { get; set; } = "AI_API_KEY";
+    public int MaxTokens { get; set; } = 2048;
+    public decimal Temperature { get; set; } = 0.2m;
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class IntegrationConfigEntity
+{
+    public string Provider { get; set; } = string.Empty;
+    public bool Enabled { get; set; }
+    public string SettingsJson { get; set; } = "{}";
+    public string UpdatedBy { get; set; } = "system";
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class IntegrationDeliveryLogEntity
+{
+    public string Id { get; set; } = string.Empty;
+    public string Provider { get; set; } = string.Empty;
+    public string Operation { get; set; } = string.Empty;
+    public string TargetMasked { get; set; } = string.Empty;
+    public bool Success { get; set; }
+    public string Summary { get; set; } = string.Empty;
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 }

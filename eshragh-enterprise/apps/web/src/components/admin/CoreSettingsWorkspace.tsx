@@ -53,6 +53,7 @@ const TABS: Array<[CoreSettingsTab, string]> = [
 const ROLE_LABELS: Record<ManagedUser['accessRole'], string> = {
   user: 'کنشگر عادی (user)',
   expert: 'کارشناس (expert)',
+  reviewer: 'ارزیاب (reviewer)',
   admin: 'مدیر (admin)',
   developer: 'توسعه‌دهنده (developer)',
 };
@@ -62,9 +63,13 @@ export function CoreSettingsWorkspace({
 }: {
   initialTab?: CoreSettingsTab;
 }) {
-  const { policy, users, updatePolicy, updateManagedUser } = useEshragh();
+  const { policy, users, updatePolicy, updateManagedUser, notify } = useEshragh();
   const [innerTab, setInnerTab] = useState<CoreSettingsTab>(initialTab);
   const [draft, setDraft] = useState<PolicySettings>(policy);
+  const [aiModelsList, setAiModelsList] = useState<Array<{ id: string; provider: string; modelName: string; displayName: string; enabled: boolean; isDefault: boolean; secretConfigured: boolean }>>([]);
+  const [policyVersions, setPolicyVersions] = useState<Array<{ version: number; changedBy: string; reason: string; isActive: boolean; createdAtUtc: string }>>([]);
+  const [deliveryLogs, setDeliveryLogs] = useState<Array<{ id: string; provider: string; operation: string; success: boolean; summary: string }>>([]);
+  const [newModelName, setNewModelName] = useState('');
   const [integrationStatus, setIntegrationStatus] = useState<{
     tsmsConfigured: boolean;
     smsOutboundEnabled: boolean;
@@ -103,10 +108,16 @@ export function CoreSettingsWorkspace({
     void Promise.all([
       eshraghApi.identity.getIntegrationsStatus(),
       eshraghApi.dossiers.getAiStatus(),
-    ]).then(([iRes, aRes]) => {
+      eshraghApi.aiModels.list(),
+      eshraghApi.dossierAdmin.getPolicyVersions(),
+      eshraghApi.integrations.deliveryLogs(),
+    ]).then(([iRes, aRes, mRes, vRes, lRes]) => {
       if (cancelled) return;
       if (iRes.ok) setIntegrationStatus(iRes.data);
       if (aRes.ok) setAiStatus(aRes.data);
+      if (mRes.ok) setAiModelsList(mRes.data.items);
+      if (vRes.ok) setPolicyVersions(vRes.data.items);
+      if (lRes.ok) setDeliveryLogs(lRes.data.items);
     });
     return () => {
       cancelled = true;
@@ -331,6 +342,32 @@ export function CoreSettingsWorkspace({
               <li>محدودیت انتخاب نقش و مهارت منحصراً به کاتالوگ رسمی ۳۰۱ مهارت</li>
               <li>هر ۲۸ مؤلفه کارت فعالیت به‌صورت مستقل در صف کارشناس انسانی قرار می‌گیرند.</li>
             </ul>
+
+            {policyVersions.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-ui-border">
+                <div className="text-xs font-bold text-brand-primary">تاریخچه نسخه‌های سیاست پرونده هوشمند</div>
+                <div className="space-y-1.5">
+                  {policyVersions.map((v) => (
+                    <div key={v.version} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ui-border px-3 py-2 text-xs">
+                      <span>نسخه {toPersianDigits(v.version)} — {v.reason} {v.isActive ? '(فعال)' : ''}</span>
+                      {!v.isActive && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await eshraghApi.dossierAdmin.rollbackPolicy(v.version);
+                            if (!res.ok) notify('error', 'بازگردانی انجام نشد', res.messageFa);
+                            else notify('success', `سیاست به نسخه ${v.version} بازگردانی شد`);
+                          }}
+                          className="rounded-lg border border-ui-border-strong bg-white px-2.5 py-1 text-[11px] font-bold text-brand-primary"
+                        >
+                          بازگردانی
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -359,6 +396,67 @@ export function CoreSettingsWorkspace({
             <p className="text-[11px] text-status-gray">
               کلیدهای API و پرامپت‌های داخلی هرگز در پاسخ‌های عمومی یا پنل مرورگر نمایش داده نمی‌شوند.
             </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <input
+                value={newModelName}
+                onChange={(e) => setNewModelName(e.target.value)}
+                placeholder="نام مدل جدید (مثلاً gpt-4o-mini)"
+                dir="ltr"
+                className="h-9 flex-1 min-w-[200px] rounded-xl border border-ui-border-strong px-3 text-xs"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!newModelName.trim()) return;
+                  const res = await eshraghApi.aiModels.create({ provider: 'openai', modelName: newModelName.trim() });
+                  if (!res.ok) { notify('error', 'ثبت مدل انجام نشد', res.messageFa); return; }
+                  setNewModelName('');
+                  const listRes = await eshraghApi.aiModels.list();
+                  if (listRes.ok) setAiModelsList(listRes.data.items);
+                  notify('success', 'مدل هوش مصنوعی ثبت شد');
+                }}
+                className="h-9 rounded-xl bg-brand-primary px-4 text-xs font-bold text-white"
+              >
+                افزودن مدل
+              </button>
+            </div>
+            {aiModelsList.length > 0 && (
+              <div className="space-y-1.5 pt-2">
+                {aiModelsList.map((m) => (
+                  <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ui-border px-3 py-2">
+                    <div>
+                      <span className="font-bold text-brand-primary">{m.displayName || m.modelName}</span>
+                      <span className="ms-2 text-[10px] text-status-gray">{m.secretConfigured ? 'کلید محیطی موجود' : 'نیاز به کلید محیطی'}</span>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await eshraghApi.aiModels.toggle(m.id);
+                          if (!res.ok) { notify('error', 'تغییر وضعیت انجام نشد', res.messageFa); return; }
+                          const lr = await eshraghApi.aiModels.list();
+                          if (lr.ok) setAiModelsList(lr.data.items);
+                        }}
+                        className="rounded-lg border border-ui-border-strong px-2.5 py-1 text-[10px] font-bold"
+                      >
+                        {m.enabled ? 'غیرفعال کردن' : 'فعال کردن'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await eshraghApi.aiModels.test(m.id);
+                          if (!res.ok) notify('error', 'تست انجام نشد', res.messageFa);
+                          else notify(res.data.ok ? 'success' : 'info', res.data.summary);
+                        }}
+                        className="rounded-lg bg-ui-primary-soft px-2.5 py-1 text-[10px] font-bold text-brand-primary"
+                      >
+                        تست اتصال
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -397,6 +495,17 @@ export function CoreSettingsWorkspace({
             <div className="rounded-xl bg-ui-subtle p-3 text-[11px] text-brand-text" dir="ltr">
               @masalname.ir #{'•'.repeat(Math.max(4, draft.otpDigits))}
             </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await eshraghApi.integrations.testTsms();
+                if (!res.ok) notify('error', 'بررسی TSMS انجام نشد', res.messageFa);
+                else notify(res.data.secretConfigured ? 'success' : 'info', res.data.secretConfigured ? 'کلید محیطی TSMS فعال است.' : 'کلید محیطی TSMS در سرور تنظیم نشده است.');
+              }}
+              className="h-9 rounded-xl bg-brand-primary px-4 text-xs font-bold text-white"
+            >
+              تست وضعیت کلید محیطی TSMS
+            </button>
           </div>
         )}
 
@@ -438,6 +547,27 @@ export function CoreSettingsWorkspace({
                 />
               </div>
             </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await eshraghApi.integrations.testBale();
+                if (!res.ok) notify('error', 'بررسی ربات بله انجام نشد', res.messageFa);
+                else notify(res.data.secretConfigured ? 'success' : 'info', res.data.secretConfigured ? 'توکن محیطی بله موجود است.' : 'توکن ربات بله تنظیم نشده است.');
+              }}
+              className="h-9 rounded-xl bg-brand-primary px-4 text-xs font-bold text-white"
+            >
+              تست وضعیت توکن محیطی بله
+            </button>
+            {deliveryLogs.length > 0 && (
+              <div className="space-y-1 pt-2 border-t border-ui-border">
+                <div className="font-bold text-brand-primary">آخرین گزارش‌های سرویس‌های بیرونی</div>
+                {deliveryLogs.slice(0, 5).map((l) => (
+                  <div key={l.id} className="text-[11px] text-status-gray">
+                    [{l.provider}] {l.operation}: {l.summary}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -553,11 +683,22 @@ export function CoreSettingsWorkspace({
         )}
 
         {innerTab === 'expiry_notifications' && (
-          <div className="space-y-2 text-xs">
+          <div className="space-y-3 text-xs">
             <h2 className="text-sm font-bold text-brand-primary">یادآوری انقضای اعتبار مهارت‌ها</h2>
             <p className="text-status-gray">
               آستانه‌های ارسال اعلان یادآوری در سامانه و ربات بله: <strong>۳۰ روز</strong>، <strong>۱۴ روز</strong> و <strong>۷ روز</strong> پیش از پایان دوره اعتبار هر نقش-مهارت.
             </p>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await eshraghApi.evaluationAdmin.runExpiryReminders();
+                if (!res.ok) notify('error', 'اجرای یادآور انجام نشد', res.messageFa);
+                else notify('success', 'پویش یادآور انقضا انجام شد', `${res.data.scannedCount} ارزیابی بررسی و ${res.data.remindersSent} یادآور ثبت شد.`);
+              }}
+              className="h-9 rounded-xl bg-brand-primary px-4 text-xs font-bold text-white"
+            >
+              اجرای فوری پویش یادآور انقضا
+            </button>
           </div>
         )}
 

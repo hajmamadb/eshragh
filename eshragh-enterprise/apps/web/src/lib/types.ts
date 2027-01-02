@@ -6,9 +6,11 @@ export type FieldVerificationStatus =
   | 'verified_by_human'
   | 'needs_document'
   | 'needs_revision'
+  | 'conflicting'
   | 'referred_to_specialist'
   | 'rejected_by_human'
-  | 'closed_by_user';
+  | 'closed_by_user'
+  | 'expired';
 
 export interface UserProfile {
   id: string;
@@ -18,6 +20,11 @@ export interface UserProfile {
   username: string;
   province: string;
   roleLabel: string;
+  bio?: string;
+  coverPreset?: string;
+  avatarUrl?: string;
+  profileCompleted?: boolean;
+  accessRole?: 'user' | 'expert' | 'reviewer' | 'admin' | 'developer';
   identityVerified: boolean;
   baleLinked: boolean;
   avatarInitials: string;
@@ -30,7 +37,7 @@ export interface ManagedUser {
   username: string;
   province: string;
   roleLabel: string;
-  accessRole: 'user' | 'expert' | 'admin' | 'developer';
+  accessRole: 'user' | 'expert' | 'reviewer' | 'admin' | 'developer';
   identityVerified: boolean;
   baleLinked: boolean;
 }

@@ -3,53 +3,88 @@
 import React, { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Eye, EyeOff, Lock, Phone, Send, Smartphone } from 'lucide-react';
+import { eshraghApi, getApiMode } from '@/lib/api/client';
 import { toEnglishDigits, toPersianDigits } from '@/lib/persian';
 import { useEshragh } from '@/lib/store/eshragh-store';
 
 export default function AuthPage() {
   const router = useRouter();
-  const { loginDemo, notify } = useEshragh();
+  const { loginDemo, refreshFromGateway, notify } = useEshragh();
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
   const [loginMode, setLoginMode] = useState<'password' | 'otp'>('password');
-  const [phone, setPhone] = useState('09112713098');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [digits, setDigits] = useState(['', '', '', '']);
   const refs = useRef<Array<HTMLInputElement | null>>([]);
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = toEnglishDigits(phone).replace(/\D/g, '');
     if (!/^09\d{9}$/.test(clean) || password.length < 4) {
       notify('error', 'شماره یا گذرواژه نامعتبر است');
       return;
     }
+    if (getApiMode() === 'gateway') {
+      const res = await eshraghApi.identity.passwordLogin(clean, password);
+      if (!res.ok) {
+        notify('error', 'ورود ناموفق', res.messageFa);
+        return;
+      }
+      await refreshFromGateway();
+      notify('success', 'ورود موفق به سامانه اشراق');
+      router.push(res.data.profileCompleted ? '/dashboard' : '/profile-completion');
+      return;
+    }
     loginDemo(clean);
     router.push('/dashboard');
   };
 
-  const handleSendOtp = () => {
+  const handleSendOtp = async () => {
     const clean = toEnglishDigits(phone).replace(/\D/g, '');
     if (!/^09\d{9}$/.test(clean)) {
       notify('error', 'شماره همراه معتبر نیست');
       return;
     }
     setPhone(clean);
+    if (getApiMode() === 'gateway') {
+      const res = await eshraghApi.identity.sendOtp(clean, 'both');
+      if (!res.ok) {
+        notify('error', 'ارسال کد تأیید انجام نشد', res.messageFa);
+        return;
+      }
+      setOtpSent(true);
+      notify('success', 'کد تأیید ۴ رقمی ارسال شد');
+      setTimeout(() => refs.current[0]?.focus(), 60);
+      return;
+    }
     setOtpSent(true);
     notify('info', 'کد تأیید ۴ رقمی ارسال شد', 'کد آزمایشی در حالت ماک: ۱۲۳۴');
     setTimeout(() => refs.current[0]?.focus(), 60);
   };
 
-  const handleDigit = (idx: number, raw: string) => {
+  const handleDigit = async (idx: number, raw: string) => {
     const cleaned = toEnglishDigits(raw).replace(/\D/g, '').slice(-1);
     const next = [...digits];
     next[idx] = cleaned;
     setDigits(next);
     if (cleaned && idx < 3) refs.current[idx + 1]?.focus();
     if (next.join('').length === 4) {
-      if (next.join('') === '1234') {
+      const otpCode = next.join('');
+      if (getApiMode() === 'gateway') {
+        const res = await eshraghApi.identity.verifyOtp(phone, otpCode);
+        if (!res.ok) {
+          notify('error', 'کد واردشده نادرست یا منقضی است', res.messageFa);
+          return;
+        }
+        await refreshFromGateway();
+        notify('success', 'ورود موفق به سامانه اشراق');
+        router.push('/dashboard');
+        return;
+      }
+      if (otpCode === '1234') {
         loginDemo(phone);
         router.push('/dashboard');
       } else {

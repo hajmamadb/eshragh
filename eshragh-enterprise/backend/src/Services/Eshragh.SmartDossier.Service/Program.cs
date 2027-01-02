@@ -11,6 +11,8 @@ using Eshragh.BuildingBlocks.Infrastructure.Observability;
 using Eshragh.BuildingBlocks.Infrastructure.Persistence;
 using Eshragh.BuildingBlocks.Infrastructure.Security;
 using Eshragh.SmartDossier.Service.Data;
+using Eshragh.SmartDossier.Service.Endpoints;
+using Eshragh.SmartDossier.Service.Seeds;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -38,18 +40,27 @@ var cases = new ConcurrentDictionary<string, DossierCaseDto>();
 var queueItems = new ConcurrentDictionary<string, QueueItemDto>();
 var catalog = new ConcurrentDictionary<string, CatalogEntryDto>(StringComparer.OrdinalIgnoreCase);
 
-var initialCatalog = new[]
+var officialSeed = OfficialCatalogLoader.GetOfficialEntries();
+foreach (var entry in officialSeed)
 {
-    new CatalogEntryDto("SK-001", "آفرینشگر", "ادبیات و شعر", "شعر آیینی", "سرودن غزل و قصیده", "۳ اثر متنی یا صوتی منتشرشده"),
-    new CatalogEntryDto("SK-096", "آفرینشگر", "هنر و اجرا", "مداح و سراینده", "مداحی و اجرای مناسبتی", "نمونه صوتی یا تصویری اجرای زنده"),
-    new CatalogEntryDto("SK-114", "آفرینشگر", "رسانه دیجیتال", "تولید پادکست", "گویندگی و تدوین صوت", "لینک ۲ قسمت پادکست + شرح نقش"),
-    new CatalogEntryDto("SK-142", "توزیعگر", "رسانه دیجیتال", "مدیریت کانال", "ادمین پیام‌رسان‌های بومی", "اسکرین‌شات پنل ادمین یا تأیید کد بیو"),
-    new CatalogEntryDto("SK-178", "توزیعگر", "تبلیغ و شبکه", "پویش‌سازی", "مدیریت کمپین و هم‌افزایی", "گزارش آمار و لینک پویش اجراشده"),
-    new CatalogEntryDto("SK-210", "مرجع پاسخ", "پاسخگویی دینی", "مشاوره رسانه‌ای", "پاسخ مستدل به شبهات", "نمونه پاسخ‌های مستند یا تأییدیه گروه علمی"),
-    new CatalogEntryDto("SK-245", "آموزشگر", "تعلیم و تربیت", "سواد رسانه", "برگزاری کارگاه آموزشی", "پوستر، سرفصل و گواهی برگزاری"),
-    new CatalogEntryDto("SK-289", "فناور", "نرم‌افزار و داده", "توسعه وب", "طراحی سامانه و میکروسرویس", "لینک مخزن یا محصول فعال در تولید"),
-};
-foreach (var entry in initialCatalog) catalog[entry.Id] = entry;
+    catalog[entry.Id] = new CatalogEntryDto(entry.Id, entry.Role, entry.Domain, entry.Specialty, entry.SkillTitle, entry.RequiredDocs);
+}
+
+using (var scope = app.Services.CreateScope())
+{
+    var seedDb = scope.ServiceProvider.GetService<SmartDossierDbContext>();
+    if (seedDb is not null && !storageOptions.IsPostgresEnabled)
+    {
+        await OfficialCatalogLoader.EnsureSeededAsync(seedDb);
+    }
+    else if (seedDb is not null)
+    {
+        try { await OfficialCatalogLoader.EnsureSeededAsync(seedDb); }
+        catch { /* Database may not yet have 10c/11 migrations on first boot; safe to skip */ }
+    }
+}
+
+app.MapSmartDossierParityEndpoints();
 
 var skillCodeRegex = new Regex(@"^SK-\d{3,}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -580,6 +591,8 @@ api.MapDelete("/cards/{cardId}", async (string cardId, HttpContext ctx) =>
 }).RequireAuthorization(EshraghPolicies.AdminOnly);
 
 app.Run();
+
+public partial class Program;
 
 record CatalogEntryDto(string Id, string Role, string Domain, string Specialty, string Skill, string RequiredDocs);
 record DossierCaseDto(string Id, string ActivityCardId, string UserId, string UserPhone, string ActivityTitle, string CaseStatus, DateTimeOffset CreatedAt);

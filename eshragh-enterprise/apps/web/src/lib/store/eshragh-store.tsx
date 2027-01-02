@@ -76,6 +76,8 @@ interface EshraghContextValue extends EshraghState {
   ) => void;
   closeFieldByUser: (cardId: string, fieldKey: string, note?: string) => void;
   resubmitFieldEvidence: (cardId: string, fieldKey: string, note: string) => void;
+  reopenField: (cardId: string, fieldKey: string) => void;
+  refreshFromGateway: () => Promise<boolean>;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   dismissNotification: (id: string) => void;
@@ -98,11 +100,44 @@ interface EshraghContextValue extends EshraghState {
 
 const STORAGE_KEY = 'eshragh_enterprise_phase1_state_v1';
 
+const EMPTY_POLICY: PolicySettings = {
+  requireHumanFinalApproval: true,
+  otpDigits: 4,
+  baleTwoStepEnabled: true,
+  baleMagicLinkTtlSeconds: 60,
+  contentWeight: 30,
+  mediumWeight: 20,
+  qualityWeight: 30,
+  impactWeight: 20,
+  firstActivityPoints: 20,
+  profileCompletedPoints: 10,
+  registrationPoints: 5,
+};
+
 const defaultState = (): EshraghState => {
   const mode = getApiMode();
+  if (mode === 'gateway') {
+    return {
+      apiMode: mode,
+      gatewayStatus: 'checking',
+      gatewayAuthRequired: false,
+      isAuthenticated: false,
+      user: null,
+      users: [],
+      cards: [],
+      points: [],
+      notifications: [],
+      tickets: [],
+      hubServices: [],
+      threads: [],
+      catalog: [],
+      policy: EMPTY_POLICY,
+      toasts: [],
+    };
+  }
   return {
     apiMode: mode,
-    gatewayStatus: mode === 'gateway' ? 'checking' : 'mock',
+    gatewayStatus: 'mock',
     gatewayAuthRequired: false,
     isAuthenticated: true,
     user: SEED_USER,
@@ -218,6 +253,8 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({ ...prev, gatewayStatus: 'checking' }));
 
     const [
+      sessionRes,
+      profileRes,
       policyRes,
       catalogRes,
       servicesRes,
@@ -226,22 +263,29 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
       ticketsRes,
       cardsRes,
       ledgerRes,
+      notifRes,
+      directRes,
     ] = await Promise.all([
+      eshraghApi.identity.getSession(),
+      eshraghApi.identity.getProfile(),
       eshraghApi.admin.getPolicy(),
-      eshraghApi.dossiers.listCatalog(),
+      eshraghApi.catalog.list(),
       eshraghApi.hubServices.listServices(),
       eshraghApi.identity.listUsers(),
       eshraghApi.communications.listAnnouncements(),
       eshraghApi.communications.listTickets(),
       eshraghApi.activities.listCards(),
       eshraghApi.gamification.listLedger(),
+      eshraghApi.notifications.list(),
+      eshraghApi.direct.listThreads(),
     ]);
 
     if (isCancelled?.()) return false;
 
     const anyCoreOk =
-      policyRes.ok || catalogRes.ok || usersRes.ok || servicesRes.ok || annRes.ok;
+      sessionRes.ok || policyRes.ok || catalogRes.ok || usersRes.ok || servicesRes.ok || annRes.ok;
     const authRequired =
+      (sessionRes.ok && !sessionRes.data.authenticated) ||
       (!policyRes.ok && policyRes.status === 401) ||
       (!usersRes.ok && usersRes.status === 401);
 
@@ -354,10 +398,87 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
             })
           : prev.points;
 
+      const nextUser: UserProfile | null = profileRes.ok
+        ? {
+            id: profileRes.data.userId,
+            phone: profileRes.data.phone,
+            firstName: profileRes.data.fullName.split(/\s+/)[0] || profileRes.data.fullName,
+            lastName: profileRes.data.fullName.split(/\s+/).slice(1).join(' '),
+            username: profileRes.data.username || profileRes.data.phone,
+            province: profileRes.data.province || '',
+            roleLabel: profileRes.data.roleLabel || '',
+            bio: profileRes.data.bio || '',
+            coverPreset: profileRes.data.coverPreset || 'classic-navy',
+            avatarUrl: profileRes.data.avatarUrl || '',
+            profileCompleted: profileRes.data.profileCompleted,
+            accessRole: (profileRes.data.accessRole as UserProfile['accessRole']) || 'user',
+            identityVerified: profileRes.data.shahkarVerified,
+            baleLinked: profileRes.data.baleLinked,
+            avatarInitials: (profileRes.data.fullName || 'ک ا').slice(0, 3),
+          }
+        : sessionRes.ok && sessionRes.data.authenticated && sessionRes.data.phone
+          ? {
+              id: `usr-${sessionRes.data.phone}`,
+              phone: sessionRes.data.phone,
+              firstName: (sessionRes.data.fullName || 'کاربر').split(/\s+/)[0],
+              lastName: (sessionRes.data.fullName || '').split(/\s+/).slice(1).join(' '),
+              username: sessionRes.data.phone,
+              province: '',
+              roleLabel: '',
+              identityVerified: false,
+              baleLinked: false,
+              avatarInitials: (sessionRes.data.fullName || 'ک').slice(0, 2),
+            }
+          : null;
+
+      const nextNotifications: NotificationItem[] = [
+        ...(notifRes.ok
+          ? notifRes.data.items.map((n) => ({
+              id: n.id,
+              category: (n.category === 'announcements' ? 'announcements' : 'verification') as NotificationItem['category'],
+              sourceLabel: n.category === 'direct_message' ? 'پیام مستقیم' : n.category === 'evaluation' ? 'ارزیابی' : 'اعلان سامانه',
+              title: n.title,
+              body: n.body,
+              tone: (n.severity === 'success' ? 'success' : n.severity === 'warning' || n.severity === 'error' ? 'warning' : 'info') as NotificationItem['tone'],
+              read: Boolean(n.readAtUtc),
+              actionUrl: n.actionUrl || undefined,
+              actionLabel: n.actionUrl ? 'مشاهده' : undefined,
+              createdAt: n.createdAtUtc,
+            }))
+          : []),
+        ...(annRes.ok
+          ? annRes.data.items.map((a) => ({
+              id: a.id,
+              category: 'announcements' as const,
+              sourceLabel: a.sendViaBale ? 'اطلاعیه سامانه + بله' : 'اطلاعیه سامانه',
+              title: a.title,
+              body: a.body,
+              tone: 'info' as const,
+              read: false,
+              createdAt: a.createdAt,
+            }))
+          : []),
+      ];
+
+      const nextThreads: DirectThread[] = directRes.ok
+        ? directRes.data.items.map((t) => ({
+            id: t.id,
+            peerName: t.subject || t.participantPhone,
+            peerUsername: t.participantPhone,
+            peerRole: 'کنشگر اشراق',
+            unreadCount: t.unreadCount,
+            messages: t.lastMessage
+              ? [{ id: `last-${t.id}`, sender: 'peer', text: t.lastMessage, sentAt: t.lastMessageAtUtc }]
+              : [],
+          }))
+        : prev.threads;
+
       return {
         ...prev,
         gatewayStatus: 'connected',
         gatewayAuthRequired: authRequired,
+        isAuthenticated: Boolean(nextUser),
+        user: nextUser,
         policy: policyRes.ok
           ? {
               ...prev.policy,
@@ -373,30 +494,23 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
             }
           : prev.policy,
         catalog:
-          catalogRes.ok && catalogRes.data.entries.length > 0
-            ? catalogRes.data.entries
+          catalogRes.ok
+            ? catalogRes.data.items.map((c) => ({
+                id: c.id,
+                role: c.role,
+                domain: c.domain,
+                specialty: c.specialty,
+                skill: c.skill,
+                requiredDocs: c.requiredDocs,
+              }))
             : prev.catalog,
         hubServices: nextServices,
         users: nextUsers,
         tickets: nextTickets,
         cards: nextCards,
         points: nextPoints,
-        notifications:
-          annRes.ok && annRes.data.items.length > 0
-            ? [
-                ...annRes.data.items.map((a) => ({
-                  id: a.id,
-                  category: 'announcements' as const,
-                  sourceLabel: a.sendViaBale ? 'اطلاعیه سامانه + بله (دکمه شیشه‌ای)' : 'اطلاعیه سامانه',
-                  title: a.title,
-                  body: a.body,
-                  tone: 'info' as const,
-                  read: false,
-                  createdAt: a.createdAt,
-                })),
-                ...prev.notifications.filter((n) => n.category !== 'announcements'),
-              ]
-            : prev.notifications,
+        notifications: nextNotifications.length > 0 ? nextNotifications : prev.notifications,
+        threads: nextThreads,
       };
     });
 
@@ -536,6 +650,39 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         updatedAt: now,
       };
 
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.activities
+          .createCard({
+            ownerPhone: currentUser.phone,
+            title: input.title,
+            summary: input.summary,
+            roleHint: input.roleHint,
+            skills: [input.skill],
+          })
+          .then((res) => {
+            if (!res.ok) {
+              notify('error', 'ثبت کارت در سرور انجام نشد', res.messageFa);
+              return;
+            }
+            const createdCard: ActivityCard = { ...newCard, id: res.data.id };
+            setState((prev) => ({
+              ...prev,
+              cards: [createdCard, ...prev.cards],
+            }));
+            void eshraghApi.dossiers.createCase({
+              activityCardId: res.data.id,
+              userPhone: currentUser.phone,
+              activityTitle: input.title,
+            });
+            notify(
+              'success',
+              'کارت فعالیت منتشر شد',
+              'پرونده احراز هوشمند ایجاد و در صف کارشناس انسانی قرار گرفت.'
+            );
+          });
+        return newCard;
+      }
+
       setState((prev) => {
         const hasActiveFirstAward = prev.points.some(
           (p) => p.sourceType === 'onboarding' && p.title.includes('اولین کارت') && p.status === 'active'
@@ -584,26 +731,6 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         'کارت فعالیت منتشر شد',
         'پرونده احراز هوشمند ایجاد و در صف کارشناس انسانی قرار گرفت.'
       );
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.activities
-          .createCard({
-            ownerPhone: currentUser.phone,
-            title: input.title,
-            summary: input.summary,
-            roleHint: input.roleHint,
-            skills: [input.skill],
-          })
-          .then((res) => {
-            if (!res.ok) notify('error', 'همگام‌سازی کارت با درگاه انجام نشد', res.messageFa);
-            else {
-              void eshraghApi.dossiers.createCase({
-                activityCardId: res.data.id,
-                userPhone: currentUser.phone,
-                activityTitle: input.title,
-              });
-            }
-          });
-      }
       return newCard;
     },
     [notify, state.user]
@@ -612,27 +739,47 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
   const toggleArchiveCard = useCallback(
     (cardId: string) => {
       const now = new Date().toISOString();
+      const existing = state.cards.find((c) => c.id === cardId);
+      if (!existing) return;
+      const willArchive = !existing.archivedAt;
+      if (getApiMode() === 'gateway') {
+        const req = willArchive
+          ? eshraghApi.activities.archiveCard(cardId)
+          : eshraghApi.activities.unarchiveCard(cardId);
+        void req.then((res) => {
+          if (!res.ok) {
+            notify('error', 'تغییر وضعیت آرشیو انجام نشد', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            cards: prev.cards.map((c) =>
+              c.id === cardId ? { ...c, archivedAt: willArchive ? now : undefined, updatedAt: now } : c
+            ),
+          }));
+          notify(
+            willArchive ? 'info' : 'success',
+            willArchive ? 'کارت فعالیت آرشیو شد' : 'کارت از آرشیو خارج شد'
+          );
+        });
+        return;
+      }
       setState((prev) => {
         const target = prev.cards.find((c) => c.id === cardId);
         if (!target) return prev;
-        const willArchive = !target.archivedAt;
         return {
           ...prev,
           cards: prev.cards.map((c) =>
             c.id === cardId
-              ? { ...c, archivedAt: willArchive ? now : undefined, updatedAt: now }
+              ? { ...c, archivedAt: !target.archivedAt ? now : undefined, updatedAt: now }
               : c
           ),
         };
       });
-      const existing = state.cards.find((c) => c.id === cardId);
-      if (existing?.archivedAt) {
-        notify('success', 'کارت از آرشیو خارج شد', 'دوباره در اکسپلور و دید سایر کاربران فعال است.');
-        if (getApiMode() === 'gateway') void eshraghApi.activities.unarchiveCard(cardId);
-      } else {
-        notify('info', 'کارت فعالیت آرشیو شد', 'از دید سایر کاربران پنهان است و فقط برای خود شما نمایش داده می‌شود.');
-        if (getApiMode() === 'gateway') void eshraghApi.activities.archiveCard(cardId);
-      }
+      notify(
+        willArchive ? 'info' : 'success',
+        willArchive ? 'کارت فعالیت آرشیو شد' : 'کارت از آرشیو خارج شد'
+      );
     },
     [notify, state.cards]
   );
@@ -640,6 +787,21 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
   const deleteCard = useCallback(
     (cardId: string) => {
       const now = new Date().toISOString();
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.activities.deleteCard(cardId).then((res) => {
+          if (!res.ok) {
+            notify('error', 'حذف کارت در سرور انجام نشد', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            cards: prev.cards.filter((c) => c.id !== cardId),
+          }));
+          void eshraghApi.dossiers.deleteCardArtifacts(cardId);
+          notify('success', 'کارت فعالیت حذف شد', 'امتیازات مرتبط با کارت نیز غیرفعال شدند.');
+        });
+        return;
+      }
       setState((prev) => {
         const target = prev.cards.find((c) => c.id === cardId);
         if (!target) return prev;
@@ -675,20 +837,6 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         };
       });
       notify('success', 'کارت فعالیت حذف شد', 'امتیازات مرتبط با کارت نیز غیرفعال شدند.');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.activities.deleteCard(cardId);
-        void eshraghApi.dossiers.deleteCardArtifacts(cardId);
-        if (state.user) {
-          void eshraghApi.gamification.revokeForDeletedCard({
-            userId: state.user.id,
-            cardId,
-            remainingActiveCardsCount: Math.max(
-              0,
-              state.cards.filter((c) => c.id !== cardId && c.ownerId === state.user?.id && !c.archivedAt).length
-            ),
-          });
-        }
-      }
     },
     [notify]
   );
@@ -696,6 +844,36 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
   const reviewField = useCallback(
     (cardId: string, fieldKey: string, decision: FieldVerificationStatus, note: string) => {
       const now = new Date().toISOString();
+      if (getApiMode() === 'gateway') {
+        const targetCard = state.cards.find((c) => c.id === cardId);
+        if (!targetCard) return;
+        void eshraghApi.dossiers
+          .reviewQueueField(`${targetCard.dossierCaseId}:${fieldKey}`, { decision, reviewerNote: note })
+          .then((res) => {
+            if (!res.ok) {
+              notify('error', 'خطا در ثبت تصمیم در درگاه', res.messageFa);
+              return;
+            }
+            setState((prev) => ({
+              ...prev,
+              cards: prev.cards.map((c) =>
+                c.id !== cardId
+                  ? c
+                  : {
+                      ...c,
+                      updatedAt: now,
+                      fields: c.fields.map((f) =>
+                        f.fieldKey !== fieldKey
+                          ? f
+                          : { ...f, status: decision, reviewerName: 'کارشناس رسمی', reviewerNote: note, reviewedAt: now }
+                      ),
+                    }
+              ),
+            }));
+            notify('success', 'تصمیم کارشناس انسانی ثبت شد', 'کارت کاربر و اعلان‌ها همگام شدند.');
+          });
+        return;
+      }
       setState((prev) => {
         const card = prev.cards.find((c) => c.id === cardId);
         if (!card) return prev;
@@ -781,14 +959,44 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
     [notify]
   );
 
-  const markNotificationRead = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
-    }));
-  }, []);
+  const markNotificationRead = useCallback(
+    (id: string) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.notifications.markRead(id).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در به‌روزرسانی اعلان', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+          }));
+        });
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+      }));
+    },
+    [notify]
+  );
 
   const markAllNotificationsRead = useCallback(() => {
+    if (getApiMode() === 'gateway') {
+      void eshraghApi.notifications.readAll().then((res) => {
+        if (!res.ok) {
+          notify('error', 'خطا در علامت‌گذاری اعلان‌ها', res.messageFa);
+          return;
+        }
+        setState((prev) => ({
+          ...prev,
+          notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+        }));
+        notify('success', 'همه اطلاعیه‌ها خوانده شدند');
+      });
+      return;
+    }
     setState((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => ({ ...n, read: true })),
@@ -798,6 +1006,20 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
 
   const dismissNotification = useCallback(
     (id: string) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.notifications.dismiss(id).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در بستن اعلان', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            notifications: prev.notifications.filter((n) => n.id !== id),
+          }));
+          notify('info', 'اعلان بسته شد');
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         notifications: prev.notifications.filter((n) => n.id !== id),
@@ -810,6 +1032,32 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
   const publishAnnouncement = useCallback(
     (title: string, body: string, sendViaBale: boolean) => {
       const now = new Date().toISOString();
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.communications.publishAnnouncement({ title, body, sendViaBale }).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در انتشار اطلاعیه', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            notifications: [
+              {
+                id: res.data.id,
+                category: 'announcements',
+                sourceLabel: sendViaBale ? 'اطلاعیه سامانه + بله' : 'اطلاعیه سامانه',
+                title,
+                body,
+                tone: 'info',
+                read: false,
+                createdAt: now,
+              },
+              ...prev.notifications,
+            ],
+          }));
+          notify('success', 'اطلاعیه منتشر شد', 'در پایگاه داده ثبت و برای کاربران نمایش داده می‌شود.');
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         notifications: [
@@ -827,9 +1075,6 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         ],
       }));
       notify('success', 'اطلاعیه منتشر شد', 'بلافاصله در مرکز اطلاعیه‌های کاربران قابل مشاهده است.');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.communications.publishAnnouncement({ title, body, sendViaBale });
-      }
     },
     [notify]
   );
@@ -837,6 +1082,26 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
   const createSupportTicket = useCallback(
     (subject: string, description: string) => {
       const now = new Date().toISOString();
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.communications
+          .createTicket({
+            reporterPhone: state.user?.phone || '',
+            subject: subject || 'پیام پشتیبانی',
+            description,
+          })
+          .then((res) => {
+            if (!res.ok) {
+              notify('error', 'خطا در ثبت تیکت پشتیبانی', res.messageFa);
+              return;
+            }
+            setState((prev) => ({
+              ...prev,
+              tickets: [res.data, ...prev.tickets],
+            }));
+            notify('success', 'تیکت پشتیبانی ثبت شد', `کد پیگیری: ${res.data.trackingCode}`);
+          });
+        return;
+      }
       const trackingCode = `ESH-${Math.floor(10000 + Math.random() * 89999)}`;
       setState((prev) => ({
         ...prev,
@@ -855,19 +1120,28 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         ],
       }));
       notify('success', 'تیکت پشتیبانی ثبت شد', `کد پیگیری: ${trackingCode}`);
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.communications.createTicket({
-          reporterPhone: state.user?.phone || '',
-          subject: subject || 'پیام پشتیبانی',
-          description,
-        });
-      }
     },
     [notify, state.user?.phone]
   );
 
   const replySupportTicket = useCallback(
     (ticketId: string, adminNote: string, status: SupportTicket['status']) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.communications.replyTicket(ticketId, { adminNote, status }).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در ثبت پاسخ تیکت', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            tickets: prev.tickets.map((t) =>
+              t.id === ticketId ? { ...t, adminNote, status } : t
+            ),
+          }));
+          notify('success', 'پاسخ پشتیبانی ثبت شد');
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         tickets: prev.tickets.map((t) =>
@@ -875,47 +1149,91 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       notify('success', 'پاسخ پشتیبانی ثبت شد');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.communications.replyTicket(ticketId, { adminNote, status });
-      }
     },
     [notify]
   );
 
-  const sendDirectMessage = useCallback((threadId: string, text: string) => {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      threads: prev.threads.map((th) =>
-        th.id !== threadId
-          ? th
-          : {
-              ...th,
-              unreadCount: 0,
-              messages: [...th.messages, { id: `m-${Date.now()}`, sender: 'me', text, sentAt: now }],
-            }
-      ),
-    }));
-  }, []);
+  const sendDirectMessage = useCallback(
+    (threadId: string, text: string) => {
+      const now = new Date().toISOString();
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.direct.sendMessage(threadId, text).then((res) => {
+          if (!res.ok) {
+            notify('error', 'ارسال پیام انجام نشد', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            threads: prev.threads.map((th) =>
+              th.id !== threadId
+                ? th
+                : {
+                    ...th,
+                    unreadCount: 0,
+                    messages: [
+                      ...th.messages,
+                      { id: res.data.id, sender: 'me', text: res.data.bodyText, sentAt: res.data.sentAtUtc },
+                    ],
+                  }
+            ),
+          }));
+        });
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        threads: prev.threads.map((th) =>
+          th.id !== threadId
+            ? th
+            : {
+                ...th,
+                unreadCount: 0,
+                messages: [...th.messages, { id: `m-${Date.now()}`, sender: 'me', text, sentAt: now }],
+              }
+        ),
+      }));
+    },
+    [notify]
+  );
 
   const updatePolicy = useCallback(
     (patch: Partial<PolicySettings>) => {
-      setState((prev) => {
-        const nextPolicy = { ...prev.policy, ...patch };
-        if (getApiMode() === 'gateway') {
-          void eshraghApi.admin.updatePolicy(nextPolicy).then((res) => {
-            if (!res.ok) notify('error', 'خطا در ذخیره سیاست در درگاه', res.messageFa);
-          });
-        }
-        return { ...prev, policy: nextPolicy };
-      });
+      if (getApiMode() === 'gateway') {
+        const nextPolicy = { ...state.policy, ...patch };
+        void eshraghApi.admin.updatePolicy(nextPolicy).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در ذخیره سیاست در درگاه', res.messageFa);
+            return;
+          }
+          setState((prev) => ({ ...prev, policy: nextPolicy }));
+          notify('success', 'سیاست‌ها و تنظیمات در پایگاه داده ذخیره شدند');
+        });
+        return;
+      }
+      setState((prev) => ({ ...prev, policy: { ...prev.policy, ...patch } }));
       notify('success', 'سیاست‌ها و تنظیمات ذخیره شدند');
     },
-    [notify]
+    [notify, state.policy]
   );
 
   const updateAnnouncement = useCallback(
     (id: string, patch: { title: string; body: string }) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.communications.updateAnnouncement(id, patch).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در ویرایش اطلاعیه', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            notifications: prev.notifications.map((n) =>
+              n.id === id ? { ...n, title: patch.title, body: patch.body } : n
+            ),
+          }));
+          notify('success', 'اطلاعیه به‌روزرسانی شد');
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         notifications: prev.notifications.map((n) =>
@@ -923,29 +1241,56 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       notify('success', 'اطلاعیه به‌روزرسانی شد');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.communications.updateAnnouncement(id, patch);
-      }
     },
     [notify]
   );
 
   const deleteAnnouncement = useCallback(
     (id: string) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.communications.deleteAnnouncement(id).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در حذف اطلاعیه', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            notifications: prev.notifications.filter((n) => n.id !== id),
+          }));
+          notify('info', 'اطلاعیه حذف شد');
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         notifications: prev.notifications.filter((n) => n.id !== id),
       }));
       notify('info', 'اطلاعیه حذف شد');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.communications.deleteAnnouncement(id);
-      }
     },
     [notify]
   );
 
   const updateManagedUser = useCallback(
     (userId: string, patch: Partial<ManagedUser>) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.identity
+          .updateUser(userId, {
+            accessRole: patch.accessRole,
+            identityVerified: patch.identityVerified,
+          })
+          .then((res) => {
+            if (!res.ok) {
+              notify('error', 'خطا در ویرایش کاربر', res.messageFa);
+              return;
+            }
+            setState((prev) => ({
+              ...prev,
+              users: prev.users.map((u) => (u.id === userId ? { ...u, ...patch } : u)),
+            }));
+            notify('success', 'اطلاعات کاربر به‌روزرسانی شد');
+          });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         users: prev.users.map((u) => (u.id === userId ? { ...u, ...patch } : u)),
@@ -955,71 +1300,101 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
             : prev.user,
       }));
       notify('success', 'اطلاعات کاربر به‌روزرسانی شد');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.identity.updateUser(userId, {
-          accessRole: patch.accessRole,
-          identityVerified: patch.identityVerified,
-        });
-      }
     },
     [notify]
   );
 
   const addHubService = useCallback(
     (input: Omit<HubServiceItem, 'id'>) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.hubServices.addService(input).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در افزودن خدمت', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            hubServices: [{ ...res.data, category: normalizeHubCategory(res.data.category) }, ...prev.hubServices],
+          }));
+          notify('success', 'خدمت جدید به اشراق هاب اضافه شد', input.title);
+        });
+        return;
+      }
       const id = `srv-${Date.now().toString(36)}`;
       setState((prev) => ({
         ...prev,
         hubServices: [{ id, ...input }, ...prev.hubServices],
       }));
       notify('success', 'خدمت جدید به اشراق هاب اضافه شد', input.title);
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.hubServices.addService(input);
-      }
     },
     [notify]
   );
 
   const deleteHubService = useCallback(
     (serviceId: string) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.hubServices.deleteService(serviceId).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در حذف خدمت', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            hubServices: prev.hubServices.filter((s) => s.id !== serviceId),
+          }));
+          notify('info', 'خدمت از فهرست اشراق هاب حذف شد');
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         hubServices: prev.hubServices.filter((s) => s.id !== serviceId),
       }));
       notify('info', 'خدمت از فهرست اشراق هاب حذف شد');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.hubServices.deleteService(serviceId);
-      }
     },
     [notify]
   );
 
   const addCatalogSkill = useCallback(
     (entry: CatalogSkillEntry) => {
-      setState((prev) => ({
-        ...prev,
-        catalog: [entry, ...prev.catalog],
-      }));
-      notify('success', 'مهارت جدید به کاتالوگ افزوده شد', entry.id);
       if (getApiMode() === 'gateway') {
-        void eshraghApi.dossiers.addCatalogSkill(entry).then((res) => {
-          if (!res.ok) notify('error', 'خطا در ثبت مهارت در درگاه', res.messageFa);
+        void eshraghApi.catalog.create(entry).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در ثبت مهارت در درگاه', res.messageFa);
+            return;
+          }
+          setState((prev) => ({ ...prev, catalog: [res.data, ...prev.catalog] }));
+          notify('success', 'مهارت جدید در کاتالوگ رسمی ثبت شد', entry.id);
         });
+        return;
       }
+      setState((prev) => ({ ...prev, catalog: [entry, ...prev.catalog] }));
+      notify('success', 'مهارت جدید به کاتالوگ افزوده شد', entry.id);
     },
     [notify]
   );
 
   const deleteCatalogSkill = useCallback(
     (skillId: string) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.catalog.remove(skillId).then((res) => {
+          if (!res.ok) {
+            notify('error', 'خطا در حذف مهارت', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            catalog: prev.catalog.filter((c) => c.id !== skillId),
+          }));
+          notify('info', 'ردیف از کاتالوگ مهارت‌ها حذف شد');
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         catalog: prev.catalog.filter((c) => c.id !== skillId),
       }));
       notify('info', 'ردیف از کاتالوگ مهارت‌ها حذف شد');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.dossiers.deleteCatalogSkill(skillId);
-      }
     },
     [notify]
   );
@@ -1028,6 +1403,44 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
     (input: { title: string; amount: number; pointType: string }) => {
       const now = new Date().toISOString();
       const id = `led-m-${Date.now().toString(36)}`;
+      if (getApiMode() === 'gateway') {
+        if (!state.user) {
+          notify('error', 'ابتدا وارد حساب کاربری شوید');
+          return;
+        }
+        void eshraghApi.gamification
+          .recordEvent({
+            userId: state.user.id,
+            eventType: 'ManualBonusAwarded',
+            amount: input.amount,
+            reason: input.title,
+            idempotencyKey: `Manual::${id}`,
+          })
+          .then((res) => {
+            if (!res.ok) {
+              notify('error', 'ثبت امتیاز در سرور انجام نشد', res.messageFa);
+              return;
+            }
+            setState((prev) => ({
+              ...prev,
+              points: [
+                {
+                  id,
+                  title: input.title,
+                  sourceLabel: 'ثبت دستی مدیریت',
+                  sourceType: 'mission',
+                  pointType: input.pointType,
+                  amount: input.amount,
+                  status: 'active',
+                  createdAt: now,
+                },
+                ...prev.points,
+              ],
+            }));
+            notify('success', 'امتیاز جدید ثبت شد', input.title);
+          });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         points: [
@@ -1060,31 +1473,31 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         ],
       }));
       notify('success', 'امتیاز جدید ثبت شد', input.title);
-      if (getApiMode() === 'gateway' && state.user) {
-        void eshraghApi.gamification.recordEvent({
-          userId: state.user.id,
-          eventType: 'ManualBonusAwarded',
-          amount: input.amount,
-          reason: input.title,
-          idempotencyKey: `Manual::${id}`,
-        });
-      }
     },
     [notify, state.user]
   );
 
   const revokePointEntry = useCallback(
     (entryId: string) => {
+      if (getApiMode() === 'gateway') {
+        void eshraghApi.gamification.revokeEntry(entryId).then((res) => {
+          if (!res.ok) {
+            notify('error', 'لغو امتیاز در سرور انجام نشد', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            points: prev.points.map((p) => (p.id === entryId ? { ...p, status: 'revoked' as const } : p)),
+          }));
+          notify('info', 'رکورد امتیاز لغو شد');
+        });
+        return;
+      }
       setState((prev) => ({
         ...prev,
-        points: prev.points.map((p) =>
-          p.id === entryId ? { ...p, status: 'revoked' as const } : p
-        ),
+        points: prev.points.map((p) => (p.id === entryId ? { ...p, status: 'revoked' as const } : p)),
       }));
       notify('info', 'رکورد امتیاز لغو شد');
-      if (getApiMode() === 'gateway') {
-        void eshraghApi.gamification.revokeEntry(entryId);
-      }
     },
     [notify]
   );
@@ -1093,6 +1506,33 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
     (cardId: string, fieldKey: string, note?: string) => {
       const targetCard = state.cards.find((c) => c.id === cardId);
       const finalNote = note?.trim() || 'مختومه به درخواست کاربر';
+      if (getApiMode() === 'gateway' && targetCard) {
+        void eshraghApi.dossiers
+          .closeFieldByUser(targetCard.dossierCaseId, fieldKey, finalNote)
+          .then((res) => {
+            if (!res.ok) {
+              notify('error', 'خطا در مختومه‌سازی مؤلفه', res.messageFa);
+              return;
+            }
+            setState((prev) => ({
+              ...prev,
+              cards: prev.cards.map((c) =>
+                c.id !== cardId
+                  ? c
+                  : {
+                      ...c,
+                      fields: c.fields.map((f) =>
+                        f.fieldKey === fieldKey
+                          ? { ...f, status: 'closed_by_user' as const, reviewerNote: finalNote }
+                          : f
+                      ),
+                    }
+              ),
+            }));
+            notify('info', 'این مؤلفه به درخواست شما مختومه شد', 'کارت فعالیت همچنان منتشر می‌ماند.');
+          });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         cards: prev.cards.map((c) =>
@@ -1109,9 +1549,6 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       notify('info', 'این مؤلفه به درخواست شما مختومه شد', 'کارت فعالیت همچنان منتشر می‌ماند.');
-      if (getApiMode() === 'gateway' && targetCard) {
-        void eshraghApi.dossiers.closeFieldByUser(targetCard.dossierCaseId, fieldKey, finalNote);
-      }
     },
     [notify, state.cards]
   );
@@ -1120,6 +1557,33 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
     (cardId: string, fieldKey: string, note: string) => {
       const targetCard = state.cards.find((c) => c.id === cardId);
       const cleanNote = note.trim() || 'ارسال مجدد اطلاعات و مدرک توسط کاربر';
+      if (getApiMode() === 'gateway' && targetCard) {
+        void eshraghApi.dossiers
+          .resubmitFieldEvidence(targetCard.dossierCaseId, fieldKey, cleanNote)
+          .then((res) => {
+            if (!res.ok) {
+              notify('error', 'ارسال مجدد مدرک انجام نشد', res.messageFa);
+              return;
+            }
+            setState((prev) => ({
+              ...prev,
+              cards: prev.cards.map((c) =>
+                c.id !== cardId
+                  ? c
+                  : {
+                      ...c,
+                      fields: c.fields.map((f) =>
+                        f.fieldKey === fieldKey
+                          ? { ...f, status: 'pending_human_review' as const, reviewerNote: cleanNote }
+                          : f
+                      ),
+                    }
+              ),
+            }));
+            notify('success', 'اطلاعات جدید برای بررسی کارشناس ثبت شد');
+          });
+        return;
+      }
       setState((prev) => ({
         ...prev,
         cards: prev.cards.map((c) =>
@@ -1136,13 +1600,50 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       notify('success', 'اطلاعات جدید برای بررسی کارشناس ثبت شد');
+    },
+    [notify, state.cards]
+  );
+
+  const reopenField = useCallback(
+    (cardId: string, fieldKey: string) => {
+      const targetCard = state.cards.find((c) => c.id === cardId);
       if (getApiMode() === 'gateway' && targetCard) {
-        void eshraghApi.dossiers.resubmitFieldEvidence(
-          targetCard.dossierCaseId,
-          fieldKey,
-          cleanNote
-        );
+        void eshraghApi.dossierAdmin.reopenField(targetCard.dossierCaseId, fieldKey).then((res) => {
+          if (!res.ok) {
+            notify('error', 'بازگشایی مؤلفه انجام نشد', res.messageFa);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            cards: prev.cards.map((c) =>
+              c.id !== cardId
+                ? c
+                : {
+                    ...c,
+                    fields: c.fields.map((f) =>
+                      f.fieldKey === fieldKey ? { ...f, status: 'pending_human_review' as const } : f
+                    ),
+                  }
+            ),
+          }));
+          notify('success', 'مؤلفه مجدداً به صف بررسی کارشناس بازگردانده شد');
+        });
+        return;
       }
+      setState((prev) => ({
+        ...prev,
+        cards: prev.cards.map((c) =>
+          c.id !== cardId
+            ? c
+            : {
+                ...c,
+                fields: c.fields.map((f) =>
+                  f.fieldKey === fieldKey ? { ...f, status: 'pending_human_review' as const } : f
+                ),
+              }
+        ),
+      }));
+      notify('success', 'مؤلفه مجدداً به صف بررسی کارشناس بازگردانده شد');
     },
     [notify, state.cards]
   );
@@ -1175,6 +1676,8 @@ export function EshraghProvider({ children }: { children: React.ReactNode }) {
         reviewField,
         closeFieldByUser,
         resubmitFieldEvidence,
+        reopenField,
+        refreshFromGateway: syncFromGateway,
         markNotificationRead,
         markAllNotificationsRead,
         dismissNotification,

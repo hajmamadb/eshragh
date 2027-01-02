@@ -60,7 +60,9 @@ public static class DossierRules
         "needs_revision",
         "referred_to_specialist",
         "rejected_by_human",
+        "conflicting",
         "closed_by_user",
+        "expired",
         "not_applicable",
     };
 
@@ -72,6 +74,7 @@ public static class DossierRules
         "needs_revision",
         "pending_human_review",
         "conflicting",
+        "expired",
     };
 
     public static bool IsOfficialFieldKey(string fieldKey)

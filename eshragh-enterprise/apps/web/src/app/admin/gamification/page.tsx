@@ -2,18 +2,47 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Ban, Plus, Settings, Trophy } from 'lucide-react';
+import { Ban, Plus, Settings, Sparkles, Trophy } from 'lucide-react';
+import { eshraghApi, getApiMode } from '@/lib/api/client';
 import { formatRelativeFa, toPersianDigits } from '@/lib/persian';
 import { useEshragh } from '@/lib/store/eshragh-store';
 
 type LedgerFilter = 'all' | 'active' | 'pending' | 'revoked';
 
 export default function AdminGamificationPage() {
-  const { points, awardManualPoints, revokePointEntry } = useEshragh();
+  const { points, awardManualPoints, revokePointEntry, notify } = useEshragh();
   const [statusFilter, setStatusFilter] = useState<LedgerFilter>('all');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('15');
   const [pointType, setPointType] = useState('امتیاز پیشرفت (XP)');
+  const [simEvent, setSimEvent] = useState('FirstActivityRegistered');
+  const [simResult, setSimResult] = useState<{ projectedPoints: number; matchedRules: Array<{ ruleId: string; title: string; amount: number }> } | null>(null);
+  const [fraudAlerts, setFraudAlerts] = useState<Array<{ id: string; userId: string; severity: string; reason: string; status: string }>>([]);
+  const [approvals, setApprovals] = useState<Array<{ id: string; approvalType: string; userId: string; targetId: string; pointsReward: number; status: string }>>([]);
+
+  const handleSimulate = async () => {
+    if (getApiMode() !== 'gateway') {
+      notify('info', 'شبیه‌ساز فقط در حالت Gateway متصل به سرور فعال است');
+      return;
+    }
+    const res = await eshraghApi.gamificationAdmin.simulateRule(simEvent);
+    if (!res.ok) {
+      notify('error', 'شبیه‌سازی انجام نشد', res.messageFa);
+      return;
+    }
+    setSimResult({ projectedPoints: res.data.projectedPoints, matchedRules: res.data.matchedRules });
+    notify('success', 'شبیه‌سازی بدون تغییر دفتر کل انجام شد');
+  };
+
+  const loadGovernance = async () => {
+    if (getApiMode() !== 'gateway') return;
+    const [fRes, aRes] = await Promise.all([
+      eshraghApi.gamificationAdmin.listFraudAlerts(),
+      eshraghApi.gamificationAdmin.listApprovals(),
+    ]);
+    if (fRes.ok) setFraudAlerts(fRes.data.items);
+    if (aRes.ok) setApprovals(aRes.data.items);
+  };
 
   const activePoints = useMemo(
     () => points.filter((p) => p.status === 'active').reduce((s, p) => s + p.amount, 0),
@@ -119,6 +148,61 @@ export default function AdminGamificationPage() {
           </button>
         </div>
       </form>
+
+      {/* Rule Dry-Run Simulator & Governance */}
+      <section className="rounded-2xl border border-ui-border bg-white p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-brand-primary">
+            <Sparkles className="h-4 w-4 text-brand-gold" />
+            <span>شبیه‌ساز قوانین (Dry-Run بدون ثبت امتیاز)</span>
+          </div>
+          <button type="button" onClick={loadGovernance} className="rounded-lg border border-ui-border-strong px-3 py-1 text-[11px] font-bold text-brand-primary">
+            بارگذاری هشدارها و تأییدها
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <select value={simEvent} onChange={(e) => setSimEvent(e.target.value)} className="h-9 rounded-xl border border-ui-border-strong bg-white px-3 text-xs font-bold">
+            <option value="UserRegistered">UserRegistered (ثبت‌نام)</option>
+            <option value="ProfileCompleted">ProfileCompleted (تکمیل پروفایل)</option>
+            <option value="FirstActivityRegistered">FirstActivityRegistered (اولین فعالیت)</option>
+            <option value="VerificationItemApproved">VerificationItemApproved (تأیید کارشناس)</option>
+          </select>
+          <button type="button" onClick={handleSimulate} className="h-9 rounded-xl bg-brand-primary px-4 text-xs font-bold text-white">
+            اجرای شبیه‌سازی
+          </button>
+        </div>
+        {simResult && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
+            امتیاز پیش‌بینی‌شده: <strong>{toPersianDigits(simResult.projectedPoints)}</strong> ({toPersianDigits(simResult.matchedRules.length)} قانون منطبق — هیچ رکوردی در دفتر کل ثبت نشد).
+          </div>
+        )}
+        {(fraudAlerts.length > 0 || approvals.length > 0) && (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 pt-2 border-t border-ui-border">
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-brand-primary">هشدارهای ضدتقلب ({toPersianDigits(fraudAlerts.length)})</div>
+              {fraudAlerts.map((f) => (
+                <div key={f.id} className="flex items-center justify-between rounded-lg border border-ui-border px-2.5 py-1.5 text-[11px]">
+                  <span>{f.reason}</span>
+                  {f.status !== 'resolved' && (
+                    <button type="button" onClick={async () => { await eshraghApi.gamificationAdmin.resolveFraudAlert(f.id, 'بررسی شد'); await loadGovernance(); }} className="text-emerald-700 font-bold">بستن</button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-brand-primary">صف تأییدها ({toPersianDigits(approvals.length)})</div>
+              {approvals.map((a) => (
+                <div key={a.id} className="flex items-center justify-between rounded-lg border border-ui-border px-2.5 py-1.5 text-[11px]">
+                  <span>{a.approvalType} ({toPersianDigits(a.pointsReward)}+)</span>
+                  {a.status === 'pending' && (
+                    <button type="button" onClick={async () => { await eshraghApi.gamificationAdmin.decideApproval(a.id, 'approved'); await loadGovernance(); }} className="text-emerald-700 font-bold">تأیید</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Ledger Table */}
       <section className="rounded-2xl border border-ui-border bg-white overflow-hidden">

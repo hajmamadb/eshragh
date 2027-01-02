@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Eshragh.AdminOps.Service.Data;
+using Eshragh.AdminOps.Service.Endpoints;
 using Eshragh.BuildingBlocks.Contracts.Common;
 using Eshragh.BuildingBlocks.Infrastructure.Messaging;
 using Eshragh.BuildingBlocks.Infrastructure.Observability;
@@ -290,7 +291,10 @@ api.MapPost("/policy/rollback/{version:int}", async (int version, HttpContext ct
     return Results.Ok(ApiOkResponse<object>.Success(ToPublicSanitizedPolicy(restored), ctx.TraceIdentifier));
 });
 
+app.MapAdminIntegrationsEndpoints();
 app.Run();
+
+public partial class Program;
 
 record PolicySnapshot(int Version, bool RequireHumanFinalApproval, int OfficialCatalogTarget, int ContentWeight, int MediumWeight, int QualityWeight, int ImpactWeight, int OtpLength, bool BaleTwoStepEnabled, int BaleMagicLinkTtlSeconds, bool BaleMagicLinkSingleUse, int RegistrationPoints, int ProfileCompletedPoints, int FirstActivityPoints, string UpdatedBy, DateTimeOffset UpdatedAtUtc);
 record UpdatePolicyRequest(int ContentWeight, int MediumWeight, int QualityWeight, int ImpactWeight, int OtpLength, bool BaleTwoStepEnabled, int BaleMagicLinkTtlSeconds, int RegistrationPoints, int ProfileCompletedPoints, int FirstActivityPoints, string? Reason);

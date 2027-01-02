@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Award, BarChart3, CheckCircle2, Layers, ShieldCheck } from 'lucide-react';
 import { eshraghApi, getApiMode } from '@/lib/api/client';
@@ -22,6 +22,14 @@ export default function AdminEvaluationPage() {
   const [declaredMonths, setDeclaredMonths] = useState(24);
   const [verifiedMonths, setVerifiedMonths] = useState(14);
   const [aminSummary, setAminSummary] = useState<string | null>(null);
+  const [renewals, setRenewals] = useState<Array<{ id: string; activityCardId: string; evidenceNote: string; status: string }>>([]);
+
+  useEffect(() => {
+    if (getApiMode() !== 'gateway') return;
+    void eshraghApi.evaluationAdmin.listRenewals().then((res) => {
+      if (res.ok) setRenewals(res.data.items);
+    });
+  }, []);
 
   const result = calculateWeightedScore(
     { content, medium, quality, impact },
@@ -287,6 +295,22 @@ export default function AdminEvaluationPage() {
           {aminSummary && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 font-bold text-emerald-950">
               {aminSummary}
+            </div>
+          )}
+          {renewals.length > 0 && (
+            <div className="space-y-2 border-t border-ui-border pt-3">
+              <div className="font-bold text-brand-primary">صف تمدید اعتبار ({toPersianDigits(renewals.length)})</div>
+              {renewals.map((r) => (
+                <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ui-border px-3 py-2">
+                  <span>{r.activityCardId} — {r.evidenceNote} ({r.status})</span>
+                  {r.status === 'pending' && (
+                    <div className="flex gap-1.5">
+                      <button type="button" onClick={async () => { await eshraghApi.evaluationAdmin.reviewRenewal(r.id, 'approved'); setRenewals((prev) => prev.map((x) => x.id === r.id ? { ...x, status: 'approved' } : x)); }} className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[10px] font-bold text-white">تأیید</button>
+                      <button type="button" onClick={async () => { await eshraghApi.evaluationAdmin.reviewRenewal(r.id, 'rejected'); setRenewals((prev) => prev.map((x) => x.id === r.id ? { ...x, status: 'rejected' } : x)); }} className="rounded-lg bg-rose-700 px-2.5 py-1 text-[10px] font-bold text-white">رد</button>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </section>

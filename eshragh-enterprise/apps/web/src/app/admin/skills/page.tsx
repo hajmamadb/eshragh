@@ -1,12 +1,44 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Plus, Search, Trash2, X } from 'lucide-react';
+import { BookOpen, Download, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { eshraghApi, getApiMode } from '@/lib/api/client';
 import { toPersianDigits } from '@/lib/persian';
 import { useEshragh } from '@/lib/store/eshragh-store';
 
 export default function AdminSkillsPage() {
-  const { catalog, addCatalogSkill, deleteCatalogSkill, notify } = useEshragh();
+  const { catalog, addCatalogSkill, deleteCatalogSkill, refreshFromGateway, notify } = useEshragh();
+
+  const handleExport = async () => {
+    if (getApiMode() === 'gateway') {
+      const res = await eshraghApi.catalog.exportAll();
+      if (!res.ok) {
+        notify('error', 'خطا در خروجی گرفتن از کاتالوگ', res.messageFa);
+        return;
+      }
+      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'eshragh-catalog-301.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      notify('success', 'خروجی JSON کاتالوگ دانلود شد');
+      return;
+    }
+    notify('info', 'خروجی JSON فقط در حالت Gateway فعال است');
+  };
+
+  const handleResetOfficial = async () => {
+    if (getApiMode() !== 'gateway') return;
+    const res = await eshraghApi.catalog.reset();
+    if (!res.ok) {
+      notify('error', 'بازنشانی کاتالوگ انجام نشد', res.messageFa);
+      return;
+    }
+    await refreshFromGateway();
+    notify('success', `کاتالوگ رسمی با ${res.data.totalCount} مهارت همگام شد`);
+  };
   const [q, setQ] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('همه');
   const [showAddForm, setShowAddForm] = useState(false);
@@ -82,6 +114,22 @@ export default function AdminSkillsPage() {
             <BookOpen className="h-3.5 w-3.5" />
             <span>{toPersianDigits(catalog.length)} ردیف (هدف نهایی: ۳۰۱ مهارت)</span>
           </span>
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-ui-border-strong bg-white px-3 text-xs font-bold text-brand-primary"
+          >
+            <Download className="h-4 w-4" />
+            <span>خروجی</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleResetOfficial}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-ui-border-strong bg-white px-3 text-xs font-bold text-brand-primary"
+          >
+            <RotateCcw className="h-4 w-4" />
+            <span>بازنشانی ۳۰۱</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}

@@ -6,6 +6,7 @@ using Eshragh.BuildingBlocks.Infrastructure.Observability;
 using Eshragh.BuildingBlocks.Infrastructure.Persistence;
 using Eshragh.BuildingBlocks.Infrastructure.Security;
 using Eshragh.Gamification.Service.Data;
+using Eshragh.Gamification.Service.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -327,7 +328,10 @@ api.MapPost("/activity-card-deleted", async (CardDeletedPointRevocationRequest r
     return Results.Ok(ApiOkResponse<object>.Success(new { reversedCount, reversedPointsTotal = reversedTotal }, ctx.TraceIdentifier));
 }).RequireAuthorization(EshraghPolicies.AdminOnly);
 
+app.MapGamificationParityEndpoints();
 app.Run();
+
+public partial class Program;
 
 record PointLedgerDto(string Id, string UserId, string EventType, int Amount, string Status, string Reason, string? SourceId, DateTimeOffset CreatedAt);
 record PointEventRequest(string UserId, string EventType, int Amount, string Reason, string? SourceId, string IdempotencyKey);

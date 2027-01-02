@@ -11,6 +11,7 @@ type UserFilter = 'all' | 'verified' | 'pending' | 'bale_linked';
 const ACCESS_ROLE_LABELS: Record<ManagedUser['accessRole'], string> = {
   user: 'کاربر عادی',
   expert: 'کارشناس احراز',
+  reviewer: 'ارزیاب',
   admin: 'مدیر سامانه',
   developer: 'توسعه‌دهنده',
 };
